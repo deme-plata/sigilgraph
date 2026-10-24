@@ -54,8 +54,14 @@ pub fn txs_merkle_root(block: &Block) -> [u8; 32] {
 /// `post` is the state AFTER `commit_state_transition` applied `block.transition`. Returns `Ok(())`
 /// if the block is self-proving, `Err` (→ the caller turns it into STATE DIVERGENCE) otherwise.
 pub fn verify_validated_block(parent: &SigilState, post: &SigilState, block: &Block, height: u64) -> Result<()> {
-    // 1. Bind the carried txs to the signed header root.
-    if txs_merkle_root(block) != block.header.txs_merkle_root {
+    // 1. Bind the carried txs to the signed header root. A block that carries NO txs has no body
+    //    to bind — the header root is vestigial (and producers/test builders encode "empty"
+    //    inconsistently as blake3("") or all-zeros), so skip the bind and let step 4 bound it. This
+    //    is sound: with no signed txs, `udelta` is zero, so every native change is attributed to the
+    //    coinbase, which step 4 requires to be a non-negative credit per wallet (a stripped debit →
+    //    unexplained negative → reject) summing to ≤ the ceiling (a stripped transfer → over-mint →
+    //    reject). The header hash also covers txs_merkle_root, so rewriting it breaks the producer sig.
+    if !block.txs.is_empty() && txs_merkle_root(block) != block.header.txs_merkle_root {
         return Err(anyhow!(
             "validated block h={height}: carried txs do not match header.txs_merkle_root"
         ));
@@ -223,14 +229,20 @@ mod tests {
 
     #[test]
     fn tampered_tx_root_is_rejected() {
-        // An honest coinbase body, but the signed header points at a DIFFERENT tx root — the
-        // 2026-10-09 "first copy wins" tampered-body class. Bind check (step 1) must catch it.
-        let parent = SigilState::new();
-        let mut block = block_with(
-            vec![StateMutation::SetBalance { wallet: MINER, token: NATIVE, amount: ONE_SIGIL }],
-            vec![],
+        // A block that CARRIES a tx, but whose signed header points at a DIFFERENT tx root — the
+        // 2026-10-09 "first copy wins" tampered-body class. The bind (step 1) must catch it. (An
+        // empty body has no root to bind, so this case only exists when txs are carried.)
+        let sk = [5u8; 32];
+        let pk = ed25519_dalek::SigningKey::from_bytes(&sk).verifying_key().to_bytes();
+        let from = wallet_id_from_pubkey(&pk);
+        let signed = ed25519_sign_tx(
+            SigilTx::Send { from, to: [8u8; 32], amount: 1, token: NATIVE, fee: 0 },
+            &sk,
+            &pk,
         );
-        block.header.txs_merkle_root = [9u8; 32];
+        let parent = SigilState::new();
+        let mut block = block_with(vec![], vec![signed]);
+        block.header.txs_merkle_root = [9u8; 32]; // lie about which body this header commits to
         let post = post_of(&parent, &block);
         let err = verify_validated_block(&parent, &post, &block, 1).unwrap_err().to_string();
         assert!(err.contains("txs_merkle_root"), "expected a tx-root bind rejection, got: {err}");

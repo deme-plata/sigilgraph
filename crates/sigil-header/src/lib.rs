@@ -499,10 +499,13 @@ pub fn shielded_pool_root_required_with(height: u64, activation: u64) -> bool {
 /// reaches it, never after.
 pub const VALIDATED_BLOCKS_ACTIVATION_HEIGHT: u64 = validated_blocks_activation_for(&NETWORK_ID);
 const fn validated_blocks_activation_for(net: &[u8; 8]) -> u64 {
-    // r3 ONLY (not g3): the rehearsal chain proves the rule from genesis; everywhere else stays
-    // dormant until scheduled. Deliberately NOT `g3_family` — g3 is the live testnet.
+    // r3 ONLY (not g3): the rehearsal chain proves the rule from its FIRST PRODUCED block;
+    // everywhere else stays dormant until scheduled. Deliberately NOT `g3_family` — g3 is the
+    // live testnet. Activation is 1, not 0: genesis is the trusted root, not a produced block —
+    // it carries no signed txs and its initial allocation exceeds any per-block coinbase ceiling,
+    // so the validated rule (re-execute txs, bound the coinbase) cannot and must not apply to it.
     if bytes8_eq(net, b"sigil-r3") {
-        0
+        1
     } else {
         u64::MAX
     }

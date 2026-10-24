@@ -326,7 +326,16 @@ pub fn build_block_body_for_with_schedule(
     apply_scheduled_rotation(&mut work, &mut mutations, height, schedule);
 
     // 1. coinbase first
-    let reward = reward.unwrap_or_else(|| sigil_emission::block_reward(height));
+    // The coinbase may never exceed the ABSOLUTE per-block ceiling — on ANY path. The live
+    // producer always passes `Some(r)` from the emission controller, which already clamps to this
+    // (controller.rs `calculate_block_reward`/`chainwide_reward`), so this is a no-op there. But the
+    // `None` fallback resolves to the block-based schedule `block_reward(height)` (5 SIGIL at
+    // genesis), which is ABOVE the 2-SIGIL `ABSOLUTE_MAX_REWARD_PER_BLOCK`. Clamping here makes the
+    // "absolute" max actually absolute, and is exactly the invariant the validated-blocks verifier
+    // (sigil-node/src/validated.rs) relies on: no legitimate block mints more than the ceiling.
+    let reward = reward
+        .unwrap_or_else(|| sigil_emission::block_reward(height))
+        .min(sigil_emission::controller::ABSOLUTE_MAX_REWARD_PER_BLOCK);
     if reward > 0 {
         // SHIELDED COINBASE (2026-08-23). If this producer has published a shielded key,
         // the reward is minted straight into the pool instead of landing transparently.
@@ -463,7 +472,16 @@ pub fn build_block_body_for_shares_with_schedule(
     shares: &std::collections::HashMap<WalletId, u64>,
     schedule: &[(u64, WalletId)],
 ) -> (StateTransition, StateRoots, Vec<sigil_events::SigilEvent>, Vec<SignedTx>, [u8; 32]) {
-    let reward = reward.unwrap_or_else(|| sigil_emission::block_reward(height));
+    // The coinbase may never exceed the ABSOLUTE per-block ceiling — on ANY path. The live
+    // producer always passes `Some(r)` from the emission controller, which already clamps to this
+    // (controller.rs `calculate_block_reward`/`chainwide_reward`), so this is a no-op there. But the
+    // `None` fallback resolves to the block-based schedule `block_reward(height)` (5 SIGIL at
+    // genesis), which is ABOVE the 2-SIGIL `ABSOLUTE_MAX_REWARD_PER_BLOCK`. Clamping here makes the
+    // "absolute" max actually absolute, and is exactly the invariant the validated-blocks verifier
+    // (sigil-node/src/validated.rs) relies on: no legitimate block mints more than the ceiling.
+    let reward = reward
+        .unwrap_or_else(|| sigil_emission::block_reward(height))
+        .min(sigil_emission::controller::ABSOLUTE_MAX_REWARD_PER_BLOCK);
 
     // Re-apply the coinbase mutations against a fresh evolving clone (mirrors
     // build_block_body_for's pattern exactly) so txs see the post-coinbase

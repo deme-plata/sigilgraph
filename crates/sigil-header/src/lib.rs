@@ -489,6 +489,49 @@ pub fn shielded_pool_root_required_with(height: u64, activation: u64) -> bool {
     height >= activation
 }
 
+/// VALIDATED BLOCKS (2026-10-24, roadmap step 4 — the permissionless core): the block at which every
+/// node stops trusting the producer's mutation list and instead re-executes the block's signed
+/// transactions, re-derives the mutations, enforces a per-sender consensus replay nonce, and bounds
+/// the coinbase to the deterministic emission — rejecting the block if any of that disagrees. Baked
+/// in per network: ONLY the throwaway rehearsal chain `sigil-r3` turns it on from genesis; g3/g2/m1
+/// are `u64::MAX` (dormant) until an operator schedules a real future height, follower-first. A
+/// producer cannot be rolled back out of its own blocks: if this moves, move it BEFORE the tip
+/// reaches it, never after.
+pub const VALIDATED_BLOCKS_ACTIVATION_HEIGHT: u64 = validated_blocks_activation_for(&NETWORK_ID);
+const fn validated_blocks_activation_for(net: &[u8; 8]) -> u64 {
+    // r3 ONLY (not g3): the rehearsal chain proves the rule from genesis; everywhere else stays
+    // dormant until scheduled. Deliberately NOT `g3_family` — g3 is the live testnet.
+    if bytes8_eq(net, b"sigil-r3") {
+        0
+    } else {
+        u64::MAX
+    }
+}
+thread_local! {
+    // THREAD-LOCAL, like the gates above: a simulation lowers it on ITS thread only.
+    static VALIDATED_BLOCKS_ACTIVATION_OVERRIDE: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
+}
+/// The live activation height: [`VALIDATED_BLOCKS_ACTIVATION_HEIGHT`] unless a simulation lowered it
+/// on this thread.
+pub fn validated_blocks_activation_height() -> u64 {
+    let o = VALIDATED_BLOCKS_ACTIVATION_OVERRIDE.with(|c| c.get());
+    if o == u64::MAX { VALIDATED_BLOCKS_ACTIVATION_HEIGHT } else { o }
+}
+/// SIMULATION ONLY (chronos, integration tests): lower the gate so a chain built from genesis crosses
+/// it. Thread-local; never called by `sigil-node start`. `u64::MAX` restores the compiled-in height.
+#[doc(hidden)]
+pub fn override_validated_blocks_activation_for_simulation(height: u64) {
+    VALIDATED_BLOCKS_ACTIVATION_OVERRIDE.with(|c| c.set(height));
+}
+/// Must a block at `height` carry its signed transactions and be re-executed by every node?
+pub fn validated_blocks_required(height: u64) -> bool {
+    validated_blocks_required_with(height, validated_blocks_activation_height())
+}
+/// Pure form of [`validated_blocks_required`] (testable without the global).
+pub fn validated_blocks_required_with(height: u64, activation: u64) -> bool {
+    height >= activation
+}
+
 /// V7 POOL ACTIVATION (2026-10-12): the block at which the shielded pool seals its 64-bit
 /// (v1, MiMC) epoch and opens a 256-bit (v7, Rescue-Prime) generation — see
 /// `sigil_state::shielded::ShieldedPool::activate_v7`. Per network, baked in at build time:

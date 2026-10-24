@@ -221,5 +221,8 @@ pub fn mint_next_block_with_schedule(
     // confirmed on the settled spine — not at mint time, when it's still
     // just one of possibly several competing candidates at this height.
     let included_tx_hashes: Vec<[u8; 32]> = included_txs.iter().map(|t| t.tx.hash()).collect();
-    Ok((Block { header, transition, events: block_events }, included_tx_hashes))
+    // VALIDATED BLOCKS (roadmap step 4): carry the signed txs so every node can re-execute them.
+    // Only from the gate (r3 from genesis; dormant on g3/g2 → empty → block byte-identical as before).
+    let body_txs = if sigil_header::validated_blocks_required(height) { included_txs } else { Vec::new() };
+    Ok((Block { header, transition, events: block_events, txs: body_txs }, included_tx_hashes))
 }

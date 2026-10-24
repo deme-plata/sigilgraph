@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use sigil_events::SigilEvent;
 use sigil_header::{SigilBlockHeaderV0, BlockHash};
 use sigil_state::{StateRoots, StateTransition};
+use sigil_tx::SignedTx;
 
 /// One full block — header committed to the chain plus the local-only
 /// supporting data needed to verify or replay it.
@@ -23,6 +24,14 @@ pub struct Block {
     /// `transition.mutations` as `PushEventHash` entries, but the typed
     /// versions are kept here so wallets + indexers can decode them.
     pub events: Vec<SigilEvent>,
+    /// VALIDATED BLOCKS (2026-10-24, roadmap step 4): the signed transactions that produced
+    /// `transition`, so every node can re-execute them instead of trusting the mutation list.
+    /// Populated by the producer only from `sigil_header::VALIDATED_BLOCKS_ACTIVATION_HEIGHT`
+    /// (r3 from genesis; dormant on g3/g2). `skip_serializing_if` keeps every pre-gate block
+    /// byte-identical on the wire and in chain.log, so this field changes nothing until the gate
+    /// fires. Bound to `header.txs_merkle_root` on verify (the header hash covers that root).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub txs: Vec<SignedTx>,
 }
 
 impl Block {
@@ -110,6 +119,7 @@ pub(crate) fn __test_chain(n: u64) -> Vec<Block> {
                 header,
                 transition: StateTransition { at_height: height, mutations: vec![] },
                 events: vec![],
+                txs: vec![],
             }
         })
         .collect()

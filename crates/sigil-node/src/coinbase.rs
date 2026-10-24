@@ -1844,7 +1844,7 @@ mod tests {
                 shielded_pool_root: sigil_header::shielded_pool_root_required(height).then_some(pool_root),
                 extensions: Vec::new(),
             };
-            Block { header, transition: tr, events: vec![] }
+            Block { header, transition: tr, events: vec![], txs: vec![] }
         }
 
         // Genesis parent (ChainTip::new tip). Build a woven set of candidate

@@ -219,6 +219,7 @@ pub fn build_genesis() -> Result<Block> {
     Ok(Block {
         header,
         transition,
+        txs: vec![], // genesis carries no user transactions
         // No premine ⇒ no genesis MintReward event. Block 0 emits nothing; the first real
         // event on this chain is the coinbase of the first MINED block.
         events: vec![],

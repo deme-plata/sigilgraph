@@ -5441,7 +5441,7 @@ fn build_block_at(
         extensions: Vec::new(),
     };
 
-    Ok(Block { header, transition, events })
+    Ok(Block { header, transition, events, txs: vec![] })
 }
 
 // 2026-08-23: DEMO_WALLET / DEMO_INITIAL_BALANCE / GENESIS_AI_ENDOWMENT /

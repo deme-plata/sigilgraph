@@ -302,6 +302,11 @@ fn check_block(block: &Block, expected_height: u64, parent_hash: BlockHash, sche
 /// Commit `block`'s transition into `next` and require every root to match the header (moved out of
 /// `apply_with_schedule` unchanged). On `Err`, `next` may hold a partial mutation — the caller throws it away.
 fn commit_checked(next: &mut SigilState, block: &Block, expected_height: u64, schedule: &[(u64, WalletId)]) -> Result<()> {
+    // VALIDATED BLOCKS (roadmap step 4): from the gate, keep the PARENT state so we can re-execute
+    // the block's signed txs and prove nothing was forged. Cloning only when the gate is on keeps
+    // the dormant path (g3/g2) free of any extra cost.
+    let validated = sigil_header::validated_blocks_required(expected_height);
+    let parent = if validated { Some(next.clone()) } else { None };
     let computed = commit_state_transition_with_master_schedule(next, &block.transition, expected_height, schedule)
         .map_err(|e| anyhow!("state commit failed: {}", e))?;
 
@@ -326,6 +331,15 @@ fn commit_checked(next: &mut SigilState, block: &Block, expected_height: u64, sc
             expected_height, hex::encode(local_pool_root),
             next.shielded().len(), next.shielded().nullifier_count()
         );
+    }
+    // VALIDATED BLOCKS (roadmap step 4): the roots matching proves the producer computed its own
+    // mutation list honestly; this proves the list is what re-running the SIGNED txs yields and that
+    // the coinbase neither mints beyond the ceiling nor steals (no unexplained debit). Only from the
+    // gate; `parent` is Some iff gated.
+    if let Some(parent) = parent.as_ref() {
+        crate::validated::verify_validated_block(parent, next, block, expected_height).map_err(|e| {
+            anyhow!("STATE DIVERGENCE at height {} — {}", expected_height, e)
+        })?;
     }
     Ok(())
 }

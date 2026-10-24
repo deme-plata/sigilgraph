@@ -38,6 +38,7 @@ pub mod producer_signing;
 /// type + REAL durable store, instead of maintaining a hand-ported duplicate that
 /// could silently drift from the version `sigil-node` actually runs.
 pub mod chain;
+pub mod validated; // validated blocks (roadmap step 4): re-execute a block's signed txs, gated
 pub mod frontier;
 pub mod block;
 pub mod chain_log;

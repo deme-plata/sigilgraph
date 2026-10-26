@@ -805,12 +805,13 @@ pub(crate) fn report_text(r: &KReading) -> String {
     ));
     s.push_str(&format!("    → {}\n\n", w.verdict));
     s.push_str(&format!(
-        "  diagnostics, never in ΔH_c: rejects in window {} noise · {} semantic · {} other, churn {:.3}, {} peers ({} syncing), {:.2} blk/s, tip {}\n",
+        "  diagnostics, never in ΔH_c: rejects in window {} noise · {} semantic · {} other, churn {:.3}, {} peers ({} converged, {} syncing), {:.2} blk/s, tip {}\n",
         r.rejects_noise,
         r.rejects_semantic,
         r.rejects_unclassified,
         r.churn,
         r.peers,
+        r.converged_peers,
         r.syncing_peers,
         r.block_rate_bps,
         crate::tabs_ui::group(r.tip)

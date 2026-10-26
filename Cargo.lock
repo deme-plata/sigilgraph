@@ -3642,6 +3642,7 @@ dependencies = [
  "sha3 0.10.9",
  "tokio",
  "tracing",
+ "void",
 ]
 
 [[package]]

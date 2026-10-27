@@ -65,6 +65,13 @@ const CHAPTERS: &[(&str, &str)] = &[
     (include_str!("../assets/chapter26_content_improved.tex"), "26: The First Block of the Rest"),
 ];
 
+/// The Part One → Part Two bridge: two years pass between Istanbul and
+/// Belgrade; Kronos fragments and rebrands; Frankfurt explains Marcus's
+/// warning; the Veil years end at the thesis the Sigil answers. Emitted after
+/// Chapter 5, before the Part Two divider (unnumbered, so chapter numbering
+/// is untouched).
+const INTERLUDE: &str = include_str!("../assets/interlude_the_honest_war.tex");
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let tex_only = args.iter().any(|a| a == "--tex-only");
@@ -122,6 +129,10 @@ fn build_document() -> Document {
 \definecolor{neongreen}{RGB}{57,255,20}
 \definecolor{neonpink}{RGB}{255,16,240}
 \definecolor{darkbg}{RGB}{10,10,15}
+
+% Chapters are \section{Chapter N: ...} in a `book` with no \chapter, so LaTeX
+% printed them as "0.N". The titles carry their own numbers: number parts only.
+\setcounter{secnumdepth}{-1}
 
 % Custom styling
 \titleformat{\part}[display]
@@ -219,6 +230,13 @@ fn build_document() -> Document {
 
     for (idx, (content, title)) in CHAPTERS.iter().enumerate() {
         let chapter_no = idx + 1;
+        if chapter_no == 6 {
+            println!("✓ Including Interlude: The Honest War");
+            doc = doc.add(Block::Raw(format!(
+                "\n% Interlude: The Honest War (Part One → Part Two bridge)\n{}",
+                INTERLUDE
+            )));
+        }
         if let Some((_, part_title, part_blurb)) = PARTS.iter().find(|(n, _, _)| *n == chapter_no) {
             println!("§ {}", part_title);
             // \part with a centred epigraph blurb beneath the heading.

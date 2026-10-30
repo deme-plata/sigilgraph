@@ -535,6 +535,52 @@ pub fn validated_blocks_required_with(height: u64, activation: u64) -> bool {
     height >= activation
 }
 
+/// PERMISSIONLESS PROOF-OF-WORK (roadmap: "every node validates every block + proof-of-work
+/// decides"). From this height, a block's header must carry a valid dual-lane solve — Φ a BLAKE4
+/// hash below the consensus difficulty target bound to this exact block (parent, height, producer),
+/// plus Ω a valid VDF for the required time — and EVERY node re-verifies it on import, refusing a
+/// block whose work is missing or wrong. This is what makes block-making permissionless: acceptance
+/// stops depending on *who* produced the block (no trusted-producer list) and depends only on
+/// *whether the work is there*. Same discipline as every gate here: baked in per network, ONLY the
+/// throwaway rehearsal chain `sigil-r3` turns it on, from its first produced block; g3/g2/m1 stay
+/// `u64::MAX` (dormant) until an operator schedules a real future height, follower-first. A producer
+/// cannot be rolled back out of its own blocks: if this moves, move it BEFORE the tip reaches it.
+pub const POW_VERIFY_ACTIVATION_HEIGHT: u64 = pow_verify_activation_for(&NETWORK_ID);
+const fn pow_verify_activation_for(net: &[u8; 8]) -> u64 {
+    // r3 ONLY (not g3): the rehearsal chain proves the rule from its FIRST PRODUCED block — genesis
+    // (height 0) is the trusted root and carries no solve, so verification starts at 1. Everywhere
+    // else stays dormant until scheduled. Deliberately NOT `g3_family` — g3 is the live testnet.
+    if bytes8_eq(net, b"sigil-r3") {
+        1
+    } else {
+        u64::MAX
+    }
+}
+thread_local! {
+    // THREAD-LOCAL, like the gates above: a simulation lowers it on ITS thread only.
+    static POW_VERIFY_ACTIVATION_OVERRIDE: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
+}
+/// The live activation height: [`POW_VERIFY_ACTIVATION_HEIGHT`] unless a simulation lowered it on
+/// this thread.
+pub fn pow_verify_activation_height() -> u64 {
+    let o = POW_VERIFY_ACTIVATION_OVERRIDE.with(|c| c.get());
+    if o == u64::MAX { POW_VERIFY_ACTIVATION_HEIGHT } else { o }
+}
+/// SIMULATION ONLY (chronos, integration tests): lower the gate so a chain built from genesis crosses
+/// it. Thread-local; never called by `sigil-node start`. `u64::MAX` restores the compiled-in height.
+#[doc(hidden)]
+pub fn override_pow_verify_activation_for_simulation(height: u64) {
+    POW_VERIFY_ACTIVATION_OVERRIDE.with(|c| c.set(height));
+}
+/// Must a block at `height` carry a valid proof-of-work solve that every node re-verifies on import?
+pub fn pow_verify_required(height: u64) -> bool {
+    pow_verify_required_with(height, pow_verify_activation_height())
+}
+/// Pure form of [`pow_verify_required`] (testable without the global).
+pub fn pow_verify_required_with(height: u64, activation: u64) -> bool {
+    height >= activation
+}
+
 /// V7 POOL ACTIVATION (2026-10-12): the block at which the shielded pool seals its 64-bit
 /// (v1, MiMC) epoch and opens a 256-bit (v7, Rescue-Prime) generation — see
 /// `sigil_state::shielded::ShieldedPool::activate_v7`. Per network, baked in at build time:
@@ -1035,6 +1081,32 @@ pub enum HeaderError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pow_verify_gate_is_dormant_off_r3_and_on_from_block_1_on_r3() {
+        // The pure form, no network assumption: dormant means never required.
+        assert!(!pow_verify_required_with(0, u64::MAX));
+        assert!(!pow_verify_required_with(u64::MAX - 1, u64::MAX));
+        // On a chain that scheduled it at 1: genesis (0) is exempt, every produced block is not.
+        assert!(!pow_verify_required_with(0, 1));
+        assert!(pow_verify_required_with(1, 1));
+        assert!(pow_verify_required_with(1_000_000, 1));
+        // The compiled-in height matches the network this binary was built for.
+        if g3_family(&NETWORK_ID) && bytes8_eq(&NETWORK_ID, b"sigil-r3") {
+            assert_eq!(POW_VERIFY_ACTIVATION_HEIGHT, 1, "r3 enforces PoW from its first produced block");
+        } else {
+            assert_eq!(POW_VERIFY_ACTIVATION_HEIGHT, u64::MAX, "every chain but r3 keeps PoW verification dormant");
+        }
+    }
+
+    #[test]
+    fn pow_verify_simulation_override_is_thread_local_and_restorable() {
+        assert_eq!(pow_verify_activation_height(), POW_VERIFY_ACTIVATION_HEIGHT);
+        override_pow_verify_activation_for_simulation(1);
+        assert!(pow_verify_required(1));
+        override_pow_verify_activation_for_simulation(u64::MAX);
+        assert_eq!(pow_verify_activation_height(), POW_VERIFY_ACTIVATION_HEIGHT);
+    }
 
     /// 2026-10-19: an empty `extensions` changes no hash — the field's JSON is stripped.
     #[test]

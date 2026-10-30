@@ -12,6 +12,10 @@
 
 #![warn(missing_docs)]
 
+/// HEADER V2 — the template-bound proof-of-work preimage, PoW check and block identity for
+/// epoch-2 permissionless PoW (Option A, hash-only). Dormant until a fresh epoch-2 genesis.
+pub mod pow_v2;
+
 use serde::{Deserialize, Serialize};
 
 /// Network ID baked into every header. Prevents replay across the

@@ -14,4 +14,5 @@
 #![forbid(unsafe_code)]
 
 pub mod difficulty;
+pub mod fork_choice;
 pub mod work;

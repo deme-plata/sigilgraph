@@ -25,6 +25,10 @@ pub mod breathing;
 /// control + persisted watermark). Opt-in alternative to the pure height schedule.
 pub mod controller;
 
+/// EMISSION V2 — the four-lane split (work / participation / dev / commons) for epoch-2
+/// permissionless PoW. Pure reward policy, dormant until a fresh epoch-2 genesis. See [`lanes`].
+pub mod lanes;
+
 /// Blocks per halving epoch.
 pub const HALVING_INTERVAL: u64 = 2_100_000;
 

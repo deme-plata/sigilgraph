@@ -1,0 +1,11 @@
+[package]
+name = "sigil-consensus"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "SIGIL epoch-2 consensus core — pure, deterministic PoW operations for Option A (hash-only permissionless PoW): the integer WORK a target represents, and the difficulty TARGET every node derives from the DAG's validated past. No I/O, no floats, no env overrides; imports no node or API code. Dormant until a fresh epoch-2 genesis."
+
+[dependencies]
+num-bigint = { workspace = true }
+num-traits = { workspace = true }
+sigil-header = { path = "../sigil-header" }

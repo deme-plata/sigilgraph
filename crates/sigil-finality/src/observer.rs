@@ -721,6 +721,38 @@ mod tests {
         assert_eq!(o.report(0).rejected_seen, 2);
     }
 
+    /// 2026-11-12, growing the live committee from one key to two (Epsilon + Stockholm) without a
+    /// flag day: for a while some nodes still know only the first key. Both kinds must settle the
+    /// SAME (height, spine, order), the old kind on the first key alone, the new kind only once
+    /// both have signed, and the new key's vote must not disturb an old node.
+    #[test]
+    fn a_committee_of_two_and_a_node_still_on_one_key_certify_the_same_block() {
+        let ks = keys(2);
+        let cfg = ObserverConfig { checkpoint_interval: 1, ..Default::default() };
+        let mut old = FinalityObserver::new(committee_of(&ks[..1]), cfg.clone());
+        let mut new = FinalityObserver::new(committee_of(&ks), cfg);
+        assert_eq!((old.report(0).quorum, new.report(0).quorum), (1, 2), "n=2 needs both keys");
+
+        let first = FinalityVote::sign(&ks[0], H, SPINE, ORDER);
+        let second = FinalityVote::sign(&ks[1], H, SPINE, ORDER);
+
+        // The first key's vote: enough for the old node, not for the new one.
+        assert!(matches!(old.observe(first.clone(), 10), ObserveOutcome::Certified { .. }));
+        assert!(matches!(new.observe(first, 10), ObserveOutcome::Accepted { votes_at_height: 1, .. }));
+        assert_eq!((old.finalized_height(), new.finalized_height()), (Some(H), None));
+
+        // The second key's vote: an old node refuses it and keeps what it had; the new node certifies.
+        let out = old.observe(second.clone(), 20);
+        assert!(matches!(out, ObserveOutcome::Rejected { reason: FinalityError::NotCommitteeMember, .. }), "{out:?}");
+        assert!(matches!(new.observe(second, 20), ObserveOutcome::Certified { .. }));
+        assert_eq!((old.finalized_height(), new.finalized_height()), (Some(H), Some(H)));
+
+        // With the second signer silent the new node never certifies: it stays on the depth rule.
+        let lone = FinalityVote::sign(&ks[0], H + 1, SPINE, ORDER);
+        assert!(matches!(new.observe(lone, 30), ObserveOutcome::Accepted { .. }));
+        assert_eq!(new.finalized_height(), Some(H), "one signature of two must not settle a block");
+    }
+
     #[test]
     fn a_duplicate_vote_is_not_counted_twice_toward_quorum() {
         let (mut o, ks) = obs(4, 32);

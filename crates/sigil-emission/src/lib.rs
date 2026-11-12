@@ -29,6 +29,11 @@ pub mod controller;
 /// permissionless PoW. Pure reward policy, dormant until a fresh epoch-2 genesis. See [`lanes`].
 pub mod lanes;
 
+/// REWARD BY POSITION — the subsidy as a pure function of a block's position, so every node can
+/// recompute it (no clock, no rate estimate, no floats). Dormant until an epoch-2 genesis names
+/// it. See [`position`].
+pub mod position;
+
 /// Blocks per halving epoch.
 pub const HALVING_INTERVAL: u64 = 2_100_000;
 

@@ -89,10 +89,20 @@ pub fn verify_validated_block(parent: &SigilState, post: &SigilState, block: &Bl
     //    and Σ coinbase_credit ≤ the deterministic per-block ceiling.
     let mut wallets: BTreeMap<WalletId, ()> = BTreeMap::new();
     for m in &block.transition.mutations {
-        if let StateMutation::SetBalance { wallet, token, .. } = m {
-            if *token == NATIVE {
+        match m {
+            StateMutation::SetBalance { wallet, token, .. } if *token == NATIVE => {
                 wallets.insert(*wallet, ());
             }
+            // 2026-11-12: a deposit debits `from` INSIDE the chokepoint, with no `SetBalance` in the
+            // list — so "any native change IS a SetBalance" was false, and a fabricated `Shield` of a
+            // victim's balance (no signed tx carried) never entered this set: the block passed with
+            // the victim drained into a note the maker chose (tooth
+            // `forged_shield_of_a_victims_public_balance_is_rejected`, red before this arm). An honest
+            // deposit is unaffected: its carried tx re-executes the same debit, so the credit is 0.
+            StateMutation::Shield { from, .. } => {
+                wallets.insert(*from, ());
+            }
+            _ => {}
         }
     }
     // u's native SetBalances too (a re-executed send credits a recipient the block prefix may also
@@ -269,5 +279,30 @@ mod tests {
         let post = post_of(&parent, &block);
         let err = verify_validated_block(&parent, &post, &block, 1).unwrap_err().to_string();
         assert!(err.contains("bad signature"), "expected a bad-signature rejection, got: {err}");
+    }
+
+    /// 2026-11-12, found by a probe during the open-block-making review. A block-maker fabricates a DEPOSIT of the victim's whole public balance into a private note
+    /// whose commitment the maker chose. No signed transaction is carried. A `Shield` mutation debits
+    /// `from` inside the chokepoint without a `SetBalance`, so the question is whether step 4's wallet
+    /// set ever looks at the victim.
+    #[test]
+    fn forged_shield_of_a_victims_public_balance_is_rejected() {
+        let mut parent = SigilState::new();
+        fund(&mut parent, VICTIM, 1_000);
+        let envelope = sigil_header::IS_G3.then(|| {
+            let a = sigil_shield::wallet_v7::AccountV7::from_seed([7u8; 32]);
+            sigil_shield::wallet_v7::seal_output_v7(1, a.blinding(0), &a.pk_enc_hex(), "").unwrap().0
+        });
+        let block = block_with(
+            vec![
+                StateMutation::SetBalance { wallet: MINER, token: NATIVE, amount: ONE_SIGIL },
+                StateMutation::Shield { from: VICTIM, amount: 1_000, cm: [9u8; 32], note_ciphertext: envelope },
+            ],
+            vec![],
+        );
+        let post = post_of(&parent, &block);
+        assert_eq!(post.balance_of(&VICTIM, &NATIVE), 0, "the forged deposit did drain the victim");
+        let err = verify_validated_block(&parent, &post, &block, 1).unwrap_err().to_string();
+        assert!(err.contains("forged debit"), "a deposit nobody signed must be refused as a forged debit, got: {err}");
     }
 }

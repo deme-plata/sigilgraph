@@ -8,11 +8,13 @@
 //! observed-vs-expected timespan, clamped, with a bootstrap) and exact integer math — but it is
 //! SIGIL's own engine. It MUST be differential-tested against the pinned Kaspa DAA (kip-0004 +
 //! rusty-kaspa `difficulty.rs` / `window.rs`) before mainnet. The sampled sparse window, the
-//! minimum-timestamp removal and the past-median-time rule are the hardening deltas, to be tracked
+//! minimum-timestamp removal are the remaining hardening deltas (the past-median-time + future-drift rules
+//! landed in `timestamp.rs`, 2026-11-12), to be tracked
 //! in docs/consensus-v2/UPSTREAM.lock with a frozen commit SHA, license and golden vectors.
 
 #![forbid(unsafe_code)]
 
 pub mod difficulty;
 pub mod fork_choice;
+pub mod timestamp;
 pub mod work;

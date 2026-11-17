@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Where we're going · SIGIL</title>
+<meta name="description" content="Station 14 of the SIGIL datacenter on its own: the planets' corkscrew around the Sun's line of travel through the Milky Way. Measured directions; live K gauges ride along.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet">
+<!--
+  2026-11-17 (rocky; Viktor: "make the corkscrew animation also show on the front page").
+  Station 14 of /datacenter.html on its own, so the front page can frame it. It runs the SAME
+  module (/datacenter-motion.js) with the same tested sky maths (/datacenter-sky.js); nothing is
+  re-implemented here. Being its own page is the point: the module places its labels by the
+  window's size, and inside a frame the window IS the frame.
+  Cheap by construction: three.js loads only when the frame is near the screen (the front page
+  marks it loading="lazy"), the loop stops whenever the frame is scrolled away or the tab is
+  hidden, and reduced-motion / save-data visitors get one still frame instead of a loop.
+-->
+<style>
+  :root{--mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
+  html,body{margin:0;height:100%;background:#05060c;overflow:hidden}
+  #c{display:block;width:100%;height:100%;cursor:pointer}
+  #ui{position:fixed;inset:0;pointer-events:none}
+  #hint{position:fixed;right:10px;bottom:9px;font:600 9.5px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;
+    color:#a5b5ae;background:rgba(5,6,12,.62);border:1px solid rgba(125,227,195,.18);padding:6px 9px;border-radius:999px;
+    pointer-events:none;opacity:.85}
+  #clock{position:fixed;left:10px;bottom:9px;font:600 9.5px/1 var(--mono);letter-spacing:.1em;color:#7de3c3;
+    background:rgba(5,6,12,.62);padding:6px 9px;border-radius:999px;pointer-events:none}
+  #nogl{display:none;position:fixed;inset:0;place-items:center;text-align:center;padding:24px;
+    font:500 13px/1.6 var(--mono);color:#a5b5ae}
+  body.nogl #nogl{display:grid} body.nogl #c, body.nogl #hint, body.nogl #clock{display:none}
+  @media (max-width:520px){ #hint{display:none} }
+</style>
+</head>
+<body>
+<canvas id="c" aria-hidden="true"></canvas>
+<div id="ui"></div>
+<span id="clock" aria-hidden="true">tonight</span>
+<span id="hint" aria-hidden="true">open the full view ↗</span>
+<div id="nogl">This browser could not start WebGL, so the animation cannot run here.<br>
+  The numbers beside it are the same measurements.</div>
+<script type="module">
+import * as THREE from '/three/three.module.min.js';
+import {createMotion} from '/datacenter-motion.js?v=20261117-1';
+
+const embedded = (() => { try { return window.top !== window.self; } catch (e) { return true; } })();
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+           || !!(navigator.connection && navigator.connection.saveData);
+const FULL = '/datacenter.html#motion';
+
+/* ── scene: the same renderer settings as the datacenter page ─────────────────────────── */
+const canvas = document.getElementById('c');
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({canvas, antialias:true, powerPreference:'low-power'});
+} catch (e) { document.body.classList.add('nogl'); throw e; }
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x05060c);
+const camera = new THREE.PerspectiveCamera(42, 1, 0.5, 30000);
+
+/* starfield: rides with the camera, and sits BEYOND the corkscrew (20–26 thousand units out)
+   so no star is ever drawn in front of a planet */
+const stars = (() => {
+  const N = 1400, pos = new Float32Array(N*3);
+  for (let i = 0; i < N; i++) {
+    const v = new THREE.Vector3().randomDirection().multiplyScalar(20000 + Math.random()*6000);
+    pos[i*3] = v.x; pos[i*3+1] = v.y; pos[i*3+2] = v.z;
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const p = new THREE.Points(g, new THREE.PointsMaterial({color:0x9aa0c8, size:1.8, sizeAttenuation:false, transparent:true, opacity:.7}));
+  scene.add(p); return p;
+})();
+
+/* ── the two live passengers ────────────────────────────────────────────────────────────
+   K_fix: the front page already runs kgauge.js; read its last reading (same origin). On its
+   own this page loads kgauge.js itself. K⊕: the Earth-rotation feed, with the same fallback
+   file the datacenter page uses. Neither value moves anything but a colour and an arc. */
+const EARTH = {k:null, regime:null};
+async function loadEarth() {
+  for (const u of ['/v1/earth/latest', '/eop/latest.json']) {
+    try {
+      const r = await fetch(u, {cache:'no-store'}); if (!r.ok) continue;
+      const L = await r.json();
+      if (L && L.today && L.today.k_resid != null) { EARTH.k = L.today.k_resid; EARTH.regime = L.today.regime || 'unknown'; return; }
+    } catch (e) { /* try the next source */ }
+  }
+}
+const kfix = () => {
+  try { if (embedded && window.parent.__kgLast) return window.parent.__kgLast; } catch (e) { /* cross-origin parent */ }
+  return window.__kgLast || null;
+};
+if (!embedded) { const s = document.createElement('script'); s.src = '/kgauge.js?v=1789405343'; s.defer = true; document.head.append(s); }
+loadEarth(); setInterval(loadEarth, 600000);
+
+const motion = createMotion(THREE, scene, camera, {
+  kfix,
+  earth: () => EARTH.k == null ? null : {k:EARTH.k, regime:EARTH.regime},
+});
+
+/* ── camera: station 14's tilt, closer, seen from the side of the line of travel ───────────
+   The module turns the cosmos by 0.9·θ while the camera orbits by θ, so the view drifts
+   slowly (0.1·θ). TARGET puts the camera about 60° off the line of travel, ahead of the
+   Sun: the planets come toward you and their corkscrews trail away behind them. The camera
+   aims one drawn year BEHIND the Sun, so the trails, not empty space, fill the window. */
+const ALPHA0 = Math.PI + 0.55, TARGET = 0.52 + 2*Math.PI;      // the camera's bearing in the cosmos frame
+let theta = (TARGET - ALPHA0)/0.1;
+const SPIN = 0.02, TILT = 0.26, R0 = 4400, AIM_BACK = 1100;     // the datacenter's station 14 sits at 6300
+const vG = motion.budget.vecs.vGal;
+const FWD_LOCAL = new THREE.Vector3(vG[1], vG[2], vG[0]).normalize();   // the module's G2C: the Sun's line of travel
+const Y = new THREE.Vector3(0, 1, 0), aim = new THREE.Vector3();
+function placeCamera() {
+  const r = R0*Math.min(1.9, Math.max(1, Math.pow(1.6/camera.aspect, 0.75)));   // narrow frames step back
+  aim.copy(FWD_LOCAL).multiplyScalar(-AIM_BACK).applyAxisAngle(Y, 0.9*theta - ALPHA0);   // = the module's cosmos turn
+  camera.position.set(r*Math.cos(TILT)*Math.sin(theta), r*Math.sin(TILT), r*Math.cos(TILT)*Math.cos(theta)).add(aim);
+  camera.lookAt(aim);
+  camera.updateMatrixWorld();      // labels project with THIS frame's camera, not the last render's
+}
+
+/* ── the loop: runs only while someone can see it ──────────────────────────────────────── */
+const jdNow = () => Date.now()/86400000 + 2440587.5;
+const clockEl = document.getElementById('clock');
+let years = 0;
+function step(dt) {
+  theta += SPIN*dt;
+  years += dt*0.25*(still ? 0 : 1);                         // the module's clock: one year every 4 s
+  placeCamera();
+  motion.update(1, 0, jdNow(), dt, theta, 0);
+  stars.position.copy(camera.position);
+  renderer.render(scene, camera);
+  clockEl.textContent = still ? 'tonight · still' : (years < 0.05 ? 'tonight' : `tonight + ${years.toFixed(1)} yr`);
+}
+let onScreen = true, tabShown = !document.hidden, running = false;
+const clock = new THREE.Clock();
+function frame() {
+  if (!(onScreen && tabShown)) { running = false; return; }
+  step(Math.min(0.05, clock.getDelta()));
+  requestAnimationFrame(frame);
+}
+function kick() {
+  if (still) { step(0); return; }
+  if (onScreen && tabShown && !running) { running = true; clock.getDelta(); requestAnimationFrame(frame); }
+}
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false); camera.aspect = w/h; camera.updateProjectionMatrix();
+  if (still || !running) step(0);
+}
+/* an observer inside a frame measures against the TOP page's viewport, so this is true
+   exactly when the visitor has scrolled the frame into view */
+new IntersectionObserver(es => { onScreen = es[es.length - 1].isIntersecting; kick(); }, {threshold:0.01}).observe(canvas);
+document.addEventListener('visibilitychange', () => { tabShown = !document.hidden; kick(); });
+addEventListener('resize', resize);
+if (still) setInterval(() => step(0), 20000);               // a still frame still shows fresh gauge readings
+canvas.addEventListener('click', () => { try { (embedded ? window.top : window).location.href = FULL; } catch (e) { window.open(FULL, '_top'); } });
+resize(); kick();
+window.SG_CORK = {motion, get running() { return running; }, get onScreen() { return onScreen; }, get years() { return years; }};
+</script>
+</body>
+</html>

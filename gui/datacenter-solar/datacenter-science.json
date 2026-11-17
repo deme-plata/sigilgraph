@@ -1,0 +1,18 @@
+{
+  "source": "flux/crates/flux-science/src/constants.rs",
+  "G": 6.6743e-11,
+  "c_m_s": 299792458.0,
+  "model": "JPL approximate Keplerian elements (Standish, Table 1, 1800-2050): live elliptical, inclined orbits in the J2000 ecliptic, placed in the globe's equatorial sky frame; compressed display scale (a^0.45)",
+  "orbital_distances_source": "https://nssdc.gsfc.nasa.gov/planetary/factsheet/",
+  "positions_source": "https://ssd.jpl.nasa.gov/planets/approx_pos.html",
+  "codata": "2022 (G and c identical to 2018), read via flux_science_codata from the BLAKE3-pinned NIST tables",
+  "motion_sources": {
+    "sun_vs_cmb": "Planck 2018 I, arXiv:1807.06205",
+    "sun_vs_lsr": "Schonrich, Binney & Dehnen 2010, arXiv:0912.3693",
+    "sgr_a_proper_motion": "Reid & Brunthaler 2020, arXiv:2001.04386",
+    "R0": "GRAVITY Collaboration 2021, A&A 647, A59",
+    "local_group_vs_cmb": "Kogut et al. 1993, arXiv:astro-ph/9312056",
+    "andromeda": "van der Marel et al. 2012, arXiv:1205.6864; Sawala et al. 2025 (ESA/Hubble heic2508)"
+  },
+  "updated": "2026-11-17"
+}

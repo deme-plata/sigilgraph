@@ -1,0 +1,1512 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>SIGIL Datacenter — the network, from orbit to the rack</title>
+<meta name="description" content="A live 3D view of the SIGIL network: every peer the node is actually connected to, placed on a globe, then down to the machines. SAP and X-Algo scoring computed in the browser from what the node really publishes." />
+<style>
+  :root{
+    --vio:#a78bfa; --vio-dim:#7c5cd6; --cy:#5eead4; --hot:#f0a868; --bad:#ff6b6b;
+    --bg:#05060c; --ink:#eae9f5; --muted:#8b8aa8;
+    --panel:rgba(11,10,22,.85); --line:rgba(167,139,250,.20);
+    --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    --sans:Inter,system-ui,-apple-system,'Segoe UI',sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font-family:var(--sans);
+    -webkit-font-smoothing:antialiased;overscroll-behavior:none}
+  a{color:var(--vio)}
+  code{font-family:var(--mono);font-size:.94em}
+  #scene{position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:0;display:block}
+  #scroller{position:fixed;inset:0;z-index:1;overflow-y:scroll;overflow-x:hidden;scrollbar-width:none}
+  #scroller::-webkit-scrollbar{display:none}
+  #track{width:1px}
+  #ui{position:fixed;inset:0;z-index:2;pointer-events:none}
+  .card{pointer-events:auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;
+    backdrop-filter:blur(15px) saturate(1.3);-webkit-backdrop-filter:blur(15px) saturate(1.3);
+    box-shadow:0 18px 52px rgba(0,0,0,.65)}
+
+  #head{position:absolute;top:18px;left:18px;max-width:min(420px,46vw);padding:16px 18px 15px;z-index:3}  /* search results paint over the stage card */
+  #head h1{margin:0;font-size:18px;letter-spacing:.015em;line-height:1.3}
+  #head h1 b{color:var(--vio);font-weight:800}
+  #head p{margin:9px 0 0;font-size:12.5px;line-height:1.55;color:var(--muted)}
+  .kbadge{display:inline-flex;align-items:center;gap:6px;font:700 9.5px/1 var(--mono);
+    letter-spacing:.2em;text-transform:uppercase;color:#0a0810;background:var(--vio);
+    padding:4px 8px;border-radius:999px;margin-bottom:10px}
+  #live{margin-top:12px;display:flex;gap:15px;flex-wrap:wrap;font:600 11px/1.3 var(--mono);color:var(--muted)}
+  #live span b{color:var(--cy);font-weight:700}
+  #live .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#39384d;
+    margin-right:6px;vertical-align:middle;transition:background .2s,box-shadow .2s}
+  #live .dot.on{background:var(--cy);box-shadow:0 0 10px 3px rgba(94,234,212,.6)}
+
+  #stage{position:absolute;left:18px;bottom:18px;max-width:min(440px,48vw);padding:15px 18px 16px}
+  #stage .num{font:700 10px/1 var(--mono);letter-spacing:.22em;text-transform:uppercase;color:var(--vio-dim)}
+  #stage h2{margin:9px 0 0;font-size:16px;line-height:1.3}
+  #stage p{margin:8px 0 0;font-size:12.5px;line-height:1.6;color:var(--muted)}
+  #stage .fig{margin-top:11px;font:600 11px/1.55 var(--mono);color:var(--muted);
+    border-top:1px solid var(--line);padding-top:9px}
+  #stage .fig b{color:var(--ink)} #stage .fig .hot{color:var(--hot)}
+
+  #rail{position:absolute;right:18px;top:18px;width:206px;padding:11px}
+  .rz{pointer-events:auto;display:flex;gap:10px;align-items:center;width:100%;text-align:left;cursor:pointer;
+    background:transparent;border:0;color:var(--muted);padding:7px 8px;border-radius:9px;
+    font:600 11px/1.25 var(--mono)}
+  .rz:hover{background:rgba(167,139,250,.08);color:var(--ink)}
+  .rz.on{background:rgba(167,139,250,.16);color:var(--ink)}
+  .rz i{width:7px;height:7px;border-radius:50%;background:#33324a;flex:none;transition:.15s}
+  .rz.on i{background:var(--vio);box-shadow:0 0 9px 2px rgba(167,139,250,.6)}
+
+  #panel{position:absolute;right:18px;bottom:18px;width:min(400px,46vw);padding:14px 16px 15px;
+    max-height:min(60vh,620px);overflow:auto;
+    opacity:0;transform:translateY(10px);transition:opacity .35s,transform .35s;pointer-events:none}
+  #panel.show{opacity:1;transform:none;pointer-events:auto}
+  #panel::-webkit-scrollbar{width:5px}
+  #panel::-webkit-scrollbar-thumb{background:rgba(167,139,250,.3);border-radius:9px}
+  #panel h3{margin:0 0 10px;font:700 10px/1 var(--mono);letter-spacing:.2em;text-transform:uppercase;color:var(--vio-dim)}
+  .row{display:flex;justify-content:space-between;gap:10px;font:600 11.5px/1.85 var(--mono);color:var(--muted)}
+  .row b{color:var(--ink);font-weight:700}
+  .row.hot b{color:var(--hot)} .row.bad b{color:var(--bad)} .row.ok b{color:var(--cy)}
+  .row .w{color:var(--vio-dim);font-weight:600}
+  .bar{position:relative;height:8px;border-radius:5px;background:rgba(255,255,255,.05);margin:2px 0 7px;overflow:hidden}
+  .bar i{position:absolute;top:0;bottom:0;left:0;border-radius:5px;background:var(--vio);display:block}
+  .bar i.c{background:var(--cy)} .bar i.n{background:#3a3950}
+  .note{margin-top:11px;font:600 10.5px/1.6 var(--mono);color:var(--muted);
+    border-top:1px solid var(--line);padding-top:9px}
+  .note b{color:var(--hot)}
+  .peer{display:flex;justify-content:space-between;gap:8px;font:600 10.5px/1.7 var(--mono);color:var(--muted)}
+  .peer b{color:var(--ink);font-weight:600}
+
+  #parity{position:absolute;left:50%;top:14px;transform:translateX(-50%);padding:9px 14px;
+    font:700 10px/1.3 var(--mono);letter-spacing:.12em;text-transform:uppercase;
+    color:#0a0810;background:var(--bad);border-radius:9px;display:none;max-width:70vw}
+  #hint{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);
+    font:600 10px/1 var(--mono);letter-spacing:.2em;text-transform:uppercase;color:#4e4d66;transition:opacity .4s}
+  @media(max-width:900px){#rail{display:none}#panel{display:none}
+    #head,#stage{max-width:calc(100vw - 36px)}}
+  .row .q{display:inline-block;min-width:13px;height:13px;line-height:12px;text-align:center;border-radius:50%;font-size:9px;color:var(--vio-dim);border:1px solid var(--vio-dim);text-decoration:none;margin-left:4px;opacity:.8;vertical-align:1px}
+  .row .q:hover,.row .q.on{color:var(--cy);border-color:var(--cy);opacity:1}
+  #live b[data-tip]{cursor:help;border-bottom:1px dotted var(--vio-dim)}
+  #tippop{position:fixed;z-index:60;max-width:440px;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 12px 10px;box-shadow:0 12px 40px #000c;backdrop-filter:blur(8px)}
+  #tippop .note{margin-top:0;border-top:0;padding-top:0}
+  .tipbar{margin-top:9px;font:600 10px/1.6 var(--mono);color:var(--vio-dim);text-align:right}
+  .tipbar a{color:var(--vio-dim);text-decoration:none;border-bottom:1px dotted var(--vio-dim)} .tipbar a:hover{color:var(--cy)}
+  #alabels{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .3s}
+  .alabel{position:absolute;transform:translate(-50%,-50%);font:600 11px/1.3 var(--mono);letter-spacing:.08em;color:#cfd6ff;
+    text-shadow:0 0 10px #000,0 0 22px rgba(0,0,0,.9);white-space:nowrap;text-align:center}
+  .alabel small{display:block;font-weight:600;font-size:9px;letter-spacing:.06em;color:var(--muted);margin-top:2px}
+  .alabel i{font-style:italic} .alabel sup,.alabel sub{font-size:.7em}
+  .alabel.big{font-size:17px;letter-spacing:.12em;text-transform:uppercase;color:#eae9f5}
+  .alabel.gold{color:#ffd98a} .alabel.cy{color:var(--cy)} .alabel.vio{color:var(--vio)} .alabel.dim{color:#8b8aa8}
+  #asearch{margin-top:11px;display:flex;gap:8px;align-items:center}
+  #aq{flex:1;min-width:0;background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:9px;color:var(--ink);
+    font:600 11.5px/1.4 var(--mono);padding:7px 10px;outline:none}
+  #aq:focus{border-color:var(--cy);box-shadow:0 0 0 3px rgba(94,234,212,.12)}
+  #aq::placeholder{color:#5e5d78}
+  #aqmeta{font:600 9.5px/1 var(--mono);color:var(--vio-dim);white-space:nowrap}
+  #ares{margin-top:6px;max-height:min(30vh,260px);overflow:auto;display:none}
+  #ares.show{display:block}
+  #ares::-webkit-scrollbar{width:5px} #ares::-webkit-scrollbar-thumb{background:rgba(167,139,250,.3);border-radius:9px}
+  .ahit{display:flex;gap:8px;align-items:flex-start;padding:6px 6px;border-radius:8px;cursor:pointer;font:600 10.5px/1.45 var(--mono);color:var(--muted)}
+  .ahit:hover{background:rgba(167,139,250,.08);color:var(--ink)}
+  .ahit .k{flex:none;font-size:8.5px;letter-spacing:.14em;text-transform:uppercase;padding:2px 6px;border-radius:999px;margin-top:2px;color:#0a0810;background:var(--vio)}
+  .ahit .k.reading{background:var(--cy)} .ahit .k.attest{background:var(--hot)} .ahit .k.alert{background:var(--bad)}
+  .ahit b{color:var(--ink);font-weight:700} .ahit small{display:block;color:var(--muted);font-weight:600;font-size:9.5px;margin-top:1px;white-space:normal}
+  .ahit a{color:var(--cy);text-decoration:none;border-bottom:1px dotted var(--cy)}
+  #aview{display:none;margin-top:8px;font:600 10.5px/1.5 var(--mono);color:var(--hot)}
+  #aview.show{display:block} #aview a{color:var(--cy)}
+
+  #scale-nav{position:fixed;left:50%;top:18px;transform:translateX(-50%);display:flex;gap:4px;padding:5px;z-index:5}
+  #scale-nav button{border:0;border-radius:8px;background:transparent;color:var(--ink);padding:9px 12px;font:600 11px var(--mono);cursor:pointer}
+  #scale-nav button:hover,#scale-nav button:focus-visible{background:#a78bfa33;outline:1px solid var(--cy)}
+  #solar-labels{position:absolute;inset:0;pointer-events:none}
+  .solar-label{position:absolute;transform:translate(-50%,-100%);font:600 11px var(--mono);letter-spacing:.08em;color:#d7d3ef;text-shadow:0 2px 4px #000,0 0 8px #000}
+  #rail{top:58px}   /* the K-gauge chip (kgauge.js) sits top-right, above the rail */
+  @media(max-width:1100px){#scale-nav{top:auto;bottom:12px}#stage{bottom:65px}#hint{display:none}}
+  @media(max-width:600px){#head p,#asearch,#live{display:none}#head{padding:10px 14px}#stage{max-height:34vh;overflow:auto;padding:12px 14px}#scale-nav{white-space:nowrap}#scale-nav button{padding:10px}}
+</style>
+</head>
+<body>
+<canvas id="scene"></canvas>
+<div id="scroller"><div id="track"></div></div>
+
+<div id="ui">
+  <nav id="scale-nav" class="card" aria-label="View scale">
+    <button data-scale="racks">Datacenter</button><button data-scale="planet">Earth</button><button data-scale="solar">Solar system</button><button data-scale="motion">Where we're going</button><button data-scale="galaxy">Milky Way ↗</button>
+  </nav>
+  <div id="parity"></div>
+  <div id="head" class="card">
+    <div class="kbadge">SIGIL · live</div>
+    <h1>The planet is the clock, the datacenter is the <b>network</b></h1>
+    <p>The globe is turned by the real Earth Rotation Angle and lit by the real Sun; the pole, the
+       day length and the fluids that push them come from the IERS and GFZ through
+       <code>/v1/earth</code>. Every peer is one this node is connected to right now, from
+       <code>/v1/network/topology</code>. Scroll from orbit down to the rack ·
+       <a href="/kristensen-board.html">board</a> · <a href="/kristensen-earth.html">charts</a> · <a href="/kristensen-verify.html">verify</a> · <a href="#aeon">the aeon</a></p>
+    <div id="live">
+      <span><i class="dot" id="d1"></i>height <b id="mHeight">…</b></span>
+      <span>peers <b id="mPeers">…</b></span>
+      <span>hashrate <b id="mHps">…</b></span>
+      <span>supply <b id="mSupply">…</b></span>
+      <span><i class="dot" id="d2"></i>K⊕ <b id="mKe" data-tip="k_resid">…</b> <b id="mKeReg" style="color:var(--hot)"></b></span>
+      <span>ERA <b id="mEra" data-tip="era">…</b></span>
+      <span>LOD <b id="mLod" data-tip="lod">…</b></span>
+      <span>time ×<select id="tlapse" style="background:transparent;color:var(--cy);border:0;font:inherit"><option value="1">1</option><option value="600">600</option><option value="3600">3600</option><option value="86400">86400</option></select></span>
+    </div>
+    <div id="asearch"><input id="aq" type="search" placeholder="search the aether · a date, MJD, elevated, attest, forecast…" autocomplete="off" spellcheck="false"><span id="aqmeta"></span></div>
+    <div id="ares"></div>
+    <div id="aview"></div>
+  </div>
+
+  <div id="rail" class="card"></div>
+
+  <div id="stage" class="card">
+    <div class="num" id="stnum">00 / 11</div>
+    <h2 id="sttitle">The planet, oriented</h2>
+    <p id="sttext"></p>
+    <div class="fig" id="stfig"></div>
+  </div>
+
+  <div id="panel" class="card"><h3 id="ptitle">Panel</h3><div id="pbody"></div></div>
+  <div id="hint">scroll · drag to look · ↑↓ to step</div>
+</div>
+
+<script src="/kgauge.js?v=1789405343" defer></script>
+<script type="module">
+import * as THREE from '/three/three.module.min.js';
+import {createSolarSystem} from '/datacenter-solar2.js?v=20261117-1';
+import {createMotion} from '/datacenter-motion.js?v=20261117-1';
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   1 · THE SCORING — line-for-line from flux-p2p
+       sap.rs :: SAPWeights::default()   x_algo.rs :: CrossWeights::default()
+       sap.rs :: composite_score()
+   ═════════════════════════════════════════════════════════════════════════ */
+const SAP_W = {contribution:0.30, latency:0.25, stake:0.20, accuracy:0.15, uptime:0.10};
+/* x_algo.rs names the weights temporal/consensus/tx_quality/topology/econ and
+   maps them onto the dimensions in recompute_total. Keying them by DIMENSION
+   here makes that mapping structural instead of a thing to get wrong. */
+const X_W   = {temporal_trust:0.30, consensus_align:0.25, tx_quality:0.20,
+               topology_rank:0.15, econ_efficiency:0.10};
+const LOW_TRUST = 0.30;                       // composite below this fires an alert
+
+const sapTotal = c => Math.min(1, Math.max(0,
+  c.contribution*SAP_W.contribution + c.latency*SAP_W.latency + c.stake*SAP_W.stake
+  + c.accuracy*SAP_W.accuracy + c.uptime*SAP_W.uptime));
+const xTotal = d => Math.min(1, Math.max(0,
+  d.temporal_trust*X_W.temporal_trust + d.consensus_align*X_W.consensus_align
+  + d.tx_quality*X_W.tx_quality + d.topology_rank*X_W.topology_rank
+  + d.econ_efficiency*X_W.econ_efficiency));
+/* composite_score(): SAP 60% + X-Algo 40% */
+const composite = (sap, xalgo) => Math.min(1, Math.max(0, sap*0.6 + xalgo*0.4));
+/* sap.rs: latency is 1.0 below 100 ms and decays to 0 at 1 s */
+const latencyScore = ms => Math.min(1, Math.max(0, 1 - (ms - 100) / 900));
+
+/* Report the weight actually covered, never a score built on guesses. */
+function partial(parts, weights){
+  let got = 0, cov = 0;
+  for (const k in weights){ const v = parts[k]; if (v != null){ got += v*weights[k]; cov += weights[k]; } }
+  return {value: got, coverage: cov, normalized: cov > 0 ? got/cov : 0};
+}
+
+/* The red pen. If these ever stop matching flux-p2p, the page says so. */
+const PARITY = (() => {
+  const bad = [], near = (n,g,w,e=1e-12)=>{ if(!(Math.abs(g-w)<e)) bad.push(`${n}: ${g} ≠ ${w}`); };
+  near('sap weights sum', Object.values(SAP_W).reduce((a,b)=>a+b,0), 1.0, 1e-9);
+  near('x weights sum',   Object.values(X_W).reduce((a,b)=>a+b,0), 1.0, 1e-9);
+  near('composite 1,1',   composite(1,1), 1.0);
+  near('composite 1,0',   composite(1,0), 0.6);
+  near('composite 0,1',   composite(0,1), 0.4);
+  near('latency 100ms',   latencyScore(100), 1.0);
+  near('latency 1000ms',  latencyScore(1000), 0.0);
+  near('latency 550ms',   latencyScore(550), 0.5);
+  const perfect = sapTotal({contribution:1,latency:1,stake:1,accuracy:1,uptime:1});
+  near('sap all-ones', perfect, 1.0, 1e-9);
+  /* Key-mismatch guard. The first version of this page keyed X_W by weight name
+     and the parts by dimension name, so partial() silently matched 1 of 5 and
+     every X-Algo panel read 0.000. Asserting full coverage through the SAME
+     function the UI calls is what makes that impossible to ship again. */
+  const ones = o => Object.fromEntries(Object.keys(o).map(k => [k, 1]));
+  near('sap coverage', partial(ones(SAP_W), SAP_W).coverage, 1.0, 1e-9);
+  near('x coverage',   partial(ones(X_W),   X_W).coverage,   1.0, 1e-9);
+  near('x all-ones',   xTotal(ones(X_W)), 1.0, 1e-9);
+  return bad;
+})();
+if (PARITY.length){
+  const el = document.getElementById('parity');
+  el.style.display='block'; el.textContent = 'scoring parity FAILED — ' + PARITY.join(' · ');
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   2 · WHERE A PEER IS — inferred from RIR allocation, NOT geolocated.
+       The node does not know where its peers are and this page does not ask
+       anybody. First octet → regional internet registry → a region centroid,
+       then a deterministic jitter from the peer id so two peers in one region
+       do not stack. Labelled as inferred everywhere it is shown.
+   ═════════════════════════════════════════════════════════════════════════ */
+const REGIONS = {
+  RIPE:    {name:'Europe / RIPE',       lat: 50.0, lon:  10.0},
+  ARIN:    {name:'North America / ARIN',lat: 39.0, lon: -97.0},
+  APNIC:   {name:'Asia-Pacific / APNIC',lat: 24.0, lon: 113.0},
+  LACNIC:  {name:'Latin America',       lat:-14.0, lon: -55.0},
+  AFRINIC: {name:'Africa / AFRINIC',    lat:  2.0, lon:  20.0},
+  UNKNOWN: {name:'unknown',             lat:  0.0, lon:   0.0},
+};
+/* Coarse first-octet → RIR. Public allocation data, not a lookup service. */
+function rirOf(ip){
+  const a = parseInt((ip||'').split('.')[0], 10);
+  if (!Number.isFinite(a)) return 'UNKNOWN';
+  if (a===10 || a===127 || a===172 || a===192) return 'UNKNOWN';           // private / local
+  if ([2,5,25,31,37,46,51,53,57,62,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,
+       109,141,145,151,176,178,185,188,193,194,195,212,213,217].includes(a)) return 'RIPE';
+  if ([1,14,27,36,39,42,43,49,58,59,60,61,101,103,106,110,111,112,113,114,115,116,117,118,119,
+       120,121,122,123,124,125,126,133,150,153,163,171,175,180,182,183,202,203,210,211,218,219,
+       220,221,222,223].includes(a)) return 'APNIC';
+  if ([177,179,181,186,187,189,190,191,200,201].includes(a)) return 'LACNIC';
+  if ([102,105,154,196,197].includes(a)) return 'AFRINIC';
+  if (a===159) return 'APNIC';                    // 159.195/16 is APNIC-allocated
+  return 'ARIN';
+}
+function hash32(s){ let h = 2166136261; for (let i=0;i<s.length;i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h>>>0)/4294967295; }
+function latLonFor(ip, peerId){
+  const r = REGIONS[rirOf(ip)];
+  const j1 = hash32(peerId + 'a'), j2 = hash32(peerId + 'b');
+  return {lat: r.lat + (j1-0.5)*26, lon: r.lon + (j2-0.5)*46, region: r.name};
+}
+const R_EARTH = 100;
+function toXYZ(lat, lon, r = R_EARTH){
+  const p = (90 - lat) * Math.PI/180, t = (lon + 180) * Math.PI/180;
+  return new THREE.Vector3(-r*Math.sin(p)*Math.cos(t), r*Math.cos(p), r*Math.sin(p)*Math.sin(t));
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   3 · SCENE
+   ═════════════════════════════════════════════════════════════════════════ */
+const canvas = document.getElementById('scene');
+const renderer = new THREE.WebGLRenderer({canvas, antialias:true, powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x05060c);
+const camera = new THREE.PerspectiveCamera(42, 1, 0.5, 30000);
+
+const hemi = new THREE.HemisphereLight(0xa9b6ff, 0x120e20, 0.30); scene.add(hemi);
+const key = new THREE.DirectionalLight(0xd8ccff, 0.35); key.position.set(-180,140,220); scene.add(key);
+/* the Sun: a real direction from a low-precision solar ephemeris (Meeus), so the terminator is real */
+const sun = new THREE.DirectionalLight(0xfff0d2, 3.4); sun.position.set(900,0,0); scene.add(sun);
+const D2R = Math.PI/180, ARCSEC = Math.PI/648000;
+const jdNow = () => Date.now()/86400000 + 2440587.5;
+/* Earth Rotation Angle (IERS Conventions): ERA = 2π(0.7790572732640 + 1.00273781191135448·(JD_UT1 − 2451545)) */
+const eraOf = jdUT1 => { const f = 0.7790572732640 + 1.00273781191135448*(jdUT1 - 2451545.0); return 2*Math.PI*(f - Math.floor(f)); };
+/* equation of the origins (precession in RA, IAU 2006), so an equinox RA can be placed in the ERA frame */
+const eqOrigins = jd => { const T = (jd + 69.2/86400 - 2451545.0)/36525; return (0.014506 + 4612.156534*T + 1.3915817*T*T)*ARCSEC; };
+function sunOf(jd){
+  const n = jd - 2451545.0, L = (280.460 + 0.9856474*n)*D2R, g = (357.528 + 0.9856003*n)*D2R;
+  const lam = L + (1.915*Math.sin(g) + 0.020*Math.sin(2*g))*D2R, eps = (23.439 - 0.0000004*n)*D2R;
+  const ra = Math.atan2(Math.cos(eps)*Math.sin(lam), Math.cos(lam)), dec = Math.asin(Math.sin(eps)*Math.sin(lam));
+  const a = ra - eqOrigins(jd);                      // "world RA": the angle the ERA frame measures
+  return {dir: new THREE.Vector3(Math.cos(dec)*Math.cos(a), Math.sin(dec), -Math.cos(dec)*Math.sin(a)), ra: a, dec};
+}
+const wrap180 = d => ((d + 540) % 360) - 180;
+const rim = new THREE.DirectionalLight(0x5eead4, 0.55); rim.position.set(200,-60,-160); scene.add(rim);
+
+/* starfield — it rides with the camera (frame()), so it stays a backdrop at every scale */
+const STARS = {obj:null};
+{
+  const N = 1400, pos = new Float32Array(N*3);
+  for (let i=0;i<N;i++){
+    const v = new THREE.Vector3().randomDirection().multiplyScalar(1600 + Math.random()*2200);
+    pos[i*3]=v.x; pos[i*3+1]=v.y; pos[i*3+2]=v.z;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos,3));
+  STARS.obj = new THREE.Points(g, new THREE.PointsMaterial({color:0x9aa0c8, size:2.1, sizeAttenuation:false, transparent:true, opacity:0.75}));
+  scene.add(STARS.obj);
+}
+
+/* ── the globe ───────────────────────────────────────────────────────────── */
+const globe = new THREE.Group(); scene.add(globe);
+const globeSkin = new THREE.Group(); globe.add(globeSkin);
+globeSkin.add(new THREE.Mesh(
+  new THREE.SphereGeometry(R_EARTH*0.995, 64, 48),
+  new THREE.MeshStandardMaterial({color:0x1b2456, roughness:0.90, metalness:0.05})));
+/* graticule, so it reads as a world without pretending to be a map */
+{
+  const m = new THREE.LineBasicMaterial({color:0x232a52, transparent:true, opacity:0.40});
+  for (let lat=-60; lat<=60; lat+=30){
+    const pts=[]; for (let lon=-180; lon<=180; lon+=4) pts.push(toXYZ(lat,lon,R_EARTH*1.001));
+    globeSkin.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), m));
+  }
+  for (let lon=-180; lon<180; lon+=30){
+    const pts=[]; for (let lat=-88; lat<=88; lat+=4) pts.push(toXYZ(lat,lon,R_EARTH*1.001));
+    globeSkin.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), m));
+  }
+}
+/* ── coastlines ──────────────────────────────────────────────────────────
+   Natural Earth 110m land, Ramer-Douglas-Peucker simplified to 508 points in
+   28 rings and embedded here, so the page fetches no map data at runtime and
+   works with the network down. Schematic, not survey-grade. */
+const LAND = "-58.6,-64.2 -65.7,-68 -60.8,-73.7 -77.2,-76.7 -73.7,-77.9 -78,-79.2 -58.2,-83.2 -28.5,-80.3 -35.8,-78.3 -17.5,-75.1 -6.9,-70.9 27.1,-70.5 33.9,-68.5 38.6,-69.8 54.5,-65.8 68.9,-67.9 67.9,-71.9 69.9,-72.3 88,-66.2 119.8,-67.3 135.1,-65.3 171.2,-71.7 163.6,-76.2 167,-78.8 159.8,-80.9 180,-84.7 180,-90 -180,-90 -179.1,-84.1 -143.1,-85 -153.6,-83.7 -152.9,-82 -156.8,-81.1 -146.4,-80.3 -158.4,-76.9 -135.2,-74.3 -100.1,-74.9 -103.7,-72.6 -74.9,-73.9 -67.4,-72.5 -67.3,-66.9 -57.2,-63.5 -58.6,-64.2;-67.8,-53.9 -65,-54.7 -69.2,-55.5 -74.7,-52.8 -67.8,-53.9;174.6,-36.2 178.5,-37.7 175.2,-41.7 172.6,-34.5 174.6,-36.2;50.1,-13.6 47.1,-24.9 44,-25 44.4,-16.2 49.2,-12 50.1,-13.6;143.6,-13.8 152.9,-25.3 153.1,-30.9 150,-37.4 140.6,-38 138.2,-34.4 136.8,-35.3 137.8,-32.9 136,-34.9 131.3,-31.5 115,-34.2 114.1,-21.8 120.9,-19.7 125.7,-14.2 129.6,-15 132.4,-11.1 136.5,-11.9 135.5,-15 140.2,-17.7 142.5,-10.7 143.6,-13.8;134.1,-1.2 135.5,-3.4 138.3,-1.7 144.6,-3.9 150.7,-10.6 144.7,-7.6 142.6,-9.3 137.6,-8.4 137.9,-5.4 133,-4.1 133.7,-2.2 130.5,-0.9 134.1,-1.2;125.2,1.4 120.2,0.2 123.3,-0.6 121.5,-1.9 123.2,-5.3 121,-2.6 119.4,-5.4 120,0.6 125.2,1.4;117.9,1.8 116.1,-4 110.2,-2.9 109.1,-0.5 116.7,6.9 119.2,5.4 117.9,1.8;126.4,8.4 125.4,5.6 121.9,7.2 125.4,9.8 126.4,8.4;121.3,18.5 121.7,14.3 124.1,12.5 120.6,13.9 121.3,18.5;141,37.1 135.8,33.5 131,33.9 130.2,31.4 129.4,33.3 135.7,35.5 141.4,41.4 141,37.1;143.9,44.2 145.5,43.3 140,41.6 142,45.6 143.9,44.2;143.6,50.7 144.7,49 142.1,46 142.7,54.4 143.6,50.7;-3,58.6 -4.1,57.6 -2,57.7 -3.1,56 1.4,51.3 -5.2,50 -2.9,54 -6.1,56.8 -3,58.6;-14.5,66.5 -13.6,65.1 -18.7,63.5 -24.3,65.6 -14.5,66.5;-175,66.6 -169.9,66 -180,65 -180,69 -175,66.6;-90.5,69.5 -87.4,67.2 -85.5,69.9 -82.6,69.7 -81.3,67.6 -93.2,62 -94.7,58.9 -92.3,57.1 -82.3,55.1 -79.9,51.2 -79.8,54.7 -76.5,56.5 -78.1,62.3 -73.8,62.4 -67.6,58.2 -64.6,60.3 -55.7,52.1 -66.4,50.2 -71.1,46.8 -65.1,49.2 -64.5,46.2 -59.8,45.9 -70.1,43.7 -70,41.6 -74,40.8 -75.9,37.2 -76.3,39.2 -75.7,35.6 -81.3,31.4 -80.4,25.2 -84.1,30.1 -96.6,28.3 -97.9,22.4 -96.3,19.3 -94.4,18.1 -86.8,21.3 -88.9,15.9 -83.1,15 -82.2,9 -76.8,8.6 -71.8,12.4 -71.7,9.1 -69.9,12.2 -61.9,10.7 -58.5,6.8 -51.3,4.2 -50.4,-0.1 -40,-2.9 -34.7,-7.3 -39,-13.8 -40.9,-21.9 -47.6,-24.9 -53.8,-34.4 -58.4,-33.9 -56.8,-36.9 -65.1,-41.1 -63.5,-42.6 -67.6,-46.3 -66,-48.1 -71.4,-53.9 -74.9,-52.3 -74.1,-46.9 -75.6,-46.6 -72.7,-42.4 -74.3,-43.2 -70.2,-19.8 -81.2,-6.1 -80.9,-1.1 -77.1,3.8 -78.2,8.3 -80.9,7.2 -87.5,13.3 -103.5,18.3 -114.8,31.8 -109.4,23.2 -112.2,24.7 -124.4,40.3 -124.7,48.2 -122.6,47.1 -122.8,49 -127.4,50.8 -134.1,58.1 -147.1,60.9 -151.7,59.2 -150.6,61.3 -164.8,54.4 -157,58.9 -162,58.7 -166.1,61.5 -160.8,64.8 -168.1,65.7 -161.7,66.1 -166.8,68.4 -156.6,71.4 -136.5,68.9 -124.4,70.2 -108.9,67.4 -106.2,68.8 -96.1,67.3 -94.2,69.1 -96.5,70.1 -95.2,71.9 -90.5,69.5;-114.2,73.1 -106.5,73.1 -101.1,69.6 -113.3,68.5 -117.3,70 -112.4,70.4 -119.4,71.6 -114.2,73.1;-86.6,73.2 -72.2,71.6 -61.9,66.9 -63.9,65 -68,66.3 -64.7,63.4 -68.8,63.7 -66.2,61.9 -77.7,64.2 -72.9,67.7 -89.9,71.2 -86.6,73.2;-100.4,73.8 -97.4,73.8 -96.7,71.7 -102.5,72.5 -100.4,73.8;-120.5,71.4 -125.9,71.9 -124.9,74.3 -115.5,73.5 -120.5,71.4;57.5,70.7 51.5,72 55.6,75.1 68.9,76.5 58.5,74.3 55.4,72.4 57.5,70.7;-94.7,77.1 -79.8,74.9 -89.8,74.5 -97.1,76.8 -94.7,77.1;107,77 114.1,75.8 109.4,74.2 127,73.6 131.3,70.8 140.5,72.8 160.9,69.4 175.7,69.9 180,69 180,65 177.4,64.6 179.2,62.3 163.5,59.9 163.1,56.2 156.8,51 155.9,56.8 164.5,62.6 160.1,60.5 156.7,61.4 155,59.1 142.2,59 135.1,54.7 141.4,52.2 136.9,45.1 127.5,39.8 129.1,35.1 126.5,34.4 125.3,39.6 121.1,38.9 121.6,40.9 118,39.2 122.4,37.5 119.2,34.9 121.9,31.7 121.7,28.2 115.9,22.8 105.9,19.8 109.2,11.7 105.2,8.6 100.1,13.4 99.2,9.2 104.2,1.3 98.3,7.8 97.2,16.9 94.2,16 91.4,22.8 80.3,15.9 79.9,10.4 77.5,8 72.6,21.4 70.5,20.9 66.4,25.4 57.4,25.7 48,30 51.8,24 56.4,26.4 59.8,22.3 55.3,17.2 43.5,12.6 35,29.4 33.9,27.6 32.4,29.9 42.7,11.7 51.1,12 51,10.6 39.2,-4.7 40.8,-14.7 34.8,-19.8 35.5,-24.1 32.6,-25.7 32.2,-28.8 25.8,-33.9 18.4,-34.1 11.8,-18.1 13.7,-10.7 8.8,-1.1 9.8,3.1 4.3,6.3 -9,4.8 -16.7,12.4 -17,21.9 -5.9,35.8 9.5,37.4 11.1,36.9 10.3,33.8 19.1,30.3 21.5,32.8 33.8,31 36.2,36.7 29.7,36.1 26.2,39.5 41.7,42 36.7,45.2 39.1,47.3 33.9,44.4 30.7,46.6 27.7,42.6 28.8,41.1 22.6,40.3 24,37.7 22.5,36.4 19.4,41.9 13.1,45.7 12.6,44.1 18.5,40.2 16.1,38 8.9,44.4 3.1,43.1 -2.1,36.7 -8.9,36.9 -9.4,43 -1.4,44 -4.6,48.7 8.1,53.5 8.5,57.1 10.6,57.7 10.9,54 19.7,54.4 21.6,57.4 24.1,57 23.3,59.2 29.1,60 21.3,60.7 21.5,63.2 25.4,65.1 22.2,65.7 17.8,62.7 18.8,60.1 15.9,56.1 12.9,55.4 10.4,59.5 5.7,58.6 5,62 24.5,71 41.1,67.5 33.2,66.6 37,63.8 43.9,66.1 43.5,68.6 46.3,66.7 59.9,68.3 60.6,69.9 68.5,68.1 66.7,71 72.6,72.8 72.4,66.2 75.1,67.8 73.1,71.4 74.7,72.8 81.5,71.8 80.5,73.6 87.2,75.1 107,77;49.1,41.3 49.2,37.6 53.8,37 52.9,40.9 54.7,41 50.3,44.3 53,46.9 46.7,44.6 49.1,41.3;18.3,79.7 21.5,79 15.9,76.8 10.4,79.7 18.3,79.7;-68.5,83.1 -61.9,82.4 -76.9,79.3 -75.4,78.5 -80.6,76.2 -89.5,76.5 -85,77.5 -88,78.4 -85.1,79.3 -86.9,80.3 -81.8,80.5 -91.6,81.9 -68.5,83.1;-27.1,83.5 -20.8,82.7 -31.9,82.2 -12.2,81.3 -20,80.2 -17.7,80.1 -19.7,78.8 -18.5,77 -21.7,76.6 -19.4,74.3 -24.8,72.3 -21.8,70.7 -26.4,70.2 -22.3,70.1 -39.8,65.5 -43.4,60.1 -51.6,63.6 -54,67.2 -50.9,69.9 -54.7,69.6 -51.4,70.6 -55.8,71.7 -54.7,72.6 -58.6,75.5 -73.3,78 -62.7,81.8 -27.1,83.5";
+{
+  const m = new THREE.LineBasicMaterial({color:0x6f7bd8, transparent:true, opacity:0.85});
+  for (const ring of LAND.split(';')){
+    const pts = ring.split(' ').map(pair => {
+      const [lon, lat] = pair.split(',').map(Number);
+      return toXYZ(lat, lon, R_EARTH*1.004);
+    });
+    if (pts.length > 2){ pts.push(pts[0]); globeSkin.add(new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(pts), m)); }
+  }
+}
+
+/* a soft atmosphere shell */
+const atmo = new THREE.Mesh(
+  new THREE.SphereGeometry(R_EARTH*1.05, 48, 32),
+  new THREE.MeshBasicMaterial({color:0x5b4fd6, transparent:true, opacity:0.055, side:THREE.BackSide}));
+globeSkin.add(atmo);
+/* the sphere keeps a faint self-glow so the night side stays readable */
+globeSkin.children[0].material.emissive = new THREE.Color(0x0a0c1f); globeSkin.children[0].material.emissiveIntensity = 0.55;
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   2b · THE PLANET — axis, instantaneous pole (×20 000), pole path, fluid arrows
+       Frame: local +X = Greenwich, +Y = north, +Z = 90°W — exactly the IERS
+       polar-motion frame, so the pole vector is (x_p·s, 1, y_p·s), no sign flip.
+   ═════════════════════════════════════════════════════════════════════════ */
+const POLE_EXAG = 40000;            // 1 unit = 63.7 km on the crust; 12 m × 40 000 → 7.5 units
+const earthGroup = new THREE.Group(); globe.add(earthGroup);
+const poleVec = (xp, yp, r) => new THREE.Vector3(xp*ARCSEC*POLE_EXAG, 1, yp*ARCSEC*POLE_EXAG).normalize().multiplyScalar(r);
+const segLine = (a, b, color, op) => new THREE.Line(new THREE.BufferGeometry().setFromPoints([a, b]),
+  new THREE.LineBasicMaterial({color, transparent:true, opacity:op}));
+earthGroup.add(segLine(new THREE.Vector3(0,-1.28*R_EARTH,0), new THREE.Vector3(0,1.28*R_EARTH,0), 0xa78bfa, 0.45)); // mean (ITRF) axis
+const instAxis = segLine(new THREE.Vector3(), new THREE.Vector3(), 0x5eead4, 0.9); earthGroup.add(instAxis);
+const poleDot = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 10), new THREE.MeshBasicMaterial({color:0x5eead4}));
+earthGroup.add(poleDot);
+let polePath = null, polePred = null;
+function labelSprite(text, color, scale){
+  const c = document.createElement('canvas'); c.width = 512; c.height = 64; const g = c.getContext('2d');
+  g.font = '600 26px JetBrains Mono, Menlo, monospace'; g.fillStyle = color; g.textAlign = 'center'; g.fillText(text, 256, 42);
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({map: new THREE.CanvasTexture(c), transparent:true, depthTest:false}));
+  sp.scale.set(scale||16, (scale||16)/8, 1); return sp;
+}
+const poleLabel = labelSprite('rotation pole ×'+POLE_EXAG.toLocaleString('en-US'), '#5eead4', 30); earthGroup.add(poleLabel);
+function setPole(xp, yp, obsRows, predRows){
+  const p = poleVec(xp, yp, R_EARTH*1.012); poleDot.position.copy(p);
+  poleLabel.position.copy(p.clone().multiplyScalar(1.06)).add(new THREE.Vector3(9, 0, 0));
+  instAxis.geometry.setFromPoints([p.clone().multiplyScalar(-1.28/1.012), p.clone().multiplyScalar(1.28/1.012)]);
+  if (polePath){ earthGroup.remove(polePath); polePath = null; }
+  if (obsRows && obsRows.length > 1){
+    const pts = obsRows.map(r => poleVec(r.xp, r.yp, R_EARTH*1.012)), col = new Float32Array(pts.length*3);
+    pts.forEach((_, i) => { const a = 0.15 + 0.85*i/pts.length; col.set([0.37*a, 0.92*a, 0.83*a], i*3); });
+    const g = new THREE.BufferGeometry().setFromPoints(pts); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    polePath = new THREE.Line(g, new THREE.LineBasicMaterial({vertexColors:true, transparent:true, opacity:0.95})); earthGroup.add(polePath);
+  }
+  if (polePred){ earthGroup.remove(polePred); polePred = null; }
+  if (predRows && predRows.length > 1){
+    polePred = new THREE.Line(new THREE.BufferGeometry().setFromPoints(predRows.map(r => poleVec(r.xp, r.yp, R_EARTH*1.012))),
+      new THREE.LineDashedMaterial({color:0xc084fc, dashSize:0.5, gapSize:0.35, transparent:true, opacity:0.85}));
+    polePred.computeLineDistances(); earthGroup.add(polePred);
+  }
+}
+/* the fluids: four arrows on the axis at the north pole — observed ΔLOD, atmosphere, ocean, land water */
+const ARROWS = {};
+[['lod', 0xeae9f5, 0, -6, 'LOD'], ['atm', 0xf0a868, 6, 0, 'atm'], ['ocn', 0x5eead4, 0, 6, 'ocn'], ['hyd', 0x7fdc7f, -6, 0, 'hyd']].forEach(([k, color, dx, dz, name]) => {
+  const a = new THREE.ArrowHelper(new THREE.Vector3(0,1,0), new THREE.Vector3(dx, R_EARTH*1.02, dz), 3, color, 2.2, 1.4);
+  earthGroup.add(a); ARROWS[k] = a;
+  const l = labelSprite(name, '#'+color.toString(16).padStart(6,'0'), 14); l.position.set(dx*2.1, R_EARTH*1.02 - 3.2, dz*2.1); earthGroup.add(l);
+});
+/* length ∝ √|ΔLOD|: 1 ms → 14 units, 0.05 ms → 3 units, capped at 30 (4.6 ms) */
+function setArrow(k, ms){
+  const a = ARROWS[k]; if (!a || ms == null || !isFinite(ms)) { if (a) a.visible = false; return; }
+  a.visible = true; const L = Math.min(30, 14*Math.sqrt(Math.abs(ms)));
+  a.setDirection(new THREE.Vector3(0, ms >= 0 ? 1 : -1, 0)); a.setLength(Math.max(0.8, L), 2.2, 1.4);
+}
+const REGIME_COL = {stable:0x5b4fd6, elevated:0xf0a868, critical:0xff6b6b, unknown:0x5b4fd6};
+const REGIME_OP  = {stable:0.055, elevated:0.075, critical:0.10, unknown:0.055};
+let atmoTarget = new THREE.Color(0x5b4fd6), atmoOpT = 0.055;
+function setRegime(r){ atmoTarget = new THREE.Color(REGIME_COL[r] || 0x5b4fd6); atmoOpT = REGIME_OP[r] || 0.055; }
+
+const peerGroup = new THREE.Group(); globe.add(peerGroup);
+const arcGroup  = new THREE.Group(); globe.add(arcGroup);
+const pulseGroup= new THREE.Group(); globe.add(pulseGroup);
+
+/* ── the facility, at the home node's position ───────────────────────────── */
+const HOME = {lat: 52.3, lon: 5.6};      // Epsilon, RIPE region — inferred, not measured
+const facility = new THREE.Group(); globe.add(facility);   // rides with the rotating Earth
+{
+  const base = toXYZ(HOME.lat, HOME.lon, R_EARTH);
+  facility.position.copy(base);
+  facility.lookAt(0,0,0); facility.rotateX(Math.PI/2);
+  const matHall = new THREE.MeshStandardMaterial({color:0x494565, roughness:0.65, metalness:0.2});
+  const matRack = new THREE.MeshStandardMaterial({color:0x2f2c48, roughness:0.45, metalness:0.45,
+    emissive:0x120f22, emissiveIntensity:0.9});
+  const matLed  = new THREE.MeshBasicMaterial({color:0x5eead4});
+  const pad = new THREE.Mesh(new THREE.CircleGeometry(9.5, 40),
+    new THREE.MeshStandardMaterial({color:0x2b2846, roughness:0.95}));
+  pad.rotation.x = -Math.PI/2; pad.position.y = -0.02; facility.add(pad);
+  const lamp2 = new THREE.PointLight(0xa78bfa, 120, 45, 2); lamp2.position.set(6, 3, -6);
+  facility.add(lamp2);
+  const lamp = new THREE.PointLight(0xbfe2ff, 260, 60, 2); lamp.position.set(0, 7, 0);
+  facility.add(lamp);
+  for (let h=0; h<3; h++){
+    const g = new THREE.Group(); g.position.z = (h-1)*3.4; facility.add(g);
+    g.add(new THREE.Mesh(new THREE.BoxGeometry(7.4, 0.25, 2.6), matHall));  // slab
+    for (let r=0; r<9; r++){
+      const rack = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.05, 2.0), matRack);
+      rack.position.set(-3.1 + r*0.78, 0.65, 0); g.add(rack);
+      const led = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.7, 0.05), matLed);
+      led.position.set(-3.1 + r*0.78 - 0.24, 0.66, 1.02); g.add(led);
+    }
+  }
+}
+
+/* the facility's own frame: up is the local vertical, east is a tangent */
+const FAC_POS = toXYZ(HOME.lat, HOME.lon, R_EARTH);
+const FAC_UP  = FAC_POS.clone().normalize();
+const FAC_EAST = new THREE.Vector3(0,1,0).cross(FAC_UP).normalize();
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   3b · THE EARTH FEED — /v1/earth/* (sigil-earth serve), static /eop/*.json as fallback,
+        and the SSE stream for readings. Nothing is invented when the feed is down.
+   ═════════════════════════════════════════════════════════════════════════ */
+const EARTH = {ok:false, live:false, today:null, now:null, ladder:null, ex:null, fc:null, tips:{}, ut1utc:0, era:0,
+               regime:'unknown', alerts:[], attest:null, obsRows:[], predRows:[], subsolar:null, simOffsetDays:0, timeScale:1};
+const earthGet = (api, file) => fetch(api, {cache:'no-store'}).then(r => { if (!r.ok) throw new Error(api+' '+r.status); return r.json(); })
+  .catch(() => fetch(file+'?v='+Date.now(), {cache:'no-store'}).then(r => r.json()));
+function applyEarth(L, F, X, S){
+  EARTH.today = L.today; EARTH.now = L.now; EARTH.ladder = L.ladder; EARTH.tips = L.tips || {}; EARTH.attest = L.attest_last || null; EARTH.model = L.model || null;
+  EARTH.alerts = L.alerts_recent || []; EARTH.ex = X || L.excitation; EARTH.fc = F;
+  EARTH.regime = L.today.regime || 'unknown'; EARTH.ut1utc = (L.now && L.now.ut1utc_today != null) ? L.now.ut1utc_today : (L.today.ut1utc || 0);
+  const last = (S && S.meta && S.meta.last_observed_mjd) || L.meta.last_observed_mjd;
+  EARTH.obsRows = ((S && S.rows) || []).filter(r => r.flag === 'I' && r.mjd > last - 433);
+  EARTH.predRows = (F && F.pole_path_pred) || [];
+  setRegime(EARTH.regime);
+  setPole(L.now ? L.now.xp : L.today.xp, L.now ? L.now.yp : L.today.yp, EARTH.obsRows, EARTH.predRows);
+  const lt = (EARTH.ex && EARTH.ex.latest) || {};
+  setArrow('lod', L.today.lod); setArrow('atm', lt.lod_atm_ms); setArrow('ocn', lt.lod_ocn_ms); setArrow('hyd', lt.lod_hyd_ms);
+}
+async function loadEarth(){
+  try {
+    const [L, F, X, S] = await Promise.all([
+      earthGet('/v1/earth/latest', '/eop/latest.json'), earthGet('/v1/earth/forecast', '/eop/forecast.json'),
+      earthGet('/v1/earth/excitation', '/eop/excitation.json'), earthGet('/v1/earth/series?days=433', '/eop/series.json')]);
+    applyEarth(L, F, X, S); EARTH.ok = true;
+  } catch (e){ console.warn('earth feed failed — the page says so', e); EARTH.ok = false; }
+  paintEarth(); if (curStation >= 0) refreshPanel();
+}
+function subscribeEarth(){
+  if (!('EventSource' in window)) return;
+  const es = new EventSource('/v1/earth/stream');
+  es.onopen = () => { EARTH.live = true; paintEarth(); };
+  es.onerror = () => { EARTH.live = false; paintEarth(); };          // the browser retries by itself
+  es.addEventListener('reading', ev => { try { const d = JSON.parse(ev.data); if (d && d.today){ EARTH.today = d.today; EARTH.now = d.now; EARTH.ladder = d.ladder;
+      EARTH.regime = d.today.regime || 'unknown'; EARTH.ut1utc = (d.now && d.now.ut1utc_today != null) ? d.now.ut1utc_today : EARTH.ut1utc;
+      EARTH.attest = d.attest_last || EARTH.attest; EARTH.alerts = d.alerts_recent || EARTH.alerts; setRegime(EARTH.regime);
+      setPole(d.now ? d.now.xp : d.today.xp, d.now ? d.now.yp : d.today.yp, EARTH.obsRows, EARTH.predRows); setArrow('lod', d.today.lod);
+      EARTH.ok = true; paintEarth(); if (curStation >= 0) refreshPanel(); } } catch (e) {} });
+  es.addEventListener('alert', ev => { try { EARTH.alerts.unshift(JSON.parse(ev.data)); paintEarth(); } catch (e) {} });
+  es.addEventListener('attest', ev => { try { const a = JSON.parse(ev.data);
+    if (a.kind === 'attest') EARTH.attest = {n:a.n, date:a.date, blake3:a.blake3, anchor:a.anchor, anchored:false, anchor_tx:null};
+    else if (a.kind === 'anchor' && EARTH.attest && a.n === EARTH.attest.n){ const ok = a.anchor && a.anchor.executed === true && a.anchor.tx_hash; EARTH.attest.anchored = !!ok; EARTH.attest.anchor_tx = ok ? a.anchor.tx_hash : null; EARTH.attest.anchor = a.anchor; }
+    if (curStation >= 0) refreshPanel(); } catch (e) {} });
+}
+function paintEarth(){
+  const t = EARTH.today;
+  const tt = k => { const x = EARTH.tips && EARTH.tips[k]; return x ? x.name + (x.today ? ' — Today: ' + x.today : '') + '\n' + x.read + (x.da ? '\nDansk: ' + x.da : '') : ''; };
+  document.getElementById('mKe').title = tt('k_resid'); document.getElementById('mEra').title = tt('era'); document.getElementById('mLod').title = tt('lod');
+  document.getElementById('mKe').textContent = EARTH.ok && t ? t.k_resid.toFixed(2)+'σ' : 'offline';
+  document.getElementById('mKeReg').textContent = EARTH.ok && t ? EARTH.regime : '';
+  document.getElementById('mLod').textContent = EARTH.ok && t && t.lod != null ? (t.lod >= 0 ? '+' : '')+t.lod.toFixed(3)+' ms' : '—';
+  document.getElementById('d2').classList.toggle('on', EARTH.live);
+}
+document.getElementById('tlapse').addEventListener('change', e => { EARTH.timeScale = Number(e.target.value) || 1; });
+let TIP_DA = (() => { try { return localStorage.getItem('sigilTipsLang') === 'da'; } catch (e) { return false; } })();
+const tipHTML = key => { const t = EARTH.tips && EARTH.tips[key]; if (!t) return '';
+  if (TIP_DA && t.da) return `<div class="note" style="border-top:0;padding-top:4px"><b>${t.name} — fortolkning (dansk).</b> ${t.today_da ? `<span style="color:var(--cy)">I dag: ${t.today_da}</span> ` : ''}${t.da} <span style="color:var(--vio)">EN: ${t.what} ${t.read}</span> <i style="color:var(--bad)">Not:</i> ${t.not}</div>`;
+  return `<div class="note" style="border-top:0;padding-top:4px"><b>${t.name} — fortolkning.</b> ${t.today ? `<span style="color:var(--cy)">Today: ${t.today}</span> ` : ''}${t.what} <i>How to read it:</i> ${t.read} <i style="color:var(--bad)">Not:</i> ${t.not}${t.da ? ` <span style="color:var(--vio)">Dansk: ${t.da}</span>` : ''}</div>`; };
+/* ── per-metric fortolkning ──────────────────────────────────────────────────
+   Every number carries its own tip: hover the row (title) or click its "?" to unfold the
+   interpretation right under that row; the HUD numbers open a popover. The tips are NOT
+   written here — they come from the service (/v1/earth/latest → tips, one per metric,
+   regenerated every publication), so a number and its meaning always come from the same build. */
+const TIP_OPEN = new Set(); let TIP_ALL = false;
+const escA = s => String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+const tipTitle = k => { const x = EARTH.tips && EARTH.tips[k]; if (!x) return '';
+  return x.name + (x.today ? ' — Today: ' + x.today : '') + '\n' + x.read + (x.da ? '\nDansk: ' + x.da : ''); };
+const qlink = k => (EARTH.tips && EARTH.tips[k]) ? `<a class="q${(TIP_OPEN.has(k)||TIP_ALL)?' on':''}" href="#" data-tip="${k}" title="fortolkning · ${escA(EARTH.tips[k].name)}">?</a>` : '';
+function mrow(key, label, value, cls, attrs){
+  const t = key && EARTH.tips && EARTH.tips[key];
+  const open = t && (TIP_OPEN.has(key) || TIP_ALL);
+  return `<div class="row ${cls||''}" ${attrs||''} ${t ? `title="${escA(tipTitle(key))}"` : ''}><span>${label}${t ? ' ' + qlink(key) : ''}</span><b>${value}</b></div>` + (open ? tipHTML(key) : '');
+}
+const tipBar = () => `<div class="tipbar"><a href="#" data-tipall="1">${TIP_ALL ? 'fold all fortolkning' : 'unfold all fortolkning'}</a> · <a href="#" data-tiplang="1">${TIP_DA ? 'english' : 'dansk'}</a> · <a href="/v1/earth/tips" target="_blank" rel="noopener">/v1/earth/tips</a></div>`;
+function showTipPop(key, at){
+  let pop = document.getElementById('tippop');
+  if (!pop){ pop = document.createElement('div'); pop.id = 'tippop'; document.body.appendChild(pop); }
+  const html = tipHTML(key); if (!html){ pop.remove(); return; }
+  pop.innerHTML = html + `<div class="tipbar"><a href="#" data-tiplang="1">${TIP_DA ? 'english' : 'dansk'}</a> · <a href="#" data-tipclose="1">close</a></div>`;
+  const r = at.getBoundingClientRect(); pop.style.left = Math.max(8, Math.min(innerWidth - 460, r.left)) + 'px'; pop.style.top = (r.bottom + 8) + 'px';
+  pop.dataset.key = key;
+}
+document.addEventListener('click', e => {
+  const q = e.target.closest('a.q[data-tip]');
+  if (q){ e.preventDefault(); const k = q.dataset.tip; if (TIP_OPEN.has(k)) TIP_OPEN.delete(k); else TIP_OPEN.add(k); refreshPanel(); return; }
+  const hud = e.target.closest('#live b[data-tip]');
+  if (hud){ const pop = document.getElementById('tippop'); if (pop && pop.dataset.key === hud.dataset.tip) pop.remove(); else showTipPop(hud.dataset.tip, hud); return; }
+  if (e.target.closest('[data-tipall]')){ e.preventDefault(); TIP_ALL = !TIP_ALL; refreshPanel(); return; }
+  if (e.target.closest('[data-tiplang]')){ e.preventDefault(); TIP_DA = !TIP_DA; try { localStorage.setItem('sigilTipsLang', TIP_DA ? 'da' : 'en'); } catch (x) {}
+    const pop = document.getElementById('tippop'); if (pop && pop.dataset.key) showTipPop(pop.dataset.key, document.querySelector(`#live b[data-tip="${pop.dataset.key}"]`) || document.body);
+    refreshPanel(); return; }
+  if (e.target.closest('[data-tipclose]')){ e.preventDefault(); const pop = document.getElementById('tippop'); if (pop) pop.remove(); return; }
+  if (!e.target.closest('#tippop')){ const pop = document.getElementById('tippop'); if (pop) pop.remove(); }
+});
+const fx = (v, d) => (v == null || !isFinite(v)) ? '—' : v.toFixed(d);
+const msS = v => (v == null || !isFinite(v)) ? '—' : (v >= 0 ? '+' : '') + v.toFixed(3) + ' ms';
+function earthPanel(kind){
+  if (!EARTH.ok || !EARTH.today) return `<div class="row bad"><span>earth feed</span><b>unreachable</b></div>
+    <div class="note">this page shows measurements or nothing. <b>/v1/earth</b> did not answer and the static files were not readable either.</div>`;
+  const t = EARTH.today, L = EARTH.ladder && EARTH.ladder.k_resid, n = EARTH.now || {}, M = EARTH.model || {};
+  if (kind === 'planet'){
+    const ss = EARTH.subsolar, A = EARTH.attest;
+    const att = A ? ('attested #' + A.n + (A.anchored ? ' · anchored ' + String(A.anchor_tx || '').slice(0, 8) + '…' : ' · anchor pending')) : 'unattested';
+    return mrow('k_resid', 'K⊕ (de-wobbled)', `${fx(t.k_resid,2)}σ · ${EARTH.regime}`, 'hot', 'style="font-size:15px"') + bar(Math.min(1, t.k_resid/ (L ? L.p99*1.2 : 4)), EARTH.regime==='critical'?'n':'')
+      + mrow('ladder', 'ladder p50 / p90 / p99 (3 y)', L ? fx(L.p50,2)+' / '+fx(L.p90,2)+' / '+fx(L.p99,2) : '—')
+      + mrow('k_raw', 'K⊕ raw', fx(t.k_raw,2))
+      + mrow(null, 'observed through', `${t.date} (pole ${n.pole_date || t.date})`)
+      + mrow('era', 'Earth Rotation Angle', `${(EARTH.era/D2R).toFixed(3)}°`)
+      + mrow('ut1utc', `UT1−UTC (today, ${n.ut1utc_today_flag || '—'})`, `${fx(EARTH.ut1utc,7)} s`)
+      + mrow(null, 'subsolar point', ss ? fx(ss.lat,1)+'°, '+fx(ss.lon,1)+'°' : '—')
+      + mrow('omega', 'ω_z − Ω₀', `${t.omega_z_minus_nominal.toExponential(3)} rad/s`)
+      + mrow('E_rot_J', 'rotational energy ½Iω²', t.E_rot_J != null ? t.E_rot_J.toExponential(4)+' J' : '—')
+      + mrow('L_kg_m2_s', 'angular momentum Iω', t.L_kg_m2_s != null ? t.L_kg_m2_s.toExponential(4)+' kg·m²/s' : '—')
+      + mrow('equator_speed_m_s', 'equator speed ω_z·R⊕', t.equator_speed_m_s != null ? fx(t.equator_speed_m_s,4)+' m/s' : '—')
+      + mrow('attest', 'feed', `${EARTH.live ? 'live (SSE)' : 'polled'} · ${att}`)
+      + tipBar();
+  }
+  if (kind === 'pole'){
+    const rs = (M.xp && M.yp) ? fx(M.xp.resid_std*1000,1)+' / '+fx(M.yp.resid_std*1000,1)+' mas' : '—';
+    return mrow('xp', 'x_p (→ Greenwich)', `${fx(n.xp != null ? n.xp : t.xp, 6)}″`)
+      + mrow('yp', 'y_p (→ 90°W)', `${fx(n.yp != null ? n.yp : t.yp, 6)}″`)
+      + mrow('pole_offset_m', 'pole offset on the crust', `${fx(t.pole_offset_m,2)} m`, 'hot')
+      + mrow(null, 'drawn exaggeration', `×${POLE_EXAG.toLocaleString('en-US')} (1 unit = 63.7 km)`)
+      + mrow(null, 'path shown', `${EARTH.obsRows.length} observed days · ${EARTH.predRows.length} predicted (dashed)`)
+      + mrow('k_resid', 'residual σ x_p / y_p (6-y fit)', rs)
+      + tipBar();
+  }
+  if (kind === 'fluids'){
+    const X = EARTH.ex || {}, lt = X.latest || {}, A = X.attribution_365d || {}, AS = X.attribution_365d_smoothed31 || {};
+    return mrow('lod', `observed LOD (${t.date})`, msS(t.lod))
+      + mrow('lod_atm_ms', `atmosphere (AAM, ${X.latest_date || '—'})`, msS(lt.lod_atm_ms), '', 'style="color:var(--hot)"')
+      + mrow('lod_ocn_ms', 'ocean (OAM)', msS(lt.lod_ocn_ms), '', 'style="color:var(--cy)"')
+      + mrow('lod_hyd_ms', 'land water (HAM)', msS(lt.lod_hyd_ms), '', 'style="color:#7fdc7f"')
+      + mrow('lod_geo_ms', 'fluids, sum', msS(lt.lod_geo_ms))
+      + mrow('attribution_r2', 'R² daily / 31-day means', `${A.atm_ocn_hyd ? fx(A.atm_ocn_hyd.r2,2) : '—'} / ${AS.atm_ocn_hyd ? fx(AS.atm_ocn_hyd.r2,2) : '—'}`)
+      + `<div class="note">arrow length ∝ √|ΔLOD| (1 ms = 14 units, capped at 4.6 ms); up = the day gets longer. <b>Model products</b> (ECMWF / MPIOM / LSDM via GFZ), not measurements.</div>`
+      + tipBar();
+  }
+  if (kind === 'forecast'){
+    const F = EARTH.fc; if (!F || !F.days) return `<div class="row bad"><span>forecast</span><b>unavailable</b></div>`;
+    const rc = {stable:'var(--cy)', elevated:'var(--hot)', critical:'var(--bad)'};
+    const rowTip = d => `t+${d.h} ${d.date}: pole ${d.pole_flag === 'I' ? 'observed (IERS)' : 'IERS Bulletin A prediction'} x_p ${fx(d.xp_pred,5)}″ y_p ${fx(d.yp_pred,5)}″ · LOD ${d.lod_pred_ms != null ? fx(d.lod_pred_ms,3)+' ms derived from Δ(UT1−UTC)' : 'n/a'} · fluids ${d.lod_geo_fcst_ms != null ? fx(d.lod_geo_fcst_ms,3)+' ms (GFZ forecast)' : 'n/a'} → K⊕ ${fx(d.k_resid_fcst,2)} [${fx(d.k_lo,2)}–${fx(d.k_hi,2)} from IERS errors] · fluid opinion ${fx(d.k_resid_fcst_gfz,2)}${d.h > 3 ? ' · beyond day 3: skill fades' : ''}`;
+    const rows = `<div class="row" style="color:#5b5a75"><span>day · pole</span><b>K⊕ [band] ${qlink('k_resid_fcst')} · fluid opinion ${qlink('k_resid_fcst_gfz')}</b></div>` + ((TIP_OPEN.has('k_resid_fcst')||TIP_ALL) ? tipHTML('k_resid_fcst') : '') + ((TIP_OPEN.has('k_resid_fcst_gfz')||TIP_ALL) ? tipHTML('k_resid_fcst_gfz') : '') + F.days.map(d => `<div class="row" title="${rowTip(d).replace(/"/g,'&quot;')}"><span>t+${d.h} · ${d.date.slice(5)} <span class="w">${d.pole_flag === 'I' ? 'obs' : 'pred'}</span></span>
+      <b><span style="color:${rc[d.regime_fcst] || 'inherit'}">${fx(d.k_resid_fcst,2)}</span> <span class="w">[${fx(d.k_lo,1)}–${fx(d.k_hi,1)}]</span> · <span style="color:var(--cy)">${fx(d.k_resid_fcst_gfz,2)}</span></b></div>`).join('');
+    const m = F.meta || {}, gi = m.gfz_issue_doy || {};
+    return rows + `<div class="note"><b>Sources.</b> pole: IERS Bulletin A prediction · LOD: derived from the IERS-predicted UT1−UTC (contains tides) · fluids: GFZ ESMGFZ 10-day forecast, issue DOY ${gi.atm || '—'} · ±90 d EAM issue ${F.eam90 ? F.eam90.issue_doy : '—'}.
+      Two independent forecasts are shown; they are never averaged.</div>${tipBar()}`;
+  }
+  return '';
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   4 · LIVE DATA — read from the node this page is served beside
+   ═════════════════════════════════════════════════════════════════════════ */
+const NET = {
+  self: 'sigil-g0-epsilon', peers: [], peerCount: 0, mesh: '—', fanOut: 0, drop: 0,
+  topics: [], height: 0, hps: 0, supply: 0, mintedPct: 0, apiRttMs: null, live: false,
+};
+const PEERS_FALLBACK = [];   // nothing invented: if the fetch fails, the globe stays empty
+
+async function getJSON(path){
+  const t0 = performance.now();
+  const r = await fetch(path, {cache:'no-store'});
+  const j = await r.json();
+  return {j, ms: performance.now() - t0};
+}
+async function loadLive(){
+  try {
+    const [topo, chal, sup] = await Promise.all([
+      getJSON('/v1/network/topology'), getJSON('/v1/mining/challenge'), getJSON('/v1/supply')]);
+    NET.apiRttMs = Math.round(topo.ms);
+    const d = topo.j.data || {};
+    NET.self = d.self_node_id || NET.self;
+    NET.peerCount = d.peer_count || 0;
+    NET.mesh = d.mesh_quality || '—';
+    NET.fanOut = d.fan_out || 0;
+    NET.drop = d.estimated_drop_rate ?? 0;
+    NET.topics = d.topics || [];
+    NET.peers = (d.peers || []).map(p => {
+      const ip = (p.multiaddr || '').split('/')[2] || '';
+      const geo = latLonFor(ip, p.peer_id || ip);
+      const ageMs = Date.now() - (p.connected_since_ms || Date.now());
+      const staleMs = Date.now() - (p.last_seen_ms || Date.now());
+      return {id: p.peer_id || '?', ip, ...geo, ageMs, staleMs,
+              protocols: (p.protocols || []).length};
+    });
+    NET.height = chal.j.height || 0;
+    NET.hps = chal.j.net_hps || 0;
+    const s = sup.j.data || {};
+    NET.supply = Number(s.native_supply || 0) / 1e10;    // g2 is 10-decimal
+    NET.mintedPct = s.minted_pct || 0;
+    NET.live = true;
+  } catch (e){ console.warn('live fetch failed — the page will say so', e); }
+  buildPeers(); paintHead(); if (curStation >= 0) refreshPanel();
+}
+
+function paintHead(){
+  const f = n => n.toLocaleString('en-US');
+  document.getElementById('mHeight').textContent = NET.live ? f(NET.height) : 'offline';
+  document.getElementById('mPeers').textContent  = NET.live ? NET.peerCount : '—';
+  document.getElementById('mHps').textContent    = NET.live ? (NET.hps/1e6).toFixed(1)+' MH/s' : '—';
+  document.getElementById('mSupply').textContent = NET.live ? Math.round(NET.supply).toLocaleString('en-US')+' SIGIL' : '—';
+  document.getElementById('d1').classList.toggle('on', NET.live);
+}
+
+/* ── peers, arcs and travelling pulses ───────────────────────────────────── */
+const pulses = [];
+function buildPeers(){
+  [peerGroup, arcGroup, pulseGroup].forEach(g => { while (g.children.length) g.remove(g.children[0]); });
+  pulses.length = 0;
+  const home = toXYZ(HOME.lat, HOME.lon, R_EARTH*1.005);
+
+  const homeDot = new THREE.Mesh(new THREE.SphereGeometry(2.0, 14, 12),
+    new THREE.MeshBasicMaterial({color:0xa78bfa}));
+  homeDot.position.copy(home); peerGroup.add(homeDot);
+
+  for (const p of NET.peers){
+    const v = toXYZ(p.lat, p.lon, R_EARTH*1.005);
+    const dot = new THREE.Mesh(new THREE.SphereGeometry(1.25, 12, 10),
+      new THREE.MeshBasicMaterial({color:0x5eead4}));
+    dot.position.copy(v); peerGroup.add(dot);
+    const halo = new THREE.Mesh(new THREE.SphereGeometry(2.6, 12, 10),
+      new THREE.MeshBasicMaterial({color:0x5eead4, transparent:true, opacity:0.16}));
+    halo.position.copy(v); peerGroup.add(halo);
+
+    /* great-circle arc, lifted off the surface by its own length */
+    const pts = [], lift = 1 + home.distanceTo(v)/(R_EARTH*3.4);
+    for (let i=0;i<=48;i++){
+      const t = i/48;
+      const q = home.clone().lerp(v, t).normalize()
+        .multiplyScalar(R_EARTH * (1 + 0.30*(lift-1) + 0.34*(lift-1)*Math.sin(Math.PI*t)) + 1);
+      pts.push(q);
+    }
+    const curve = new THREE.CatmullRomCurve3(pts);
+    arcGroup.add(new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints(curve.getPoints(64)),
+      new THREE.LineBasicMaterial({color:0x7c5cd6, transparent:true, opacity:0.5})));
+
+    const bead = new THREE.Mesh(new THREE.SphereGeometry(0.85, 8, 8),
+      new THREE.MeshBasicMaterial({color:0xeae9f5}));
+    pulseGroup.add(bead);
+    pulses.push({bead, curve, t: Math.random(), speed: 0.16 + hash32(p.id)*0.22});
+  }
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   5 · SCORES — computed from what the node actually publishes.
+       Components the node does NOT expose are marked unavailable rather than
+       invented, and `n` counts how many were really measured. That is the same
+       discipline the realization functional uses: never five by default.
+   ═════════════════════════════════════════════════════════════════════════ */
+/* NOT ONE of the ten components is exposed by /v1/network/topology, and an
+   earlier version of this page pretended otherwise. It mapped link freshness
+   onto `temporal_trust` and protocol count onto `topology_rank`, which are
+   different quantities wearing the same names:
+
+     temporal_trust  is correctness over recent rounds, exponentially weighted
+     topology_rank   is PageRank in the peer graph
+     latency         is the node's p50 to that PEER, not this browser's hop to the API
+     uptime          is rounds_participated / total_rounds, not connection age
+
+   So both panels now report zero coverage, because zero is the true number.
+   What the endpoint does give is a handful of honest LINK FACTS, shown
+   separately and never dressed up as a score. */
+function sapForPeer(){
+  return {parts:{contribution:null, latency:null, stake:null, accuracy:null, uptime:null}};
+}
+function xForPeer(){
+  return {parts:{temporal_trust:null, consensus_align:null, tx_quality:null,
+                 topology_rank:null, econ_efficiency:null}};
+}
+/* Link facts: things the endpoint really does publish about a connection.
+   Not components, not weighted, not fused into anything. */
+function linkFacts(p){
+  return [
+    ['connection age',  (p.ageMs/3600000).toFixed(1)+' h'],
+    ['last seen',       (p.staleMs/1000).toFixed(0)+' s ago'],
+    ['protocols',       String(p.protocols)],
+    ['API round trip',  (NET.apiRttMs ?? '—')+' ms'],
+  ];
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   6 · STATIONS
+   ═════════════════════════════════════════════════════════════════════════ */
+const ORB = r => ({pos:[0, 0, r]});
+/* ═══════════════════════════════════════════════════════════════════════════
+   6b · THE AEON CROSSOVER (2026-09-17) — Aazami, arXiv:1504.06425, read on the chain.
+       A complete null congruence k with Ric(k,k) > 0 is twisted everywhere; ω = d g(e^f k,·) is
+       symplectic with det ω = e^{4f}·k(f)²·ι²; a null surface tangent to k is Lagrangian, ω|_L = 0.
+       Drawn as Penrose's crossover: Aeon N (the Earth — mass, clocks, metres; e⁻/e⁺, p/p̄, ν/ν̄;
+       black holes evaporating to Hawking points) below-left, the null stream k rising through the
+       violet membranes (M, ω) and the golden Lagrangian surface L, into Aeon N+1 (radiation,
+       geometry, a new dawn) above-right. Three things in the bundle are NOT art, they are the live
+       Raychaudhuri decomposition of the K-gauge, computed here from the same node routes the MCP
+       uses (/v1/dagknight/recent, /v1/network/topology): its TWIST is the proposer entropy, its
+       NARROWING at L is the finality pull, its SKEW is the peer-height shear. One producer → no
+       twist → the bundle caustics at L. That is what the chain is doing today, and the page says so.
+       Paper: /downloads/null-rays-k-gauge.pdf
+   ═════════════════════════════════════════════════════════════════════════ */
+const AEON = {ok:false, samples:0, prev:null, twist:0, hNorm:0, nEff:1, dsBits:0, dominant:1, producers:0,
+              expansion:0, shear:null, converged:0, syncing:0, focusing:null, clockBlocks:null, certAdvance:null,
+              dtS:null, height:null, finalized:null, verdict:'sampling the node…', verdictShort:'sampling…', caustic:false};
+const aeonGroup = new THREE.Group(); aeonGroup.visible = false; scene.add(aeonGroup);
+aeonGroup.scale.setScalar(0.82);   // the composition is designed at r ≈ 1000: fits the frame with the Earth bottom-left
+let aeonOp = 0, tAeon = 0;
+const AEON_T0 = performance.now();
+const aeonT = () => (performance.now() - AEON_T0)/1000;
+
+/* soft round dot for points/sprites, made once */
+function dotTexture(inner, outer){
+  const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+  const r = g.createRadialGradient(32,32,0,32,32,32); r.addColorStop(0, inner); r.addColorStop(0.35, inner); r.addColorStop(1, outer);
+  g.fillStyle = r; g.fillRect(0,0,64,64); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+const DOT_TEX = dotTexture('rgba(255,255,255,1)', 'rgba(255,255,255,0)');
+function glowSprite(inner, mid, outer, size){
+  const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d');
+  const r = g.createRadialGradient(128,128,0,128,128,128); r.addColorStop(0, inner); r.addColorStop(0.28, mid); r.addColorStop(1, outer);
+  g.fillStyle = r; g.fillRect(0,0,256,256); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({map:t, transparent:true, depthWrite:false, blending:THREE.AdditiveBlending, opacity:1}));
+  s.scale.set(size, size, 1); return s;
+}
+function textSprite(txt, color, px){
+  const c = document.createElement('canvas'); c.width = 128; c.height = 128; const g = c.getContext('2d');
+  g.font = `600 ${px}px ${getComputedStyle(document.body).getPropertyValue('--mono') || 'monospace'}`;
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.shadowColor = color; g.shadowBlur = 18; g.fillStyle = color; g.fillText(txt, 64, 66);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({map:t, transparent:true, depthWrite:false})); s.scale.set(26,26,1); return s;
+}
+
+/* ── the null stream k: N_RAYS rays around one master curve, twisted / focused / sheared live ── */
+const K_PATH = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(-330,-400,-40), new THREE.Vector3(-190,-190,-110), new THREE.Vector3(-10,-10,-175),
+  new THREE.Vector3(150,165,-165), new THREE.Vector3(300,335,-180), new THREE.Vector3(440,500,-225)], false, 'catmullrom', 0.5);
+const N_RAYS = 420, SEG = 72, S_L = 0.585;                 // S_L: where the golden surface sits on the path
+const K_FRAMES = K_PATH.computeFrenetFrames(SEG, false);
+const K_PTS = K_PATH.getSpacedPoints(SEG);
+const rayAz = new Float32Array(N_RAYS), rayRho = new Float32Array(N_RAYS), rayJit = new Float32Array(N_RAYS);
+for (let i=0;i<N_RAYS;i++){ const u = hash32('ray'+i), v = hash32('rho'+i); rayAz[i] = u*Math.PI*2; rayRho[i] = 6 + 40*Math.sqrt(v); rayJit[i] = hash32('jit'+i); }
+const rayPos = new Float32Array(N_RAYS*(SEG+1)*3);
+const rayGeo = new THREE.BufferGeometry();
+rayGeo.setAttribute('position', new THREE.BufferAttribute(rayPos, 3).setUsage(THREE.DynamicDrawUsage));
+{ const col = new Float32Array(N_RAYS*(SEG+1)*3), idx = [];
+  for (let i=0;i<N_RAYS;i++){ const b = i*(SEG+1);
+    for (let j=0;j<=SEG;j++){ const s = j/SEG, o = (b+j)*3;
+      const fade = Math.min(1, s/0.12) * Math.min(1, (1-s)/0.10);            // dim at both ends
+      const bright = (0.22 + 0.5*rayJit[i]) * fade;
+      col[o] = bright*(0.55 + 0.45*s); col[o+1] = bright*(0.85 + 0.15*s); col[o+2] = bright;     // cyan → white
+      if (j < SEG){ idx.push(b+j, b+j+1); } } }
+  rayGeo.setAttribute('color', new THREE.BufferAttribute(col, 3)); rayGeo.setIndex(idx); }
+const rayMat = new THREE.LineBasicMaterial({vertexColors:true, transparent:true, opacity:0.34, blending:THREE.AdditiveBlending, depthWrite:false});
+const rays = new THREE.LineSegments(rayGeo, rayMat); aeonGroup.add(rays);
+
+/* motes travelling along the rays — the photons and gravitons of the picture, γ = γ̄, g = ḡ */
+const N_MOTES = 2600;
+const moteRay = new Uint16Array(N_MOTES), motePh = new Float32Array(N_MOTES), moteSp = new Float32Array(N_MOTES);
+for (let i=0;i<N_MOTES;i++){ moteRay[i] = Math.floor(hash32('mr'+i)*N_RAYS); motePh[i] = hash32('mp'+i); moteSp[i] = 0.05 + 0.07*hash32('ms'+i); }
+const motePos = new Float32Array(N_MOTES*3);
+const moteGeo = new THREE.BufferGeometry(); moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos,3).setUsage(THREE.DynamicDrawUsage));
+const moteMat = new THREE.PointsMaterial({map:DOT_TEX, color:0xdffcff, size:3.4, sizeAttenuation:false, transparent:true, opacity:0.7, depthWrite:false, blending:THREE.AdditiveBlending});
+const motes = new THREE.Points(moteGeo, moteMat); aeonGroup.add(motes);
+const _n = new THREE.Vector3(), _b = new THREE.Vector3();
+function bundleRadius(s, t){
+  /* the focusing profile: the bundle narrows at L by the live finality pull, breathes at the
+     isochronous period (u = s² is harmonic, T = 2π/√(2R)) when it is twisted, and — untwisted under
+     focusing — runs to a caustic, exactly Aazami's contradiction */
+  const foc = AEON.focusing == null ? 0.5 : AEON.focusing;
+  const g = Math.exp(-(((s - S_L)/0.17)**2));
+  let prof = 1 - 0.62*foc*g;
+  if (AEON.caustic) prof = 1 - 0.965*g;                              // the width goes to (almost) zero at L
+  else prof *= 1 + 0.07*Math.sin(t*2*Math.PI/6.3)*g;                 // twisted: it breathes instead
+  return prof;
+}
+function updateRays(t){
+  const turns = (0.12 + 2.6*AEON.hNorm);                              // twist: proposer entropy → how much the rays braid
+  const shear = AEON.shear == null ? 0 : AEON.shear;
+  const wob = Math.sin(t*0.35)*0.05;
+  for (let j=0;j<=SEG;j++){
+    const s = j/SEG, P = K_PTS[j], N = K_FRAMES.normals[j], B = K_FRAMES.binormals[j];
+    const prof = bundleRadius(s, t), sk = 1 + 1.6*shear*Math.sin(Math.PI*s);   // shear: circle → ellipse along the path
+    for (let i=0;i<N_RAYS;i++){
+      const az = rayAz[i] + turns*2*Math.PI*s + wob*rayJit[i], rho = rayRho[i]*prof;
+      const o = (i*(SEG+1)+j)*3;
+      rayPos[o]   = P.x + (N.x*Math.cos(az)*sk + B.x*Math.sin(az))*rho;
+      rayPos[o+1] = P.y + (N.y*Math.cos(az)*sk + B.y*Math.sin(az))*rho;
+      rayPos[o+2] = P.z + (N.z*Math.cos(az)*sk + B.z*Math.sin(az))*rho;
+    }
+  }
+  rayGeo.attributes.position.needsUpdate = true;
+  for (let i=0;i<N_MOTES;i++){
+    const u = (motePh[i] + t*moteSp[i]) % 1, f = u*SEG, j = Math.min(SEG-1, Math.floor(f)), k = f-j;
+    const a = (moteRay[i]*(SEG+1)+j)*3, b = a+3;
+    motePos[i*3]   = rayPos[a]*(1-k) + rayPos[b]*k;
+    motePos[i*3+1] = rayPos[a+1]*(1-k) + rayPos[b+1]*k;
+    motePos[i*3+2] = rayPos[a+2]*(1-k) + rayPos[b+2]*k;
+  }
+  moteGeo.attributes.position.needsUpdate = true;
+}
+
+/* ── the symplectic membranes (M, ω): violet grids that the stream pours through ── */
+const MEMB_VS = `uniform float uT; varying vec2 vUv; varying float vW;
+  void main(){ vec3 p = position; float w = sin(p.x*0.017 + uT*0.55)*26.0 + sin(p.y*0.024 - uT*0.4 + p.x*0.011)*18.0 + sin((p.x+p.y)*0.009 + uT*0.25)*12.0;
+    p.z += w; vW = w; vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(p,1.0); }`;
+const MEMB_FS = `uniform float uOp; uniform vec3 uA; uniform vec3 uB; uniform float uGrid; varying vec2 vUv; varying float vW;
+  void main(){ float ex = smoothstep(0.0,0.16,vUv.x)*smoothstep(1.0,0.84,vUv.x)*smoothstep(0.0,0.2,vUv.y)*smoothstep(1.0,0.8,vUv.y);
+    float gx = step(0.955, fract(vUv.x*uGrid)); float gy = step(0.955, fract(vUv.y*uGrid*0.55)); float g = max(gx, gy);
+    vec3 c = mix(uA, uB, vUv.y + 0.15*sin(vW*0.08)); float a = ex*(0.075 + 0.42*g)*uOp;
+    gl_FragColor = vec4(c*(0.6 + 0.4*g), a); }`;
+const membMats = [];
+function membrane(w, h, pos, rot, a, b, grid){
+  const mat = new THREE.ShaderMaterial({vertexShader:MEMB_VS, fragmentShader:MEMB_FS, transparent:true, depthWrite:false, side:THREE.DoubleSide, blending:THREE.AdditiveBlending,
+    uniforms:{uT:{value:0}, uOp:{value:0}, uA:{value:new THREE.Color(a)}, uB:{value:new THREE.Color(b)}, uGrid:{value:grid}}});
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h, 64, 36), mat); m.position.copy(pos); m.rotation.set(rot.x, rot.y, rot.z);
+  aeonGroup.add(m); membMats.push(mat); return m;
+}
+membrane(640, 360, new THREE.Vector3(-40, 60, -150), {x:-0.55, y:0.35, z:0.25}, 0xa78bfa, 0x4f6bff, 26);
+membrane(560, 300, new THREE.Vector3(120, 250, -220), {x:0.65, y:-0.4, z:-0.5}, 0x7c5cd6, 0x5eead4, 22);
+membrane(520, 280, new THREE.Vector3(-220, -120, -60), {x:0.35, y:0.9, z:0.1}, 0x8b7cf6, 0x3d5cff, 24);
+/* the Lagrangian surface L: a golden saddle the stream pierces at S_L — ω|_L = 0 */
+const L_POS = K_PATH.getPointAt(S_L), L_TAN = K_PATH.getTangentAt(S_L);
+const lMat = new THREE.ShaderMaterial({vertexShader:MEMB_VS.replace('26.0','9.0').replace('18.0','7.0').replace('12.0','5.0'), fragmentShader:MEMB_FS, transparent:true, depthWrite:false, side:THREE.DoubleSide, blending:THREE.AdditiveBlending,
+  uniforms:{uT:{value:0}, uOp:{value:0}, uA:{value:new THREE.Color(0xffd98a)}, uB:{value:new THREE.Color(0xf0a868)}, uGrid:{value:30}}});
+const lSurf = new THREE.Mesh(new THREE.PlaneGeometry(520, 220, 64, 28), lMat);
+{ const p = lSurf.geometry.attributes.position; for (let i=0;i<p.count;i++){ const x = p.getX(i)/260, y = p.getY(i)/110; p.setZ(i, 40*x*y + 14*Math.sin(2.4*x)); } p.needsUpdate = true; }
+lSurf.position.copy(L_POS); lSurf.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1), L_TAN.clone().normalize()); lSurf.rotateZ(0.35);
+aeonGroup.add(lSurf); membMats.push(lMat);
+const lGlow = glowSprite('rgba(255,244,214,1)', 'rgba(255,214,140,0.55)', 'rgba(255,190,90,0)', 150); lGlow.position.copy(L_POS); aeonGroup.add(lGlow);
+const causticFlare = glowSprite('rgba(255,255,255,1)', 'rgba(180,255,255,0.7)', 'rgba(94,234,212,0)', 90); causticFlare.position.copy(L_POS); causticFlare.material.opacity = 0; aeonGroup.add(causticFlare);
+
+/* ── Aeon N: the matter pairs on tight timelike worldlines, dissolving as they rise ── */
+const PAIRS = [['e⁻','#7fb2ff'],['e⁺','#ffb27f'],['p','#ff8e8e'],['p̄','#ff9ee6'],['ν','#9dffb0'],['ν̄','#d5b8ff']];
+const pairSprites = PAIRS.map((pp, i) => {
+  const s = textSprite(pp[0], pp[1], 54); s.userData = {base:new THREE.Vector3(255 + 45*(i%3) + 25*Math.floor(i/3), -30 + 18*(i%3) - 25*Math.floor(i/3), 70 - 30*(i%3)),
+    phase: i*0.61, rad: 9 + 3*(i%2), rise: 130, period: 26 + 4*i}; aeonGroup.add(s); return s; });
+/* black holes → Hawking points */
+const holes = [[230,-130,40],[430,-40,-20],[360,-170,30]].map((p, i) => {
+  const g = new THREE.Group(); g.position.set(p[0], p[1], p[2]);
+  const core = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), new THREE.MeshBasicMaterial({color:0x000000}));
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.35, 2.6, 48), new THREE.MeshBasicMaterial({color:0xf0a868, transparent:true, opacity:0.55, side:THREE.DoubleSide, blending:THREE.AdditiveBlending, depthWrite:false}));
+  ring.rotation.x = 1.1 + 0.3*i; g.add(core, ring);
+  const flash = glowSprite('rgba(255,255,255,1)', 'rgba(255,220,150,0.8)', 'rgba(255,200,100,0)', 1); flash.material.opacity = 0; g.add(flash);
+  const sparkPos = new Float32Array(28*3), sparkDir = [];
+  for (let k=0;k<28;k++){ sparkDir.push(new THREE.Vector3().randomDirection()); }
+  const sparks = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(sparkPos,3).setUsage(THREE.DynamicDrawUsage)),
+    new THREE.PointsMaterial({map:DOT_TEX, color:0xffe2a8, size:5, sizeAttenuation:false, transparent:true, opacity:0, depthWrite:false, blending:THREE.AdditiveBlending}));
+  g.add(sparks); aeonGroup.add(g);
+  return {g, core, ring, flash, sparks, sparkDir, life: 46 + 9*i, phase: (i*0.37)%1, r0: 15 - 2*i};
+});
+/* ── Aeon N+1: the dawn, and the seeds of new structure ── */
+const dawn = glowSprite('rgba(255,250,236,1)', 'rgba(255,214,150,0.6)', 'rgba(120,90,255,0)', 560); dawn.position.set(410, 470, -230); aeonGroup.add(dawn);
+const dawnBar = glowSprite('rgba(255,236,200,0.9)', 'rgba(255,200,120,0.35)', 'rgba(255,180,80,0)', 1); dawnBar.scale.set(700, 110, 1); dawnBar.position.set(430, 440, -260); aeonGroup.add(dawnBar);
+const seeds = (() => { const n = 700, pos = new Float32Array(n*3), col = new Float32Array(n*3);
+  for (let i=0;i<n;i++){ const v = new THREE.Vector3(hash32('sx'+i)-0.5, hash32('sy'+i)-0.5, hash32('sz'+i)-0.5).multiply(new THREE.Vector3(520, 340, 300)).add(new THREE.Vector3(430, 470, -240));
+    pos.set([v.x, v.y, v.z], i*3); const w = hash32('sw'+i); col.set([1, 0.82 + 0.18*w, 0.6 + 0.4*w], i*3); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos,3)); g.setAttribute('color', new THREE.BufferAttribute(col,3));
+  const p = new THREE.Points(g, new THREE.PointsMaterial({map:DOT_TEX, vertexColors:true, size:3.4, sizeAttenuation:false, transparent:true, opacity:0.8, depthWrite:false, blending:THREE.AdditiveBlending}));
+  aeonGroup.add(p); return p; })();
+/* ── the light cone, top-left: what a conformal rescaling keeps ── */
+const cone = new THREE.Group(); cone.position.set(-80, 480, -60);
+{ const m = new THREE.MeshBasicMaterial({color:0x8b9cff, wireframe:true, transparent:true, opacity:0.32, depthWrite:false});
+  const up = new THREE.Mesh(new THREE.ConeGeometry(42, 78, 18, 1, true), m); up.position.y = 39; up.rotation.x = Math.PI;
+  const dn = new THREE.Mesh(new THREE.ConeGeometry(42, 78, 18, 1, true), m); dn.position.y = -39;
+  const axis = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0,-95,0), new THREE.Vector3(0,95,0)]), new THREE.LineBasicMaterial({color:0xa9b6ff, transparent:true, opacity:0.5}));
+  cone.add(up, dn, axis); aeonGroup.add(cone); }
+
+/* ── the labels: HTML, projected each frame ── */
+const AEON_LABELS = [
+  {p:new THREE.Vector3(0, -168, 80), cls:'big', html:'Aeon <i>N</i><small>matter · black holes · evaporation · fading space-time</small>'},
+  {p:new THREE.Vector3(430, 540, -230), cls:'big gold', html:'Aeon <i>N</i>+1<small>radiation · geometry · new cosmic dawn</small>'},
+  {p:L_POS.clone().add(new THREE.Vector3(150, -40, 0)), cls:'gold', html:'<i>L</i> · crossover · ω|<sub>L</sub> = 0<small>Lagrangian null surface — the certified spine, compared at one height</small>'},
+  {p:K_PATH.getPointAt(0.74).add(new THREE.Vector3(95, -10, 0)), cls:'cy', html:'<i>k</i> · null geodesics · <i>k</i>·<i>k</i> = 0<small>every node\'s view, advancing at gossip speed — twist = proposer entropy</small>'},
+  {p:new THREE.Vector3(-40, 300, -150), cls:'vio', html:'(<i>M</i>, ω) · symplectic manifold<small>ω = d g(e<sup>f</sup>k,·) — det ω = e<sup>4f</sup>k(f)²ι²</small>'},
+  {p:new THREE.Vector3(-80, 585, -60), cls:'vio', html:'light cone · ds² = 0<small>kept by g → Ω²g: causality survives the rescale</small>'},
+  {p:new THREE.Vector3(150, -55, 60), cls:'dim', html:'γ = γ̄ · g = ḡ<small>the massless carry no matter/antimatter split</small>'},
+];
+const labelHost = document.createElement('div'); labelHost.id = 'alabels'; document.getElementById('ui').appendChild(labelHost);
+const labelEls = AEON_LABELS.map(l => { const d = document.createElement('div'); d.className = 'alabel ' + l.cls; d.innerHTML = l.html; labelHost.appendChild(d); return d; });
+const _pv = new THREE.Vector3();
+function placeLabels(op){
+  labelHost.style.opacity = op.toFixed(3); if (op < 0.03) return;
+  for (let i=0;i<AEON_LABELS.length;i++){
+    aeonGroup.localToWorld(_pv.copy(AEON_LABELS[i].p)).project(camera); const el = labelEls[i];
+    if (_pv.z > 1){ el.style.display = 'none'; continue; }
+    el.style.display = ''; el.style.left = ((_pv.x+1)/2*innerWidth).toFixed(1)+'px'; el.style.top = ((1-_pv.y)/2*innerHeight).toFixed(1)+'px';
+  }
+}
+
+/* ── the live sampler: the Raychaudhuri planes from the node, the same way the MCP gauge does it ── */
+async function sampleAeon(){
+  try{
+    const [recR, topoR] = await Promise.all([getJSON('/v1/dagknight/recent'), getJSON('/v1/network/topology')]);
+    const rec = (recR.j && recR.j.data) || {}, topo = (topoR.j && topoR.j.data) || {};
+    const blocks = rec.blocks || [], n = Math.max(1, blocks.length), counts = new Map();
+    for (const b of blocks){ const k = (b.producer||[]).join(','); counts.set(k, (counts.get(k)||0)+1); }
+    let H = 0, dom = 0; for (const c of counts.values()){ const p = c/n; H -= p*Math.log2(p); dom = Math.max(dom, c); }
+    const producers = counts.size, nEff = Math.pow(2, H), hNorm = producers >= 2 ? Math.min(1, H/Math.log2(producers)) : 0;
+    const merging = blocks.filter(b => (b.merge_parents||[]).length > 0).length;
+    const lv = topo.local_view || {}; const height = lv.height ?? null, finalized = lv.finalized ?? null;
+    const hs = Object.values(topo.peer_heights || {}).filter(Number.isFinite);
+    const conv = height == null ? [] : hs.filter(h => Math.abs(h - height) <= 2*512);
+    const shear = conv.length ? conv.reduce((a,h) => a + Math.min(1, Math.abs(h - height)/512), 0)/conv.length : null;
+    const now = Date.now(); let clockBlocks = null, certAdvance = null, focusing = null, dtS = null;
+    if (AEON.prev && height != null && AEON.prev.height != null){
+      clockBlocks = height - AEON.prev.height; dtS = (now - AEON.prev.at)/1000;
+      if (finalized != null && AEON.prev.finalized != null){ certAdvance = finalized - AEON.prev.finalized; focusing = clockBlocks > 0 ? Math.min(1, Math.max(0, certAdvance/clockBlocks)) : null; }
+    }
+    Object.assign(AEON, {ok:true, samples:AEON.samples+1, hNorm, nEff, dsBits:H, dominant:dom/n, producers, expansion:merging/n,
+      shear, converged:conv.length, syncing:hs.length-conv.length, focusing, clockBlocks, certAdvance, dtS, height, finalized,
+      prev:{height, finalized, at:now}});
+    const twistDeg = nEff < 1.1, clockAlive = clockBlocks == null ? true : clockBlocks > 0;
+    AEON.caustic = twistDeg && (focusing == null || focusing > 0);
+    if (clockBlocks != null && !clockAlive){ AEON.verdictShort = 'clock-stalled'; AEON.verdict = 'clock-stalled: the spine did not advance between samples — every K reads 0 for the wrong reason; a stall is not agreement.'; }
+    else if (twistDeg){ AEON.verdictShort = 'twist-degenerate'; AEON.verdict = `twist-degenerate: ι ≈ 0 (N_eff = ${nEff.toFixed(2)}) — one effective key. The product form K* is blind to a fork here (battle test: 0 vs 5.88); K_fix reads it as the worst case. Aazami: the rays lie in a null hypersurface — Kerr's equatorial plane — and under focusing an untwisted bundle runs to a caustic. That is the pinch you see at L.`; }
+    else if (clockAlive && focusing === 0){ AEON.verdictShort = 'focusing-zero'; AEON.verdict = `focusing-zero: ${clockBlocks} spine blocks, certified line advanced 0 — Ric(k,k) = 0, nothing pulls the views together (the 2026-09-15 freeze shape).`; }
+    else { AEON.verdictShort = 'nondegenerate'; AEON.verdict = `nondegenerate: clock alive, twist ι² ∝ ${hNorm.toFixed(3)} (N_eff ${nEff.toFixed(2)}), expansion θ = ${(merging/n).toFixed(3)}, shear σ² = ${shear == null ? 'n/a' : shear.toFixed(3)}, focusing = ${focusing == null ? 'next sample' : focusing.toFixed(3)} — ω is symplectic; the gauge can see a fork.`; }
+    if (curStation === STATIONS.length-1) refreshPanel();
+  } catch(e){ AEON.ok = false; AEON.verdict = 'node unreachable — the bundle is drawn with nothing live in it: ' + (e && e.message || e); AEON.verdictShort = 'unreachable'; }
+}
+function aeonPanelHTML(){
+  const A = AEON, f = (v,d) => v == null ? '—' : (+v).toFixed(d);
+  if (!A.ok) return `<div class="row bad"><span>node</span><b>unreachable</b></div><div class="note">${A.verdict}</div>`;
+  return `
+    <div class="row ${A.nEff < 1.1 ? 'hot' : 'ok'}"><span>twist ι (proposer entropy)</span><b>${f(A.dsBits,3)} bits · N<sub>eff</sub> ${f(A.nEff,2)} of ${A.producers}</b></div>${bar(A.hNorm,'c')}
+    <div class="row"><span>dominant producer share</span><b>${pct(A.dominant)}</b></div>
+    <div class="row"><span>expansion θ (merge-parents)</span><b>${f(A.expansion,3)}</b></div>
+    <div class="row ${A.shear > 0.5 ? 'hot' : ''}"><span>shear σ (peer skew /512)</span><b>${f(A.shear,3)} <span class="w">(${A.converged} converged, ${A.syncing} syncing)</span></b></div>${bar(A.shear||0)}
+    <div class="row ${A.focusing === 0 ? 'bad' : 'ok'}"><span>focusing Ric (certified/spine)</span><b>${A.focusing == null ? (A.samples < 2 ? 'next sample' : '—') : f(A.focusing,3)}</b></div>
+    <div class="row"><span>clock k(f) (spine blocks)</span><b>${A.clockBlocks == null ? 'first sample' : A.clockBlocks + ' in ' + f(A.dtS,0) + ' s'}</b></div>
+    <div class="row"><span>det ω ∝ clock × twist</span><b>${A.clockBlocks === 0 ? '0 (clock)' : f(A.hNorm,3)}</b></div>
+    <div class="row hot"><span>verdict</span><b>${A.verdictShort}</b></div>
+    <div class="note">${A.verdict}</div>
+    <div class="note" style="border-top:0;padding-top:4px"><b>What moves in the picture.</b> The rays braid by the twist
+      (one key → parallel rays), the bundle narrows at <i>L</i> by the focusing (and breathes at the isochronous period when
+      twisted — with no twist it pinches to a caustic), and it is sheared circle→ellipse by the peer skew. Motes are the
+      massless carriers: γ = γ̄, g = ḡ. The Earth is Aeon <i>N</i>; the golden surface is Aazami's Lagrangian null surface
+      drawn as Penrose's crossover; nothing on the far side has a metre in it.</div>
+    <div class="note" style="border-top:0;padding-top:4px">Same routes as the MCP gauge: proposer entropy over the last
+      ${200} blocks of <code>/v1/dagknight/recent</code>; shear and the certified line from
+      <code>/v1/network/topology</code> (<code>local_view.finalized</code> vs <code>height</code>, sampled every 30 s).
+      <a href="/downloads/null-rays-k-gauge.pdf" target="_blank" rel="noopener">the paper</a> ·
+      <a href="https://arxiv.org/abs/1504.06425" target="_blank" rel="noopener">arXiv:1504.06425</a></div>`;
+}
+
+/* ── per-frame ── */
+function updateAeon(dt, op){
+  aeonGroup.visible = op > 0.02; placeLabels(op);
+  if (!aeonGroup.visible) return;
+  const t = aeonT();
+  updateRays(t);
+  rayMat.opacity = 0.34*op; moteMat.opacity = 0.7*op; seeds.material.opacity = 0.8*op; seeds.rotation.y = t*0.01;
+  for (const m of membMats){ m.uniforms.uT.value = t; m.uniforms.uOp.value = op*(m === lMat ? 2.2 : 1); }
+  lGlow.material.opacity = (0.55 + 0.1*Math.sin(t*1.3))*op; dawn.material.opacity = (0.85 + 0.08*Math.sin(t*0.5))*op; dawnBar.material.opacity = 0.75*op;
+  causticFlare.material.opacity = AEON.caustic ? (0.55 + 0.35*Math.abs(Math.sin(t*2.2)))*op : 0;
+  cone.children[0].material.opacity = 0.32*op; cone.children[2].material.opacity = 0.5*op;
+  for (const s of pairSprites){ const u = s.userData, ph = ((t + u.phase*u.period)/u.period) % 1;
+    s.position.set(u.base.x + u.rad*Math.cos(t*1.6 + u.phase*6), u.base.y + u.rise*ph, u.base.z + u.rad*Math.sin(t*1.6 + u.phase*6));
+    s.material.opacity = op * Math.min(1, ph/0.08) * Math.max(0, 1 - Math.max(0, ph-0.62)/0.38); }   // dissolve on the way up
+  for (const h of holes){ const ph = ((t/h.life) + h.phase) % 1, r = h.r0*(1 - ph);              // Hawking evaporation, then a Hawking point
+    h.core.scale.setScalar(Math.max(0.01, r)); h.ring.scale.setScalar(Math.max(0.01, r)); h.ring.rotation.z = t*0.4; h.ring.material.opacity = 0.55*op*Math.min(1, r/3);
+    const left = (1-ph)*h.life;                                                                // seconds until the hole is gone: the Hawking point fires then
+    const burst = left < 1.6 ? 1 - left/1.6 : -1;
+    h.flash.material.opacity = burst >= 0 ? (1 - burst)*op : 0; h.flash.scale.setScalar(burst >= 0 ? 30 + 90*burst : 1);
+    const sp = h.sparks.geometry.attributes.position; h.sparks.material.opacity = burst >= 0 ? (1 - burst)*op : 0;
+    if (burst >= 0){ for (let k=0;k<28;k++){ const d = h.sparkDir[k], L = 6 + 70*burst; sp.setXYZ(k, d.x*L, d.y*L, d.z*L); } sp.needsUpdate = true; } }
+}
+
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   6c · THE AETHER SEARCH BAR (2026-09-17) — /v1/earth/search on sigil-earth serve: the flux-search
+       index `sigil-earth publish` maintains (one document per attested reading pushed to the nodes'
+       aether store), the EOP series by date / MJD / regime, the attest rows, the alerts. A reading
+       hit TURNS THE GLOBE to that day (ERA + Sun of that date) and prints its K⊕; "back to now"
+       restores the live clock. Nothing is invented: a query that matches nothing says so.
+   ═════════════════════════════════════════════════════════════════════════ */
+const aq = document.getElementById('aq'), ares = document.getElementById('ares'), aqmeta = document.getElementById('aqmeta'), aview = document.getElementById('aview');
+let aqTimer = 0, aqSeq = 0;
+const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function aetherSearch(q){
+  const seq = ++aqSeq;
+  if (!q.trim()){ ares.classList.remove('show'); ares.innerHTML = ''; aqmeta.textContent = ''; return; }
+  aqmeta.textContent = '…';
+  try{
+    const r = await fetch('/v1/earth/search?q=' + encodeURIComponent(q) + '&limit=12', {cache:'no-store'});
+    const j = await r.json(); if (seq !== aqSeq) return;
+    const d = j.data || {}; const hits = d.hits || [];
+    aqmeta.textContent = `${hits.length} hit${hits.length === 1 ? '' : 's'} · ${d.took_ms ?? '?'} ms · ${d.index_docs ?? 0} pub`;
+    if (!hits.length){ ares.innerHTML = `<div class="ahit"><span class="k">none</span><span>nothing in the aether matches <b>${esc(q)}</b><small>${esc(d.hint || '')}</small></span></div>`; ares.classList.add('show'); return; }
+    ares.innerHTML = hits.map((h, i) => {
+      let body = '';
+      if (h.kind === 'reading') body = `<b>${esc(h.title)}</b><small>${h.predicted ? 'IERS prediction — ' : ''}LOD ${h.lod_ms == null ? '—' : (+h.lod_ms).toFixed(3) + ' ms'} · x_p ${h.xp == null ? '—' : (+h.xp).toFixed(4) + '″'} · y_p ${h.yp == null ? '—' : (+h.yp).toFixed(4) + '″'} · click: turn the globe to this day</small>`;
+      else if (h.kind === 'publication') body = `<b>${esc(h.title)}</b><small>${esc(h.snippet || '')}<br>content ${esc((h.blake3||'').slice(0,16))}… · in the nodes' aether store and the flux-aether bundle store · <a href="/v1/earth/attest?last=500" target="_blank" rel="noopener">attest rows</a> · <a href="/v1/aether/ls" target="_blank" rel="noopener">node copy</a></small>`;
+      else if (h.kind === 'attest') body = `<b>${esc(h.title)}</b><small>${esc(h.ts || '')} · ${h.tx ? `tx <a href="/v1/transactions/${esc(h.tx)}" target="_blank" rel="noopener">${esc(String(h.tx)).slice(0,16)}…</a> · anchored on SIGIL` : 'not anchored'} · <a href="/v1/earth/attest?last=500" target="_blank" rel="noopener">verify chain</a></small>`;
+      else body = `<b>${esc(h.title)}</b><small>${esc(JSON.stringify(h.row || {})).slice(0, 220)}</small>`;
+      return `<div class="ahit" data-i="${i}"><span class="k ${h.kind}">${esc(h.kind)}</span><span>${body}</span></div>`;
+    }).join('');
+    ares.classList.add('show');
+    ares.querySelectorAll('.ahit[data-i]').forEach(el => el.addEventListener('click', ev => {
+      if (ev.target.tagName === 'A') return;
+      const h = hits[+el.dataset.i];
+      if (h.kind === 'reading' && h.date){ viewDay(h); ares.classList.remove('show'); }
+    }));
+  } catch(e){ if (seq !== aqSeq) return; aqmeta.textContent = 'search unreachable'; ares.innerHTML = `<div class="ahit"><span class="k alert">error</span><span>/v1/earth/search did not answer: ${esc(e.message || e)}</span></div>`; ares.classList.add('show'); }
+}
+/* turn the globe to a day from the series: the ERA and the Sun follow the simulated clock */
+function viewDay(h){
+  const t = Date.parse(h.date + 'T12:00:00Z'); if (!Number.isFinite(t)) return;
+  EARTH.timeScale = 1; document.getElementById('tlapse').value = '1';
+  EARTH.simOffsetDays = (t - Date.now())/86400e3;
+  aview.innerHTML = `viewing <b>${esc(h.date)}</b> (MJD ${(+h.mjd).toFixed(0)}) · K⊕ <b>${h.k_resid == null ? '—' : (+h.k_resid).toFixed(2) + 'σ ' + esc(h.regime || '')}</b>${h.predicted ? ' · prediction' : ''} — the globe and the Sun are turned to that day · <a href="#" id="anow">back to now</a>`;
+  aview.classList.add('show');
+  document.getElementById('anow').addEventListener('click', e => { e.preventDefault(); EARTH.simOffsetDays = 0; aview.classList.remove('show'); });
+}
+aq.addEventListener('input', () => { clearTimeout(aqTimer); aqTimer = setTimeout(() => aetherSearch(aq.value), 260); });
+aq.addEventListener('keydown', e => { if (e.key === 'Enter'){ clearTimeout(aqTimer); aetherSearch(aq.value); } if (e.key === 'Escape'){ aq.value = ''; aetherSearch(''); aq.blur(); } });
+aq.addEventListener('focus', () => { if (aq.value.trim() && ares.innerHTML) ares.classList.add('show'); });
+document.addEventListener('pointerdown', e => { if (!e.target.closest('#asearch, #ares')) ares.classList.remove('show'); });
+
+const solarSystem = createSolarSystem(THREE, scene, camera);
+/* stations 14-15: K⊕ and K_fix ride along as passengers (they colour, they do not steer) */
+const motion = createMotion(THREE, scene, camera, {
+  kfix: () => window.__kgLast || null,
+  earth: () => (EARTH.ok && EARTH.today) ? {k: EARTH.today.k_resid, regime: EARTH.regime} : null,
+});
+/* two independent Suns: JPL elements (station 13) vs the Meeus Sun that lights the globe */
+{ const jd = jdNow(), d = solarSystem.sunDirFromEarth(jd).angleTo(sunOf(jd).dir)/D2R;
+  solarSystem.setSunCheck(d);
+  if (d > 0.5) console.warn('solar model Sun vs globe Sun: ' + d.toFixed(2) + '° apart'); }
+const STATIONS = [
+  { key:'planet', label:'00 · the planet', title:'The planet, oriented',
+    text:`The globe is turned by the Earth Rotation Angle — from the clock in your machine plus
+          UT1−UTC from the IERS — and lit from the Sun's computed position, so the terminator is where
+          it really is. K⊕ is how far today's rotation vector sits from where the known cycles said it
+          would be, in residual σ: the same shape as the chain's K_fix, with geophysical channels.`,
+    fig:()=> EARTH.ok && EARTH.today
+      ? `K⊕ <b>${EARTH.today.k_resid.toFixed(2)}σ</b> ${EARTH.regime} · ERA <b>${(EARTH.era/D2R).toFixed(2)}°</b> · LOD <b>${EARTH.today.lod != null ? EARTH.today.lod.toFixed(3) : '—'} ms</b> · observed <b>${EARTH.today.date}</b>`
+      : `<b class="hot">earth feed unreachable</b> — nothing is invented`,
+    cam:{r: 520, tilt: 0.30, spin: 0.05, focus:0}, panel:'planet', globe:1, fac:0,
+  },
+  { key:'pole', label:'01 · the pole', title:'Where the axis pierces the crust',
+    text:`The cyan dot is the instantaneous rotation pole, drawn ×40 000 so a twelve-metre offset
+          reads on a globe. The bright trail is the last 433 days of it — one Chandler period — and the
+          dashed continuation is the IERS prediction. The violet line is the mean axis of the crust.`,
+    fig:()=> EARTH.ok && EARTH.today
+      ? `pole offset <b>${EARTH.today.pole_offset_m.toFixed(2)} m</b> · x_p <b>${EARTH.today.xp.toFixed(4)}″</b> · y_p <b>${EARTH.today.yp.toFixed(4)}″</b> · trail <b>433 d</b> · <b class="hot">dashed = IERS prediction</b>`
+      : `<b class="hot">earth feed unreachable</b>`,
+    cam:{r: 175, tilt: 1.25, spin: 0.04, focus:0}, panel:'pole', globe:1, fac:0,
+  },
+  { key:'fluids', label:'02 · the fluids', title:'What pushes the day',
+    text:`Angular momentum is conserved: when the winds spin up, the ground spins down. GFZ turns the
+          atmosphere, the ocean and the land water into a length-of-day change each; the arrows at the
+          pole are those three beside the observed day length. After a 31-day mean the fluids explain
+          most of the season-to-season day length. What they cannot explain is the core.`,
+    fig:()=> EARTH.ok && EARTH.ex && EARTH.ex.latest
+      ? `atm <b>${msS(EARTH.ex.latest.lod_atm_ms)}</b> · ocn <b>${msS(EARTH.ex.latest.lod_ocn_ms)}</b> · hyd <b>${msS(EARTH.ex.latest.lod_hyd_ms)}</b> · R² 31-d <b>${EARTH.ex.attribution_365d_smoothed31 ? EARTH.ex.attribution_365d_smoothed31.atm_ocn_hyd.r2.toFixed(2) : '—'}</b> — model (GFZ), not measurement`
+      : `<b class="hot">excitation unavailable</b>`,
+    cam:{r: 190, tilt: 0.95, spin: 0.05, focus:0}, panel:'fluids', globe:1, fac:0,
+  },
+  { key:'forecast', label:'03 · the forecast', title:'Ten days ahead, honestly labelled',
+    text:`Three kinds of number meet here and the page keeps them apart: the IERS prediction of the
+          pole and of UT1−UTC, our model of the cycles, and GFZ's physical forecast of the fluids. The
+          first K⊕ column pushes the IERS prediction through our model; the second swaps in the fluid
+          forecast for the day length. When they agree, believe both. Skill fades after about three days.`,
+    fig:()=> EARTH.ok && EARTH.fc && EARTH.fc.days && EARTH.fc.days.length
+      ? `K⊕ t+1 <b>${fx(EARTH.fc.days[0].k_resid_fcst,2)}</b> · t+5 <b>${fx((EARTH.fc.days[4]||{}).k_resid_fcst,2)}</b> · t+10 <b>${fx((EARTH.fc.days[9]||{}).k_resid_fcst,2)}</b> · pole: IERS prediction · LOD: from IERS UT1−UTC · fluids: GFZ 10-day`
+      : `<b class="hot">forecast unavailable</b>`,
+    cam:{r: 300, tilt: 0.30, spin: 0.06, focus:0}, panel:'forecast', globe:1, fac:0,
+  },
+  { key:'world', label:'04 · the network', title:'The network',
+    text:`Every point is a peer this node has an open connection to, right now. The arcs are
+          the gossip mesh carrying six topics. Nothing here is a diagram of an intended
+          network — it is a reading of the one that exists, taken when you loaded the page.`,
+    fig:()=> NET.live
+      ? `self <b>${NET.self}</b> · peers <b>${NET.peerCount}</b> · mesh <b>${NET.mesh}</b> · fan-out <b>${NET.fanOut}</b>`
+      : `<b class="hot">node unreachable</b> — the globe is empty because nothing was measured`,
+    cam:{r: 430, tilt: 0.26, spin: 0.10, focus:0}, panel:'mesh', globe:1, fac:0,
+  },
+  { key:'peers', label:'05 · the peers', title:'Who is out there',
+    text:`Six continents' worth of address space, from one machine. Positions are
+          <i>inferred</i> from each address's regional registry, then jittered by the peer's own
+          id — the node does not geolocate anybody and this page asks no third party.`,
+    fig:()=>`positions <b class="hot">inferred from RIR allocation</b>, not measured · drop rate
+             <b>${(NET.drop*100).toFixed(1)}%</b>`,
+    cam:{r: 245, tilt: 0.40, spin: 0.06, focus:0}, panel:'peers', globe:1, fac:0,
+  },
+  { key:'topics', label:'06 · the gossip', title:'Six topics',
+    text:`flux-p2p carries the chain over gossipsub. Blocks and transactions are the obvious
+          two; the interesting ones are tip-proofs and finality-votes, which are how a node
+          decides what it believes without downloading everything.`,
+    fig:()=>`<b>${NET.topics.length}</b> topics · prefix <b>/sigil/g2/</b> · fan-out
+             <b>${NET.fanOut}</b> · avg block latency <b>measured by the node</b>`,
+    cam:{r: 205, tilt: 0.14, spin: 0.13, focus:0}, panel:'topics', globe:1, fac:0,
+  },
+  { key:'down', label:'07 · descent', title:'Down to the metal',
+    text:`One of those points is a room. The network view and the rack view are the same
+          object at two zoom levels, and the whole argument of a distributed datacenter is
+          that the first one is what matters.`,
+    fig:()=>`home node <b>${NET.self}</b> · height <b>${NET.height.toLocaleString('en-US')}</b>`,
+    cam:{r: 150, tilt: 0.10, spin: 0.03, focus:0.55}, panel:null, globe:1, fac:0.45,
+  },
+  { key:'racks', label:'08 · the racks', title:'Three halls',
+    text:`The physical part is unremarkable and that is the point. What makes it a SIGIL
+          datacenter is not the hardware — it is that its work is scored by the network before
+          anyone pays it.`,
+    fig:()=>`hashrate <b>${(NET.hps/1e6).toFixed(1)} MH/s</b> network-wide · supply
+             <b>${Math.round(NET.supply).toLocaleString('en-US')} SIGIL</b>
+             (<b>${(NET.mintedPct).toFixed(3)}%</b> of cap)`,
+    cam:{r: 118, tilt: 0.05, spin: 0.010, focus:1}, panel:null, globe:0.6, fac:1,
+  },
+  { key:'sap', label:'09 · SAP', title:'Score-Adjusted Priority',
+    text:`SAP is the peer-trust engine: five components fused by fixed weights into one number
+          between zero and one, which then drives gossip priority, DAG ordering and bootstrap
+          selection. A peer with a low SAP is not banned. It is simply heard later.`,
+    fig:()=>`contribution <b>.30</b> · latency <b>.25</b> · stake <b>.20</b> · accuracy
+             <b>.15</b> · uptime <b>.10</b>`,
+    cam:{r: 260, tilt: 0.22, spin: 0.05, focus:0.35}, panel:'sap', globe:0.9, fac:0.55,
+  },
+  { key:'xalgo', label:'10 · X-Algo', title:'The cross score',
+    text:`X-Algo scores the same peer along five different dimensions, deliberately chosen not
+          to overlap with SAP's. Temporal trust weights recent behaviour exponentially, so a
+          peer that was good last year and bad this morning scores as bad this morning.`,
+    fig:()=>`temporal <b>.30</b> · consensus <b>.25</b> · tx quality <b>.20</b> · topology
+             <b>.15</b> · economics <b>.10</b>`,
+    cam:{r: 265, tilt: -0.18, spin: 0.05, focus:0.30}, panel:'xalgo', globe:0.9, fac:0.5,
+  },
+  { key:'fuse', label:'11 · composite', title:'Sixty forty',
+    text:`The two are fused: SAP at sixty percent, X-Algo at forty, with a low-trust alert
+          below 0.30. The fusion is verified on this page. The inputs are not published by the
+          node's HTTP surface, so the composite is left blank rather than invented — which is
+          the most useful thing this page has to tell you.`,
+    fig:()=>`composite = SAP × <b>0.6</b> + X-Algo × <b>0.4</b> · alert below <b class="hot">0.30</b>`,
+    cam:{r: 380, tilt: 0.32, spin: 0.09, focus:0}, panel:'fuse', globe:1, fac:0,
+  },
+  { key:'aeon', label:'12 · the aeon', title:'The crossover, read live',
+    text:`Pull back from the planet and the network is a bundle of light rays — every node's view advancing
+          at the speed of gossip, never faster: Aazami's null vector field <i>k</i>. The violet membranes are the
+          symplectic form that geometry secretes, ω = d g(e<sup>f</sup>k,·); the golden surface is a Lagrangian one,
+          ω|<sub>L</sub> = 0, drawn as Penrose's crossover between Aeon <i>N</i> (the Earth: mass, clocks, metres) and
+          Aeon <i>N</i>+1 (radiation, geometry). Three things in the bundle are not art: its <b>twist</b> is the live
+          proposer entropy, its <b>narrowing</b> at <i>L</i> the live finality pull, its <b>skew</b> the live peer-height
+          shear. One producer means no twist — and an untwisted bundle under focusing runs to a caustic. That is
+          today's chain, and the pinch at <i>L</i> is it.`,
+    fig:()=> AEON.ok
+      ? `twist N<sub>eff</sub> <b>${AEON.nEff.toFixed(2)}</b> of ${AEON.producers} · focusing <b>${AEON.focusing == null ? (AEON.samples < 2 ? 'next sample' : '—') : AEON.focusing.toFixed(2)}</b> · shear <b>${fx(AEON.shear,3)}</b> · <b class="hot">${AEON.verdictShort}</b> · <a href="/downloads/null-rays-k-gauge.pdf" target="_blank" rel="noopener">paper</a>`
+      : `<b class="hot">sampling the node…</b>`,
+    cam:{r: 1000, tilt: 0.16, spin: 0.012, focus:0, look:[208,220,-80]}, panel:'aeon', globe:1, fac:0, aeon:1,
+  },
+];
+
+STATIONS.push({key:'solar', label:'13 · solar system', title:'One planet. A much larger neighbourhood.',
+  text:`Pull back beyond Earth to the eight planets and the Sun, each where JPL's orbital elements put it tonight, in the real ecliptic: tipped 23.4° to the globe's equator, the tilt that gives us seasons. The Sun drawn here and the Sun lighting the globe come from two independent formulas, and they point the same way. Distances are compressed so the whole system fits. Keep scrolling to see where all of it is going.`,
+  fig:'<b>JPL elements</b> · live positions · real ecliptic · <b class="hot">compressed distances</b>',
+  cam:{r:10800, tilt:.82, spin:.009, focus:0}, panel:'solar', globe:1, fac:0, solar:1});
+STATIONS.push(...motion.stations);
+
+/* ── panels ──────────────────────────────────────────────────────────────── */
+const pct = v => (v*100).toFixed(0)+'%';
+function bar(v, cls=''){ return `<div class="bar"><i class="${cls}" style="width:${Math.max(0,Math.min(1,v))*100}%"></i></div>`; }
+
+const EARTH_KINDS = new Set(['planet','pole','fluids','forecast']);
+function panelHTML(kind){
+  if (kind === 'solar') return solarSystem.panel;
+  if (kind === 'motion' || kind === 'galaxy') return motion.panel(kind);
+  if (kind === 'aeon') return aeonPanelHTML();
+  if (EARTH_KINDS.has(kind)) return earthPanel(kind);
+  if (!NET.live && kind !== null)
+    return `<div class="row bad"><span>node</span><b>unreachable</b></div>
+            <div class="note">this page shows measurements or nothing. The node did not answer,
+            so there is nothing here to show. Reload when it is back.</div>`;
+  if (kind === 'mesh'){
+    return `
+      <div class="row"><span>self</span><b>${NET.self}</b></div>
+      <div class="row"><span>peers connected</span><b>${NET.peerCount}</b></div>
+      <div class="row"><span>mesh quality</span><b>${NET.mesh}</b></div>
+      <div class="row"><span>fan-out</span><b>${NET.fanOut}</b></div>
+      <div class="row ok"><span>estimated drop rate</span><b>${(NET.drop*100).toFixed(1)}%</b></div>
+      <div class="row"><span>height</span><b>${NET.height.toLocaleString('en-US')}</b></div>
+      <div class="row"><span>API round trip</span><b>${NET.apiRttMs} ms</b></div>
+      <div class="note">read from <b>/v1/network/topology</b> at page load. A mesh that reports
+        <b>warming</b> has peers but has not yet settled its DAGKnight round.</div>`;
+  }
+  if (kind === 'peers'){
+    const rows = NET.peers.map(p => `
+      <div class="peer"><span>${p.ip || '—'}</span><b>${p.region}</b></div>
+      <div class="peer" style="color:#5b5a75"><span>${p.id.slice(0,18)}…</span>
+        <span>up ${(p.ageMs/3600000).toFixed(1)} h · ${p.protocols} protocols</span></div>`).join('');
+    return rows + `<div class="note">region is <b>inferred from the address's registry</b>, not
+      geolocated. Jitter inside a region comes from the peer id, so the same peer always lands in
+      the same place and no lookup service is ever contacted.</div>`;
+  }
+  if (kind === 'topics'){
+    return NET.topics.map(t => `<div class="row"><span>${t.replace('/sigil/g2/','')}</span><b>live</b></div>`).join('')
+      + `<div class="note">all six under <b>/sigil/g2/</b>. A peer subscribed to a different
+         prefix is on a different chain and is not a peer at all.</div>`;
+  }
+  if (kind === 'sap' || kind === 'xalgo'){
+    const isSap = kind === 'sap';
+    const W = isSap ? SAP_W : X_W;
+    const p0 = NET.peers[0];
+    if (!p0) return `<div class="row bad"><span>peers</span><b>none</b></div>`;
+    const sc = isSap ? sapForPeer(p0) : xForPeer(p0);
+    const part = partial(sc.parts, W);
+    const rows = Object.keys(W).map(k =>
+      `<div class="row"><span>${k.replace(/_/g,' ')} <span class="w">${W[k].toFixed(2)}</span></span>
+        <b style="color:#5b5a75">not exposed</b></div>${bar(0.12,'n')}`).join('');
+    const facts = linkFacts(p0).map(([k,v]) =>
+      `<div class="row ok"><span>${k}</span><b>${v}</b></div>`).join('');
+    return `<div class="row" style="color:var(--ink)"><span>peer</span><b>${p0.ip}</b></div>${rows}
+      <div class="row hot" style="margin-top:6px"><span>weight actually covered</span><b>${pct(part.coverage)}</b></div>
+      <div class="row hot"><span>partial score</span><b>${part.value.toFixed(3)}</b></div>
+      <div class="note">Zero is the honest number, not a bug. <b>${isSap ? 'SAP' : 'X-Algo'}</b>
+        needs ${isSap ? 'per-round production, stake and equivocation history'
+                      : 'per-round correctness history and the peer graph'}, and
+        <b>/v1/network/topology</b> publishes none of it. The engine computes these
+        continuously inside the node — this endpoint simply does not hand them out.</div>
+      <div class="note" style="border-top:0;margin-top:6px;padding-top:0">
+        what the endpoint <i>does</i> give, and what it is not:</div>
+      ${facts}
+      <div class="note" style="border-top:0;padding-top:4px">These are <b>link facts</b>, not
+        components. Connection age is not <code>uptime</code>, this browser's hop to the API is
+        not the node's <code>latency</code> to that peer, and protocol count is not
+        <code>topology_rank</code>. An earlier build of this page mapped them across anyway. It
+        was wrong and it has been removed.</div>
+      <div class="note" style="border-top:0;padding-top:4px">Fix: have <code>sigil-api</code>
+        publish the <code>ScoreTable</code> and <code>CrossScoreTable</code> the node already
+        holds. Then this panel fills in on its own.</div>`;
+  }
+  if (kind === 'fuse'){
+    const p0 = NET.peers[0];
+    if (!p0) return `<div class="row bad"><span>peers</span><b>none</b></div>`;
+    const s0 = partial(sapForPeer(p0).parts, SAP_W), x0 = partial(xForPeer(p0).parts, X_W);
+    return `
+      <div class="row"><span>SAP weight covered</span><b>${pct(s0.coverage)}</b></div>${bar(s0.coverage)}
+      <div class="row"><span>X-Algo weight covered</span><b>${pct(x0.coverage)}</b></div>${bar(x0.coverage,'c')}
+      <div class="row hot" style="font-size:14px;margin-top:8px">
+        <span>composite</span><b>not computable</b></div>
+      <div class="note">The fusion itself is real and verified here:
+        <b>composite = SAP × 0.6 + X-Algo × 0.4</b>, clamped, with a low-trust alert below
+        <b>0.30</b>. Three parity assertions check it every load, and they pass.</div>
+      <div class="note" style="border-top:0;padding-top:4px">What is missing is the inputs. With
+        <b>0%</b> of either score's weight observable from this endpoint, a composite would be a
+        number invented out of nothing — so the page refuses to print one. That refusal is the
+        feature. A trust score you cannot source is worse than no trust score.</div>
+      <div class="note" style="border-top:0;padding-top:4px">This is the same shape as the
+        Quillon datacenter's <code>physical_datacenter_commissioned: false</code>. The machinery
+        exists and works; the reading is not available yet, and the page says which.</div>`;
+  }
+  return '';
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   7 · SCROLL · CAMERA · RENDER
+   ═════════════════════════════════════════════════════════════════════════ */
+const scroller = document.getElementById('scroller');
+document.getElementById('track').style.height = (STATIONS.length*100)+'vh';
+const rail = document.getElementById('rail');
+STATIONS.forEach((s,i)=>{
+  const b=document.createElement('button'); b.className='rz';
+  b.innerHTML=`<i></i><span>${s.label}</span>`;
+  b.onclick=()=>scroller.scrollTo({top:i/(STATIONS.length-1)*(scroller.scrollHeight-innerHeight),behavior:'smooth'});
+  rail.appendChild(b);
+});
+const railBtns=[...rail.children];
+const elNum=document.getElementById('stnum'), elTitle=document.getElementById('sttitle');
+const elText=document.getElementById('sttext'), elFig=document.getElementById('stfig');
+const elPanel=document.getElementById('panel'), elPTitle=document.getElementById('ptitle');
+const elPBody=document.getElementById('pbody'), elHint=document.getElementById('hint');
+const P_TITLE = {planet:'Rotation vector', pole:'Polar motion', fluids:'Angular-momentum budget', forecast:'K⊕ forecast', mesh:'The live mesh', peers:'Connected peers', topics:'Gossip topics',
+                 sap:'SAP components', xalgo:'X-Algo dimensions', fuse:'Composite trust', aeon:'Raychaudhuri planes, live', solar:'Flux Science · solar context', motion:'Where we are going · measured', galaxy:'The Milky Way · measured'};
+
+let camR = STATIONS[0].cam.r, camTilt = STATIONS[0].cam.tilt, spin = STATIONS[0].cam.spin;
+let tgtR = camR, tgtTilt = camTilt, tgtSpin = spin;
+let globeOp = 1, facOp = 0, tGlobe = 1, tFac = 0;
+let focus = 0, tFocus = 0;
+let solarOp = 0, tSolar = 0;
+let motionOp = 0, tMotion = 0, galaxyOp = 0, tGalaxy = 0;
+const tLook = new THREE.Vector3(), lookCur = new THREE.Vector3();
+let yaw = 0, pitch = 0, curStation = -1, theta = 2.62;  // faces ~60°E, where the peers are
+
+/* the rail (top-right) and the panel (bottom-right) share one column: fit the panel under the rail so
+   neither ever covers the other — the panel scrolls instead (Viktor, 2026-09-15: they sat on top of each other). */
+function fitPanel(){
+  const rail = document.getElementById('rail'), panel = document.getElementById('panel'); if (!rail || !panel) return;
+  const railBottom = rail.offsetParent ? rail.getBoundingClientRect().bottom : 0;
+  panel.style.maxHeight = Math.max(160, innerHeight - railBottom - 18 - 14) + 'px';
+}
+addEventListener('resize', fitPanel);
+function refreshPanel(){
+  fitPanel();
+  const s = STATIONS[curStation]; if (!s) return;
+  elFig.innerHTML = typeof s.fig === 'function' ? s.fig() : s.fig;
+  if (s.panel){ elPTitle.textContent = P_TITLE[s.panel] || 'Panel';
+                elPBody.innerHTML = panelHTML(s.panel); elPanel.classList.add('show'); }
+  else elPanel.classList.remove('show');
+}
+function onScroll(){
+  const max = scroller.scrollHeight - innerHeight;
+  const p = max > 0 ? scroller.scrollTop/max : 0;
+  elHint.style.opacity = p > 0.02 ? 0 : 1;
+  const f = p*(STATIONS.length-1), i = Math.min(STATIONS.length-2, Math.floor(f));
+  const t = THREE.MathUtils.smoothstep(f-i, 0, 1);
+  const a = STATIONS[i], b = STATIONS[i+1], L=(x,y)=>x+(y-x)*t;
+  tgtR = L(a.cam.r, b.cam.r); tgtTilt = L(a.cam.tilt, b.cam.tilt); tgtSpin = L(a.cam.spin, b.cam.spin);
+  tGlobe = L(a.globe, b.globe); tFac = L(a.fac, b.fac);
+  tFocus = L(a.cam.focus||0, b.cam.focus||0);
+  tAeon = L(a.aeon||0, b.aeon||0);
+  tSolar = L(a.solar||0, b.solar||0);
+  tMotion = L(a.motion||0, b.motion||0); tGalaxy = L(a.galaxy||0, b.galaxy||0);
+  { const la = a.cam.look||[0,0,0], lb = b.cam.look||[0,0,0]; tLook.set(L(la[0],lb[0]), L(la[1],lb[1]), L(la[2],lb[2])); }
+  const near = Math.round(f);
+  if (near !== curStation){
+    curStation = near; const s = STATIONS[near];
+    elNum.textContent = String(near).padStart(2,'0')+' / '+String(STATIONS.length-1).padStart(2,'0');
+    elTitle.textContent = s.title; elText.innerHTML = s.text;
+    railBtns.forEach((el,k)=>el.classList.toggle('on', k===near)); document.querySelectorAll('[data-scale]').forEach(b=>b.setAttribute('aria-pressed', String(b.dataset.scale===s.key)));
+    refreshPanel();
+  }
+}
+scroller.addEventListener('scroll', onScroll, {passive:true});
+
+let dragging=false, lastX=0, lastY=0;
+scroller.addEventListener('pointerdown', e=>{ if (e.pointerType!=='mouse') return;
+  dragging=true; lastX=e.clientX; lastY=e.clientY; scroller.setPointerCapture(e.pointerId);
+  scroller.style.cursor='grabbing'; });
+scroller.addEventListener('pointermove', e=>{ if(!dragging) return;
+  yaw   -= (e.clientX-lastX)*0.004;
+  pitch  = THREE.MathUtils.clamp(pitch - (e.clientY-lastY)*0.003, -1.1, 1.1);
+  lastX=e.clientX; lastY=e.clientY; });
+const endDrag=()=>{dragging=false; scroller.style.cursor='';};
+scroller.addEventListener('pointerup', endDrag);
+scroller.addEventListener('pointercancel', endDrag);
+addEventListener('keydown', e=>{
+  const st={ArrowDown:1,PageDown:1,ArrowRight:1,ArrowUp:-1,PageUp:-1,ArrowLeft:-1}[e.key];
+  if (st===undefined && e.key!=='Home' && e.key!=='End') return;
+  e.preventDefault();
+  const max=scroller.scrollHeight-innerHeight;
+  const cur=Math.round(scroller.scrollTop/max*(STATIONS.length-1));
+  const nx = e.key==='Home'?0 : e.key==='End'?STATIONS.length-1
+           : THREE.MathUtils.clamp(cur+st,0,STATIONS.length-1);
+  scroller.scrollTo({top:nx/(STATIONS.length-1)*max, behavior:'smooth'});
+});
+
+const clock = new THREE.Clock();
+function frame(){
+  const dt = Math.min(0.05, clock.getDelta());
+  camR   += (tgtR - camR)*0.05;
+  camTilt+= (tgtTilt - camTilt)*0.06;
+  spin   += (tgtSpin - spin)*0.05;
+  globeOp+= (tGlobe - globeOp)*0.07;
+  focus  += (tFocus - focus)*0.055;
+  facOp  += (tFac - facOp)*0.07;
+  aeonOp += (tAeon - aeonOp)*0.06;
+  solarOp += (tSolar - solarOp)*0.055;
+  motionOp += (tMotion - motionOp)*0.055; galaxyOp += (tGalaxy - galaxyOp)*0.045;
+  globe.scale.setScalar(Math.max(1e-3, (1 - solarOp*.90)*(1 - motionOp)));
+  globe.visible = motionOp < 0.98;
+  lookCur.lerp(tLook, 0.05);
+  theta  += spin*dt;
+
+  /* the planet: real orientation + real sun (time-lapse offsets the simulated clock) */
+  EARTH.simOffsetDays += dt*(EARTH.timeScale - 1)/86400;
+  const jd = jdNow() + EARTH.simOffsetDays;
+  EARTH.era = eraOf(jd + EARTH.ut1utc/86400);
+  globe.rotation.y = EARTH.era;
+  const sp = sunOf(jd); sun.position.copy(sp.dir).multiplyScalar(900);
+  EARTH.subsolar = {lat: sp.dec/D2R, lon: wrap180((sp.ra - EARTH.era)/D2R)};
+  atmo.material.color.lerp(atmoTarget, 0.05); atmo.material.opacity += (atmoOpT - atmo.material.opacity)*0.05;
+  if ((frame.n = (frame.n||0) + 1) % 30 === 0){ const e = document.getElementById('mEra'); if (e) e.textContent = (EARTH.era/D2R).toFixed(2)+'°'; }
+
+  const a = theta + yaw, ph = camTilt + pitch;
+  const orbit = new THREE.Vector3(
+    camR*Math.cos(ph)*Math.sin(a), camR*Math.sin(ph), camR*Math.cos(ph)*Math.cos(a));
+  /* the ground station: 11 units above the facility, 13 to its east, looking at it — in WORLD
+     coordinates, because the facility now rides on the rotating globe */
+  const facW = facility.getWorldPosition(new THREE.Vector3());
+  const facUp = facW.clone().normalize();
+  const facEast = new THREE.Vector3(0,1,0).cross(facUp).normalize();
+  const facN = new THREE.Vector3().crossVectors(facUp, facEast);
+  const ground = facW.clone()
+    .addScaledVector(facUp, 9.5)
+    .addScaledVector(facEast, 17 * Math.cos(a*0.30))
+    .addScaledVector(facN, 17 * Math.sin(a*0.30));
+  camera.position.copy(orbit).lerp(ground, focus);
+  const look = aeonGroup.localToWorld(lookCur.clone()).lerp(facW, focus);   // station looks are in aeon-local coords
+  camera.lookAt(look);
+
+  const away = Math.max(0, 1 - focus*1.6);          // 1 in orbit, 0 on the ground
+  arcGroup.visible = away > 0.05;
+  arcGroup.children.forEach(l => { l.material.opacity = 0.5*globeOp*away; });
+  peerGroup.visible = away > 0.05;
+  globeSkin.traverse(o => {
+    if (!o.material || !o.material.isLineBasicMaterial) return;
+    if (o.userData.o0 === undefined) o.userData.o0 = o.material.opacity;
+    o.material.opacity = o.userData.o0 * (0.06 + 0.94*away);
+  });
+  peerGroup.children.forEach(m => { m.material.transparent = true;
+    m.material.opacity = (m.geometry.parameters.radius > 2 ? 0.16 : 1) * globeOp * away; });
+  pulseGroup.visible = globeOp > 0.15 && away > 0.05;
+  facility.visible = facOp > 0.02;
+  facility.scale.setScalar(0.5 + facOp*0.5);
+  facility.traverse(o => { if (o.material){ o.material.transparent = true; o.material.opacity = facOp; } });
+
+  for (const p of pulses){
+    p.t = (p.t + dt*p.speed) % 1;
+    p.bead.position.copy(p.curve.getPoint(p.t));
+    p.bead.material.opacity = globeOp; p.bead.material.transparent = true;
+  }
+  aeonGroup.rotation.y = 0.9*(theta + yaw);        // the composition faces the camera, with a little parallax left in
+  updateAeon(dt, aeonOp);
+  solarSystem.update(solarOp >= motionOp ? solarOp : 0, jd);
+  motion.update(motionOp > solarOp ? motionOp : 0, galaxyOp, jd, dt, theta, yaw);
+  if (STARS.obj) STARS.obj.position.copy(camera.position);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+function resize(){ renderer.setSize(innerWidth, innerHeight, false);
+  camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix(); }
+addEventListener('resize', resize);
+resize(); onScroll(); frame(); loadLive(); loadEarth(); subscribeEarth();
+setInterval(loadEarth, 6*3600e3);       // forecast + excitation move once a day; the stream carries readings
+setInterval(loadLive, 45000);           // the mesh moves; so should the page
+sampleAeon(); setInterval(sampleAeon, 30000);   // the Raychaudhuri planes: twist / shear now, focusing from the second sample on
+const gotoAeon = () => gotoStation('aeon');
+function gotoStation(key){
+  const index = STATIONS.findIndex(s => s.key === key); if (index < 0) return;
+  yaw = 0; pitch = 0;
+  scroller.scrollTo({top:index/(STATIONS.length-1)*(scroller.scrollHeight-innerHeight), behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'});
+}
+document.querySelectorAll('[data-scale]').forEach(b => b.addEventListener('click',()=>{
+  const key=b.dataset.scale; history.replaceState(null,'','#'+key); gotoStation(key);
+}));
+const hashStation=()=>gotoStation(location.hash.slice(1));
+if (location.hash) setTimeout(hashStation,400);
+addEventListener('hashchange',hashStation);
+
+document.addEventListener('kgauge', () => { const s = STATIONS[curStation]; if (s && (s.key === 'motion' || s.key === 'galaxy')) refreshPanel(); });
+window.SIGIL_DC = {solar: solarSystem, motion, stations: STATIONS.map(s=>s.key), net: NET, earth: EARTH, SAP_W, X_W, composite, sapTotal, xTotal, parity: PARITY};
+console.log('%cSIGIL datacenter — scoring parity', 'color:#a78bfa;font-weight:700',
+  PARITY.length ? PARITY : 'all assertions pass');
+</script>
+</body>
+</html>

@@ -132,7 +132,7 @@
 
 <div id="ui">
   <nav id="scale-nav" class="card" aria-label="View scale">
-    <button data-scale="racks">Datacenter</button><button data-scale="planet">Earth</button><button data-scale="solar">Solar system</button><button data-scale="motion">Where we're going</button><button data-scale="galaxy">Milky Way ↗</button>
+    <button data-scale="racks">Datacenter</button><button data-scale="planet">Earth</button><button data-scale="solar">Solar system</button><button data-scale="motion">Where we're going</button><button data-scale="galaxy">Milky Way</button><button data-scale="andromeda">Andromeda ↗</button>
   </nav>
   <div id="parity"></div>
   <div id="head" class="card">
@@ -175,7 +175,7 @@
 <script type="module">
 import * as THREE from '/three/three.module.min.js';
 import {createSolarSystem} from '/datacenter-solar2.js?v=20261117-1';
-import {createMotion} from '/datacenter-motion.js?v=20261117-1';
+import {createMotion} from '/datacenter-motion.js?v=20261118-1';
 
 /* ═══════════════════════════════════════════════════════════════════════════
    1 · THE SCORING — line-for-line from flux-p2p
@@ -1230,7 +1230,7 @@ function bar(v, cls=''){ return `<div class="bar"><i class="${cls}" style="width
 const EARTH_KINDS = new Set(['planet','pole','fluids','forecast']);
 function panelHTML(kind){
   if (kind === 'solar') return solarSystem.panel;
-  if (kind === 'motion' || kind === 'galaxy') return motion.panel(kind);
+  if (kind === 'motion' || kind === 'galaxy' || kind === 'andromeda') return motion.panel(kind);
   if (kind === 'aeon') return aeonPanelHTML();
   if (EARTH_KINDS.has(kind)) return earthPanel(kind);
   if (!NET.live && kind !== null)
@@ -1336,14 +1336,14 @@ const elText=document.getElementById('sttext'), elFig=document.getElementById('s
 const elPanel=document.getElementById('panel'), elPTitle=document.getElementById('ptitle');
 const elPBody=document.getElementById('pbody'), elHint=document.getElementById('hint');
 const P_TITLE = {planet:'Rotation vector', pole:'Polar motion', fluids:'Angular-momentum budget', forecast:'K⊕ forecast', mesh:'The live mesh', peers:'Connected peers', topics:'Gossip topics',
-                 sap:'SAP components', xalgo:'X-Algo dimensions', fuse:'Composite trust', aeon:'Raychaudhuri planes, live', solar:'Flux Science · solar context', motion:'Where we are going · measured', galaxy:'The Milky Way · measured'};
+                 sap:'SAP components', xalgo:'X-Algo dimensions', fuse:'Composite trust', aeon:'Raychaudhuri planes, live', solar:'Flux Science · solar context', motion:'Where we are going · measured', galaxy:'The Milky Way · measured', andromeda:'Andromeda and the Local Group · computed'};
 
 let camR = STATIONS[0].cam.r, camTilt = STATIONS[0].cam.tilt, spin = STATIONS[0].cam.spin;
 let tgtR = camR, tgtTilt = camTilt, tgtSpin = spin;
 let globeOp = 1, facOp = 0, tGlobe = 1, tFac = 0;
 let focus = 0, tFocus = 0;
 let solarOp = 0, tSolar = 0;
-let motionOp = 0, tMotion = 0, galaxyOp = 0, tGalaxy = 0;
+let motionOp = 0, tMotion = 0, galaxyOp = 0, tGalaxy = 0, andromedaOp = 0, tAndromeda = 0;
 const tLook = new THREE.Vector3(), lookCur = new THREE.Vector3();
 let yaw = 0, pitch = 0, curStation = -1, theta = 2.62;  // faces ~60°E, where the peers are
 
@@ -1375,7 +1375,7 @@ function onScroll(){
   tFocus = L(a.cam.focus||0, b.cam.focus||0);
   tAeon = L(a.aeon||0, b.aeon||0);
   tSolar = L(a.solar||0, b.solar||0);
-  tMotion = L(a.motion||0, b.motion||0); tGalaxy = L(a.galaxy||0, b.galaxy||0);
+  tMotion = L(a.motion||0, b.motion||0); tGalaxy = L(a.galaxy||0, b.galaxy||0); tAndromeda = L(a.andromeda||0, b.andromeda||0);
   { const la = a.cam.look||[0,0,0], lb = b.cam.look||[0,0,0]; tLook.set(L(la[0],lb[0]), L(la[1],lb[1]), L(la[2],lb[2])); }
   const near = Math.round(f);
   if (near !== curStation){
@@ -1421,7 +1421,7 @@ function frame(){
   facOp  += (tFac - facOp)*0.07;
   aeonOp += (tAeon - aeonOp)*0.06;
   solarOp += (tSolar - solarOp)*0.055;
-  motionOp += (tMotion - motionOp)*0.055; galaxyOp += (tGalaxy - galaxyOp)*0.045;
+  motionOp += (tMotion - motionOp)*0.055; galaxyOp += (tGalaxy - galaxyOp)*0.045; andromedaOp += (tAndromeda - andromedaOp)*0.04;
   globe.scale.setScalar(Math.max(1e-3, (1 - solarOp*.90)*(1 - motionOp)));
   globe.visible = motionOp < 0.98;
   lookCur.lerp(tLook, 0.05);
@@ -1478,7 +1478,7 @@ function frame(){
   aeonGroup.rotation.y = 0.9*(theta + yaw);        // the composition faces the camera, with a little parallax left in
   updateAeon(dt, aeonOp);
   solarSystem.update(solarOp >= motionOp ? solarOp : 0, jd);
-  motion.update(motionOp > solarOp ? motionOp : 0, galaxyOp, jd, dt, theta, yaw);
+  motion.update(motionOp > solarOp ? motionOp : 0, galaxyOp, jd, dt, theta, yaw, andromedaOp);
   if (STARS.obj) STARS.obj.position.copy(camera.position);
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -1503,7 +1503,7 @@ const hashStation=()=>gotoStation(location.hash.slice(1));
 if (location.hash) setTimeout(hashStation,400);
 addEventListener('hashchange',hashStation);
 
-document.addEventListener('kgauge', () => { const s = STATIONS[curStation]; if (s && (s.key === 'motion' || s.key === 'galaxy')) refreshPanel(); });
+document.addEventListener('kgauge', () => { const s = STATIONS[curStation]; if (s && (s.key === 'motion' || s.key === 'galaxy' || s.key === 'andromeda')) refreshPanel(); });
 window.SIGIL_DC = {solar: solarSystem, motion, stations: STATIONS.map(s=>s.key), net: NET, earth: EARTH, SAP_W, X_W, composite, sapTotal, xTotal, parity: PARITY};
 console.log('%cSIGIL datacenter — scoring parity', 'color:#a78bfa;font-weight:700',
   PARITY.length ? PARITY : 'all assertions pass');

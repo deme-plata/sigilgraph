@@ -19,6 +19,8 @@
 //!   sigil-book                 # render + compile PDF into ./book-out/
 //!   sigil-book --tex-only      # render the .tex, skip PDF compilation
 //!   sigil-book --out <dir>     # output directory (default: book-out)
+//!   sigil-book --da            # the Danish edition instead: chapters 1--3,
+//!                              # "Skygger i kæden" (translated 2026-11-19)
 
 use flux_arxiv_latex::{Block, Document};
 
@@ -72,20 +74,41 @@ const CHAPTERS: &[(&str, &str)] = &[
 /// is untouched).
 const INTERLUDE: &str = include_str!("../assets/interlude_the_honest_war.tex");
 
+/// The Danish edition (`--da`): "Skygger i kæden", chapters 1--3, translated
+/// from the English chapter files above on 2026-11-19. Same engine and neon
+/// styling as the English book; its own title page, Danish fixed strings, and
+/// labels prefixed `da-` so they never collide with the English ones.
+const CHAPTERS_DA: &[(&str, &str)] = &[
+    (include_str!("../assets/da/chapter1_da.tex"), "1: Digitale skygger"),
+    (include_str!("../assets/da/chapter2_da.tex"), "2: Arkitektens spil"),
+    (include_str!("../assets/da/chapter3_da.tex"), "3: Kvantesammenfiltring"),
+];
+
+/// Part One's divider in Danish (the English one is `PARTS[0]`).
+const PART_ONE_DA: (&str, &str) = (
+    "Første del: Sløret",
+    "Det, du gemmer i mængden, kan findes. Det, du stoler på, kan svigte.",
+);
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let tex_only = args.iter().any(|a| a == "--tex-only");
+    let danish = args.iter().any(|a| a == "--da");
     let out_dir = args
         .windows(2)
         .find(|w| w[0] == "--out")
         .map(|w| w[1].clone())
         .unwrap_or_else(|| "book-out".to_string());
-    let job = "shadows_in_the_chain_improved";
+    let job = if danish { "skygger_i_kaeden_kapitel_1-3" } else { "shadows_in_the_chain_improved" };
 
-    println!("📚 sigil-book — \"Shadows in the Chain\" (IMPROVED + Sigil Veil)");
+    if danish {
+        println!("📚 sigil-book — \"Skygger i kæden\" (dansk udgave, kapitel 1–3)");
+    } else {
+        println!("📚 sigil-book — \"Shadows in the Chain\" (IMPROVED + Sigil Veil)");
+    }
     println!("   engine: flux-arxiv-latex AST → render → compile_pdf");
 
-    let doc = build_document();
+    let doc = if danish { build_document_da() } else { build_document() };
 
     let tex = doc.render();
     std::fs::create_dir_all(&out_dir).expect("create out dir");
@@ -115,12 +138,12 @@ fn main() {
     }
 }
 
-/// Assemble the `book` document, faithful to `shadows-complete-improved.tex`.
-fn build_document() -> Document {
-    // Verbatim preamble (after packages, before \begin{document}). Matches the
-    // original wrapper's neon scheme + titleformat + hypersetup + fancyhdr, and
-    // adds the pandoc shims the chapter `.tex` content requires.
-    let preamble = r#"% pandoc compatibility shims (chapter content is pandoc-generated LaTeX)
+/// Verbatim preamble (after packages, before \begin{document}). Matches the
+/// original wrapper's neon scheme + titleformat + hypersetup + fancyhdr, and
+/// adds the pandoc shims the chapter `.tex` content requires. Shared by the
+/// English book and the Danish edition (which swaps a few strings in it).
+fn preamble_en() -> &'static str {
+    r#"% pandoc compatibility shims (chapter content is pandoc-generated LaTeX)
 \providecommand{\tightlist}{\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
 \providecommand{\passthrough}[1]{#1}
 
@@ -169,7 +192,29 @@ fn build_document() -> Document {
 \fancyhead[LE,RO]{\thepage}
 \fancyhead[LO]{\textit{Shadows in the Chain}}
 \fancyhead[RE]{\textit{\leftmark}}
-\renewcommand{\headrulewidth}{0.4pt}"#;
+\renewcommand{\headrulewidth}{0.4pt}"#
+}
+
+/// The `book` class, packages and preamble both editions share.
+fn base_document(preamble: &str) -> Document {
+    Document::new("book")
+        .option("12pt")
+        .option("letterpaper")
+        .package_opt("inputenc", &["utf8"])
+        .package_opt("fontenc", &["T1"])
+        .package_opt("geometry", &["margin=1in"])
+        .package("hyperref")
+        .package("graphicx")
+        .package("xcolor")
+        .package("fancyhdr")
+        .package("titlesec")
+        .package("tcolorbox")
+        .preamble(preamble)
+}
+
+/// Assemble the `book` document, faithful to `shadows-complete-improved.tex`.
+fn build_document() -> Document {
+    let preamble = preamble_en();
 
     // Title page + TOC, reproduced from the original wrapper (Chapters 1--6).
     let frontmatter = r#"\begin{titlepage}
@@ -213,20 +258,7 @@ fn build_document() -> Document {
 \tableofcontents
 \newpage"#;
 
-    let mut doc = Document::new("book")
-        .option("12pt")
-        .option("letterpaper")
-        .package_opt("inputenc", &["utf8"])
-        .package_opt("fontenc", &["T1"])
-        .package_opt("geometry", &["margin=1in"])
-        .package("hyperref")
-        .package("graphicx")
-        .package("xcolor")
-        .package("fancyhdr")
-        .package("titlesec")
-        .package("tcolorbox")
-        .preamble(preamble)
-        .add(Block::Raw(frontmatter.to_string()));
+    let mut doc = base_document(preamble).add(Block::Raw(frontmatter.to_string()));
 
     for (idx, (content, title)) in CHAPTERS.iter().enumerate() {
         let chapter_no = idx + 1;
@@ -250,4 +282,120 @@ fn build_document() -> Document {
     }
 
     doc
+}
+
+/// Added to the shared preamble for the Danish edition. Epsilon's TeX Live
+/// has neither babel's Danish module nor Danish hyphenation patterns, so the
+/// fixed strings are set by hand and automatic hyphenation is switched off:
+/// English patterns would split Danish words in the wrong places. Explicit
+/// hyphens ("Nexus Veil-protokollen") may still break a line.
+const PREAMBLE_DA_EXTRA: &str = r#"
+
+% Danish edition (sigil-book --da)
+\renewcommand{\contentsname}{Indhold}
+\renewcommand{\partname}{Del}
+\hyphenpenalty=10000
+% Without hyphenation, long compounds (overførselsprotokollen) and the
+% in-world system alerts (QUANTUM_ANCHOR_IMMINENT) pushed 11 lines into the
+% margin: let lines stretch instead, and allow a break after an underscore.
+\sloppy
+\emergencystretch=3em
+\DeclareRobustCommand{\_}{\textunderscore\allowbreak}
+\newcommand{\danskdato}{\the\day.~\ifcase\month\or januar\or februar\or marts\or april\or maj\or juni\or juli\or august\or september\or oktober\or november\or december\fi\ \the\year}"#;
+
+/// Title page, epigraph page and table of contents of the Danish edition.
+const FRONTMATTER_DA: &str = r#"\begin{titlepage}
+    \centering
+    \vspace*{2cm}
+
+    {\Huge\bfseries\color{neonblue} SKYGGER I KÆDEN\par}
+    \vspace{1cm}
+    {\Large\itshape En konspirationsthriller fra kvantealderen\par}
+    \vspace{2cm}
+
+    {\large\color{neongreen}
+    En roman om kvantesikker kryptografi,\\
+    algoritmisk styring\\
+    og frihedens pris\\
+    \par}
+
+    \vfill
+
+    {\large\color{neonpink} Kapitel 1--3\par}
+    {\large Dansk udgave --- Sigil-cyklussen\par}
+    \vspace{0.8em}
+    {\normalsize\itshape Oversat fra engelsk. Originaltitel: \emph{Shadows in the Chain}.\par}
+    \vspace{0.3em}
+    {\small Hele romanen, kapitel 1--26, på engelsk:\\
+    \url{https://sigilgraph.org/downloads/shadows-in-the-chain.pdf}\par}
+
+    \vfill
+
+    {\large \danskdato\par}
+\end{titlepage}
+
+% Epigraph page --- the book's thesis in three lines.
+\thispagestyle{empty}
+\vspace*{0.32\textheight}
+\begin{center}
+{\Large\itshape\color{neongreen} Verificér, før du stoler på.\par}
+\vspace{0.5em}
+{\itshape Og når du har verificeret --\par}
+{\itshape stol så på, og bliv ved med at holde øje.\par}
+\vspace{2em}
+{\small\color{neonpink}---\ Sigils eneste lov}
+\end{center}
+\newpage
+
+\tableofcontents
+\newpage"#;
+
+/// Closing note of the Danish edition: where the story goes on.
+const AFTERWORD_DA: &str = r#"
+\begin{center}\rule{0.5\linewidth}{0.5pt}\end{center}
+\begin{center}\itshape
+Historien fortsætter i kapitel 4, \emph{The Singapore Protocol} --\\
+indtil videre kun på engelsk:
+\url{https://sigilgraph.org/downloads/shadows-in-the-chain.pdf}
+\end{center}"#;
+
+/// Assemble the Danish edition: the English preamble with its user-visible
+/// strings swapped, then Part One and chapters 1--3 in Danish. Every swap must
+/// find its anchor, so an edit to the English preamble cannot silently leave
+/// English text in the Danish book.
+fn build_document_da() -> Document {
+    let mut preamble = preamble_en().to_string();
+    for (from, to) in [
+        (
+            "pdftitle={Shadows in the Chain - Complete Manuscript}",
+            "pdftitle={Skygger i kæden - kapitel 1-3 (dansk udgave)}",
+        ),
+        ("pdfsubject={Cyberpunk Thriller}", "pdfsubject={Cyberpunk-thriller}"),
+        (
+            "pdfkeywords={quantum computing, cryptography, thriller, cyberpunk, sigil}",
+            "pdfkeywords={kvantecomputere, kryptografi, thriller, cyberpunk, sigil}",
+        ),
+        (r"{\Large\scshape Part \thepart}", r"{\Large\scshape Del \thepart}"),
+        (
+            r"\fancyhead[LO]{\textit{Shadows in the Chain}}",
+            r"\fancyhead[LO]{\textit{Skygger i kæden}}",
+        ),
+    ] {
+        assert!(preamble.contains(from), "Danish edition: preamble anchor missing: {from}");
+        preamble = preamble.replacen(from, to, 1);
+    }
+    preamble.push_str(PREAMBLE_DA_EXTRA);
+
+    let mut doc = base_document(&preamble).add(Block::Raw(FRONTMATTER_DA.to_string()));
+
+    println!("§ {}", PART_ONE_DA.0);
+    doc = doc.add(Block::Raw(format!(
+        "\n\\part{{{}}}\n\\begin{{center}}\\itshape\\color{{neongreen}} {} \\end{{center}}\n\\vspace{{1em}}",
+        PART_ONE_DA.0, PART_ONE_DA.1
+    )));
+    for (content, title) in CHAPTERS_DA {
+        println!("✓ Including chapter {}", title);
+        doc = doc.add(Block::Raw(format!("\n% Kapitel {}\n{}", title, content)));
+    }
+    doc.add(Block::Raw(AFTERWORD_DA.to_string()))
 }

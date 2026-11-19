@@ -84,6 +84,15 @@ const CHAPTERS_DA: &[(&str, &str)] = &[
     (include_str!("../assets/da/chapter3_da.tex"), "3: Kvantesammenfiltring"),
 ];
 
+/// A bonus chapter written for the Danish edition only (2026-11-19, Viktor's
+/// request): Elena Voss and the Quillon Graph water robots (`water_bot.rs` in
+/// q-trading-bot), with the real mechanics and the real coins, QUG and SIGIL.
+/// Placed after chapter 3, outside the novel's chronology.
+const BONUS_DA: (&str, &str) = (
+    include_str!("../assets/da/bonus_vandrobotterne_da.tex"),
+    "Bonus: Vandrobotterne",
+);
+
 /// Part One's divider in Danish (the English one is `PARTS[0]`).
 const PART_ONE_DA: (&str, &str) = (
     "Første del: Sløret",
@@ -321,7 +330,7 @@ const FRONTMATTER_DA: &str = r#"\begin{titlepage}
 
     \vfill
 
-    {\large\color{neonpink} Kapitel 1--3\par}
+    {\large\color{neonpink} Kapitel 1--3 og bonuskapitlet »Vandrobotterne«\par}
     {\large Dansk udgave --- Sigil-cyklussen\par}
     \vspace{0.8em}
     {\normalsize\itshape Oversat fra engelsk. Originaltitel: \emph{Shadows in the Chain}.\par}
@@ -354,7 +363,7 @@ const FRONTMATTER_DA: &str = r#"\begin{titlepage}
 const AFTERWORD_DA: &str = r#"
 \begin{center}\rule{0.5\linewidth}{0.5pt}\end{center}
 \begin{center}\itshape
-Historien fortsætter i kapitel 4, \emph{The Singapore Protocol} --\\
+Romanen fortsætter i kapitel 4, \emph{The Singapore Protocol} --\\
 indtil videre kun på engelsk:
 \url{https://sigilgraph.org/downloads/shadows-in-the-chain.pdf}
 \end{center}"#;
@@ -368,7 +377,7 @@ fn build_document_da() -> Document {
     for (from, to) in [
         (
             "pdftitle={Shadows in the Chain - Complete Manuscript}",
-            "pdftitle={Skygger i kæden - kapitel 1-3 (dansk udgave)}",
+            "pdftitle={Skygger i kæden - kapitel 1-3 og Vandrobotterne (dansk udgave)}",
         ),
         ("pdfsubject={Cyberpunk Thriller}", "pdfsubject={Cyberpunk-thriller}"),
         (
@@ -397,5 +406,7 @@ fn build_document_da() -> Document {
         println!("✓ Including chapter {}", title);
         doc = doc.add(Block::Raw(format!("\n% Kapitel {}\n{}", title, content)));
     }
+    println!("✓ Including chapter {}", BONUS_DA.1);
+    doc = doc.add(Block::Raw(format!("\n% {}\n{}", BONUS_DA.1, BONUS_DA.0)));
     doc.add(Block::Raw(AFTERWORD_DA.to_string()))
 }

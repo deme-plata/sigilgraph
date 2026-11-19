@@ -69,6 +69,9 @@ use std::collections::HashMap;
 #[cfg(test)]
 use std::collections::HashSet;
 
+use num_bigint::BigUint;
+use num_traits::Zero;
+use sigil_consensus::work::block_work;
 use sigil_header::BlockHash;
 
 use crate::bitset::{BitfieldDag, VertexBitfield};
@@ -93,9 +96,17 @@ pub struct BlockGhostdagData {
     /// Accumulated WORK of this block's full blue set, under the store's
     /// [`WorkPolicy`]. Under `UniformCount` this equals `blue_score` exactly —
     /// that equivalence is asserted by test, and is what makes the default a
-    /// provable no-op. `u128` because `Exponential` sums powers of two and a
-    /// `u64` would overflow well inside a normal window.
-    pub blue_work: u128,
+    /// provable no-op (the VALUE and therefore the branch chosen are identical
+    /// to before this type widened; `BlockGhostdagData` is in-memory only and
+    /// never serialized, so the widening touches nothing on disk).
+    ///
+    /// `BigUint` (not `u128`) because epoch-2's `HashTargetV2` sums real block
+    /// work `floor(2^256/(target+1))`, up to ~2^255 per block, and its
+    /// accumulation over a window overflows any fixed width. The cost on the
+    /// non-epoch-2 path is one small allocation per block (value 1 under
+    /// `UniformCount`), negligible against block processing — tune only if a
+    /// real measurement ever demands it (this module's Rule 0).
+    pub blue_work: BigUint,
     /// v2.1 (2026-08-19 — measured via real `perf` profiling on a deep
     /// catch-up node, per this module's own "complexity note" above, which
     /// named exactly this fix and exactly this trigger condition before it
@@ -176,6 +187,23 @@ pub enum WorkPolicy {
         /// >= 1: a zero-weight block is invisible to branch comparison.
         base: u64,
     },
+    /// Epoch-2 (Option A, hash-only PoW): a block weighs its real integer work
+    /// `floor(2^256 / (target + 1))` — the [`sigil_consensus::work::block_work`]
+    /// of the 256-bit target it was actually mined against. A lower target
+    /// (harder to hit) is more work, so the heaviest branch is the one that
+    /// cost the most hashing — which is exactly how a permissionless chain
+    /// resolves competing blocks with no trusted producer id. Unlike
+    /// `Exponential`, the weight is NOT an exponent and NOT self-reported: the
+    /// target is the consensus difficulty every node derives independently, and
+    /// the digest-below-target check proves the work was done.
+    ///
+    /// ⚠️ Consensus-affecting, and only meaningful on a chain whose blocks
+    /// carry a HeaderV2 target (a fresh epoch-2 genesis). On any pre-epoch-2
+    /// block the stored target is all-zero; this policy must never be the
+    /// active one there (its own `weight` floors a zero target to 1 rather than
+    /// to the degenerate `2^256`, but the real guard is that nothing activates
+    /// it off the epoch-2 chain).
+    HashTargetV2,
 }
 
 impl Default for WorkPolicy {
@@ -185,18 +213,32 @@ impl Default for WorkPolicy {
 }
 
 impl WorkPolicy {
-    /// Weight of a single block. Never returns 0 — a zero-weight block is
-    /// invisible to branch comparison, which is the failure this whole type is
-    /// meant to avoid.
-    pub fn weight(self, difficulty: u64) -> u128 {
+    /// Weight of a single block, given its declared `difficulty` exponent
+    /// (for `Exponential`) and its 256-bit PoW `target` (for `HashTargetV2`).
+    /// Never returns 0 — a zero-weight block is invisible to branch comparison,
+    /// which is the failure this whole type is meant to avoid.
+    pub fn weight(self, difficulty: u64, target: &[u8; 32]) -> BigUint {
         match self {
-            WorkPolicy::UniformCount => 1,
+            WorkPolicy::UniformCount => BigUint::from(1u32),
             WorkPolicy::Exponential { base } => {
                 let floor = (base as u128).max(1);
-                if difficulty == 0 {
+                let w = if difficulty == 0 {
                     floor
                 } else {
                     (1u128 << difficulty.min(63)).max(floor)
+                };
+                BigUint::from(w)
+            }
+            WorkPolicy::HashTargetV2 => {
+                // A block with no declared target (all-zero) must never weigh
+                // the degenerate maximum `block_work([0;32]) = 2^256`; floor it
+                // to 1. On the epoch-2 chain every block carries a real nonzero
+                // target (HeaderV2 enforces 0 < target <= POW_LIMIT), so this
+                // guard only fires on misuse, never in normal operation.
+                if target == &[0u8; 32] {
+                    BigUint::from(1u32)
+                } else {
+                    block_work(target)
                 }
             }
         }
@@ -237,8 +279,8 @@ impl GhostdagStore {
     }
 
     /// Accumulated blue work of `h`, or 0 if unknown.
-    pub fn blue_work(&self, h: &BlockHash) -> u128 {
-        self.data.get(h).map(|d| d.blue_work).unwrap_or(0)
+    pub fn blue_work(&self, h: &BlockHash) -> BigUint {
+        self.data.get(h).map(|d| d.blue_work.clone()).unwrap_or_else(BigUint::zero)
     }
 
     /// The configured cluster bound.
@@ -373,7 +415,7 @@ impl GhostdagStore {
             // out of every branch comparison and contributes no work. Giving it
             // weight here would break the `blue_work == blue_score` identity at
             // the very first child — which is exactly what the test caught.
-            let seed_work: u128 = 0;
+            let seed_work: BigUint = BigUint::zero();
             self.data.insert(
                 block,
                 BlockGhostdagData {
@@ -458,12 +500,18 @@ impl GhostdagStore {
         // what makes `UniformCount` provably equal to the count.
         let block_idx = dag.index_of(&block)
             .expect("dag.add_vertex(block, ..) must already have run");
-        let blue_work = {
+        let blue_work: BigUint = {
+            // BigUint accumulation — no saturating_add: real block work plus its
+            // sum over a window overflows any fixed width, which is the whole
+            // reason the accumulator widened from u128.
             let mut w = self.blue_work(&selected_parent);
-            w = w.saturating_add(self.policy.weight(dag.difficulty_at(block_idx)));
+            w += self.policy.weight(dag.difficulty_at(block_idx), &dag.target_at(block_idx));
             for nb in &new_blues {
-                let d = dag.index_of(nb).map(|i| dag.difficulty_at(i)).unwrap_or(0);
-                w = w.saturating_add(self.policy.weight(d));
+                let (d, t) = dag
+                    .index_of(nb)
+                    .map(|i| (dag.difficulty_at(i), dag.target_at(i)))
+                    .unwrap_or((0, [0u8; 32]));
+                w += self.policy.weight(d, &t);
             }
             w
         };
@@ -654,8 +702,8 @@ mod tests {
 
         for b in [h(0), h(1), h(2), h(3)] {
             assert_eq!(
-                store.blue_work(&b) as u64,
-                store.blue_score(&b),
+                store.blue_work(&b),
+                BigUint::from(store.blue_score(&b)),
                 "block {:?}: work {} != score {} under UniformCount",
                 &b[..1], store.blue_work(&b), store.blue_score(&b)
             );
@@ -667,7 +715,7 @@ mod tests {
     /// changed selection.
     #[test]
     fn difficulty_is_inert_under_the_default_policy() {
-        fn tip_with(diffs: [u64; 3]) -> (u128, u64) {
+        fn tip_with(diffs: [u64; 3]) -> (BigUint, u64) {
             let mut dag = BitfieldDag::new();
             let mut store = GhostdagStore::new(2);
             dag.add_vertex(h(0), &[], 0, producer(0), diffs[0]);
@@ -687,11 +735,12 @@ mod tests {
     #[test]
     fn exponential_policy_treats_difficulty_as_an_exponent() {
         let p = WorkPolicy::Exponential { base: 1 };
-        assert_eq!(p.weight(10), 1024);
-        assert_eq!(p.weight(11), 2048, "one more bit must DOUBLE the weight, not add 1");
+        let no_target = [0u8; 32];
+        assert_eq!(p.weight(10, &no_target), BigUint::from(1024u32));
+        assert_eq!(p.weight(11, &no_target), BigUint::from(2048u32), "one more bit must DOUBLE the weight, not add 1");
         // saturates rather than shifting past the width of u128
-        assert_eq!(p.weight(63), 1u128 << 63);
-        assert_eq!(p.weight(9_999), 1u128 << 63);
+        assert_eq!(p.weight(63, &no_target), BigUint::from(1u128 << 63));
+        assert_eq!(p.weight(9_999, &no_target), BigUint::from(1u128 << 63));
     }
 
     /// A block that declares no work must never weigh zero: a zero-weight block
@@ -700,13 +749,14 @@ mod tests {
     /// nothing, so this floor is what keeps `Exponential` survivable at all.
     #[test]
     fn undeclared_work_is_floored_never_zero() {
+        let no_target = [0u8; 32];
         for p in [WorkPolicy::UniformCount, WorkPolicy::Exponential { base: 1 },
-                  WorkPolicy::Exponential { base: 8 }] {
-            assert!(p.weight(0) >= 1, "{p:?} gave zero weight to an undeclared block");
+                  WorkPolicy::Exponential { base: 8 }, WorkPolicy::HashTargetV2] {
+            assert!(p.weight(0, &no_target) >= BigUint::from(1u32), "{p:?} gave zero weight to an undeclared block");
         }
-        assert_eq!(WorkPolicy::Exponential { base: 8 }.weight(0), 8);
+        assert_eq!(WorkPolicy::Exponential { base: 8 }.weight(0, &no_target), BigUint::from(8u32));
         // and a declared-but-tiny difficulty never drops below the floor either
-        assert_eq!(WorkPolicy::Exponential { base: 8 }.weight(1), 8);
+        assert_eq!(WorkPolicy::Exponential { base: 8 }.weight(1, &no_target), BigUint::from(8u32));
     }
 
     /// Under `Exponential`, a branch built from fewer but much harder blocks
@@ -715,7 +765,7 @@ mod tests {
     /// and it is why the policy is opt-in and consensus-affecting.
     #[test]
     fn exponential_lets_harder_work_outweigh_more_blocks() {
-        fn work_of_chain(policy: WorkPolicy, diffs: &[u64]) -> u128 {
+        fn work_of_chain(policy: WorkPolicy, diffs: &[u64]) -> BigUint {
             let mut dag = BitfieldDag::new();
             let mut store = GhostdagStore::with_policy(2, policy);
             dag.add_vertex(hw(0), &[], 0, producer(0), 0);
@@ -735,6 +785,61 @@ mod tests {
         let strong_u = work_of_chain(WorkPolicy::UniformCount, &[20, 20]);
         let weak_u   = work_of_chain(WorkPolicy::UniformCount, &[0; 50]);
         assert!(weak_u > strong_u, "UniformCount must still be a pure count");
+    }
+
+    /// Epoch-2 (Option A, brick 5A): under `HashTargetV2` a block carries its
+    /// real integer work `block_work(target)`, so a branch of harder blocks
+    /// outweighs a longer branch of easy ones and `select_tip` follows hashing
+    /// power — not block count, and not any trusted producer id. This is the
+    /// property that makes the braid permissionless, and it uses the SAME work
+    /// definition the pure `sigil_consensus` fork-choice rule does.
+    #[test]
+    fn hash_target_v2_weights_by_real_pow_work() {
+        use sigil_header::pow_v2::POW_LIMIT;
+
+        // A linear chain mined against `targets`, returning its tip's blue_work.
+        fn work_of(targets: &[[u8; 32]]) -> BigUint {
+            let mut dag = BitfieldDag::new();
+            let mut store = GhostdagStore::with_policy(2, WorkPolicy::HashTargetV2);
+            dag.add_vertex_with_target(hw(0), &[], 0, producer(0), 0, [0u8; 32]);
+            store.compute(&dag, hw(0), &[]);
+            for (i, t) in targets.iter().enumerate() {
+                let n = i as u64 + 1;
+                dag.add_vertex_with_target(hw(n), &[hw(n - 1)], n, producer(1), 0, *t);
+                store.compute(&dag, hw(n), &[hw(n - 1)]);
+            }
+            store.blue_work(&hw(targets.len() as u64))
+        }
+
+        // "easy" = POW_LIMIT (largest valid target ⇒ least work, block_work 2).
+        let easy = POW_LIMIT;
+        // "hard" = target 1 (block_work 2^255 — maximal real work).
+        let mut hard = [0u8; 32];
+        hard[31] = 1;
+
+        // One hard block outweighs a hundred easy ones — count-blind, work-true.
+        let one_hard = work_of(&[hard]);
+        let many_easy = work_of(&vec![easy; 100]);
+        assert!(one_hard > many_easy, "one hard block ({one_hard}) must outweigh 100 easy ones ({many_easy})");
+
+        // The accumulator holds REAL work: a single block's tip work is exactly
+        // its `block_work`, the same quantity sigil-consensus's rule compares.
+        assert_eq!(work_of(&[hard]), block_work(&hard));
+
+        // select_tip picks the heavier (harder-worked) of two concurrent branches.
+        let mut dag = BitfieldDag::new();
+        let mut store = GhostdagStore::with_policy(2, WorkPolicy::HashTargetV2);
+        dag.add_vertex_with_target(hw(0), &[], 0, producer(0), 0, [0u8; 32]);
+        store.compute(&dag, hw(0), &[]);
+        dag.add_vertex_with_target(hw(1), &[hw(0)], 1, producer(1), 0, hard); // hard branch
+        store.compute(&dag, hw(1), &[hw(0)]);
+        dag.add_vertex_with_target(hw(2), &[hw(0)], 1, producer(2), 0, easy); // easy branch
+        store.compute(&dag, hw(2), &[hw(0)]);
+        assert_eq!(
+            store.select_tip([hw(1), hw(2)].iter()).unwrap(),
+            hw(1),
+            "the harder-worked branch must win the tip"
+        );
     }
 
     /// `select_tip` picks the heavier branch, and under the default that is

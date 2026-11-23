@@ -19,9 +19,9 @@
 //!   sigil-book                 # render + compile PDF into ./book-out/
 //!   sigil-book --tex-only      # render the .tex, skip PDF compilation
 //!   sigil-book --out <dir>     # output directory (default: book-out)
-//!   sigil-book --da            # the Danish edition instead: chapters 1--4,
+//!   sigil-book --da            # the Danish edition instead: chapters 1--5,
 //!                              # "Skygger i kæden" (1--3 translated 2026-11-19,
-//!                              # 4 on 2026-11-23)
+//!                              # 4--5 on 2026-11-23)
 
 use flux_arxiv_latex::{Block, Document};
 
@@ -75,8 +75,9 @@ const CHAPTERS: &[(&str, &str)] = &[
 /// is untouched).
 const INTERLUDE: &str = include_str!("../assets/interlude_the_honest_war.tex");
 
-/// The Danish edition (`--da`): "Skygger i kæden", chapters 1--4, translated
-/// from the English chapter files above (1--3 on 2026-11-19, 4 on 2026-11-23). Same engine and neon
+/// The Danish edition (`--da`): "Skygger i kæden", chapters 1--5 (all of Part
+/// One), translated from the English chapter files above (1--3 on 2026-11-19,
+/// 4--5 on 2026-11-23). Same engine and neon
 /// styling as the English book; its own title page, Danish fixed strings, and
 /// labels prefixed `da-` so they never collide with the English ones.
 const CHAPTERS_DA: &[(&str, &str)] = &[
@@ -84,6 +85,7 @@ const CHAPTERS_DA: &[(&str, &str)] = &[
     (include_str!("../assets/da/chapter2_da.tex"), "2: Arkitektens spil"),
     (include_str!("../assets/da/chapter3_da.tex"), "3: Kvantesammenfiltring"),
     (include_str!("../assets/da/chapter4_da.tex"), "4: Singapore-protokollen"),
+    (include_str!("../assets/da/chapter5_da.tex"), "5: Moskva-gambitten"),
 ];
 
 /// A bonus chapter written for the Danish edition only (2026-11-19, Viktor's
@@ -111,10 +113,10 @@ fn main() {
         .find(|w| w[0] == "--out")
         .map(|w| w[1].clone())
         .unwrap_or_else(|| "book-out".to_string());
-    let job = if danish { "skygger_i_kaeden_kapitel_1-4" } else { "shadows_in_the_chain_improved" };
+    let job = if danish { "skygger_i_kaeden_kapitel_1-5" } else { "shadows_in_the_chain_improved" };
 
     if danish {
-        println!("📚 sigil-book — \"Skygger i kæden\" (dansk udgave, kapitel 1–4)");
+        println!("📚 sigil-book — \"Skygger i kæden\" (dansk udgave, kapitel 1–5)");
     } else {
         println!("📚 sigil-book — \"Shadows in the Chain\" (IMPROVED + Sigil Veil)");
     }
@@ -333,7 +335,7 @@ const FRONTMATTER_DA: &str = r#"\begin{titlepage}
 
     \vfill
 
-    {\large\color{neonpink} Kapitel 1--4 og bonuskapitlet »Vandrobotterne«\par}
+    {\large\color{neonpink} Kapitel 1--5 og bonuskapitlet »Vandrobotterne«\par}
     {\large Dansk udgave --- Sigil-cyklussen\par}
     \vspace{0.8em}
     {\normalsize\itshape Oversat fra engelsk. Originaltitel: \emph{Shadows in the Chain}.\par}
@@ -366,13 +368,14 @@ const FRONTMATTER_DA: &str = r#"\begin{titlepage}
 const AFTERWORD_DA: &str = r#"
 \begin{center}\rule{0.5\linewidth}{0.5pt}\end{center}
 \begin{center}\itshape
-Romanen fortsætter i kapitel 5, \emph{The Moscow Gambit} --\\
+Romanen fortsætter med mellemspillet \emph{The Honest War} og anden del,\\
+\emph{The Sigil}, fra kapitel 6 --\\
 indtil videre kun på engelsk:
 \url{https://sigilgraph.org/downloads/shadows-in-the-chain.pdf}
 \end{center}"#;
 
 /// Assemble the Danish edition: the English preamble with its user-visible
-/// strings swapped, then Part One and chapters 1--4 in Danish. Every swap must
+/// strings swapped, then Part One (chapters 1--5) in Danish. Every swap must
 /// find its anchor, so an edit to the English preamble cannot silently leave
 /// English text in the Danish book.
 fn build_document_da() -> Document {
@@ -380,7 +383,7 @@ fn build_document_da() -> Document {
     for (from, to) in [
         (
             "pdftitle={Shadows in the Chain - Complete Manuscript}",
-            "pdftitle={Skygger i kæden - kapitel 1-4 og Vandrobotterne (dansk udgave)}",
+            "pdftitle={Skygger i kæden - kapitel 1-5 og Vandrobotterne (dansk udgave)}",
         ),
         ("pdfsubject={Cyberpunk Thriller}", "pdfsubject={Cyberpunk-thriller}"),
         (

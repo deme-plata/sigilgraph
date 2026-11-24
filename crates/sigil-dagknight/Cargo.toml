@@ -9,3 +9,10 @@ description = "Deterministic braid linearization (v1, default) over the committe
 blake3 = { workspace = true }
 serde  = { workspace = true }
 sigil-header = { path = "../sigil-header" }
+# Epoch-2 (Option A, hash-only PoW): the ONE definition of a block's integer
+# work and of the work-weighted fork-choice rule lives in sigil-consensus, so
+# the braid's blue-work accumulator and the pure rule can never drift. BigUint
+# because real 256-bit block work and its accumulation overflow u128.
+sigil-consensus = { path = "../sigil-consensus" }
+num-bigint = { workspace = true }
+num-traits = { workspace = true }

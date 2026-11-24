@@ -335,6 +335,16 @@ pub struct BitfieldDag {
     /// `BlockView::difficulty` for the units caveat: it is an EXPONENT, and it
     /// is 0 on almost every block on this chain today.
     difficulties: Vec<u64>,
+    /// Epoch-2 (Option A, hash-only PoW): the 256-bit difficulty TARGET each
+    /// block was mined against, big-endian. Feeds `WorkPolicy::HashTargetV2`,
+    /// which weights a block by its real integer work `floor(2^256/(target+1))`
+    /// — the quantity that makes fork choice track hashing power with no
+    /// trusted producer. All-zero for any block added via the plain
+    /// [`BitfieldDag::add_vertex`] (every pre-epoch-2 block, incl. all of live
+    /// g3): the V0 header carries no target, and `HashTargetV2` is never the
+    /// active policy there, so the zero is never read. Only blocks added via
+    /// [`BitfieldDag::add_vertex_with_target`] carry a real target.
+    targets: Vec<[u8; 32]>,
     /// The `cap` value `ensure_capacity` last swept every bitfield to. See
     /// that method's doc comment — lets it skip the O(vertex_count) re-sweep
     /// on every insert once capacity has stopped growing.
@@ -358,6 +368,7 @@ impl BitfieldDag {
             heights: Vec::new(),
             producers: Vec::new(),
             difficulties: Vec::new(),
+            targets: Vec::new(),
             last_swept_cap: 0,
         }
     }
@@ -384,6 +395,9 @@ impl BitfieldDag {
         }
         while self.difficulties.len() < needed {
             self.difficulties.push(0);
+        }
+        while self.targets.len() < needed {
+            self.targets.push([0u8; 32]);
         }
 
         // 2026-08-22 (live malloc/page-fault-storm investigation, found via a
@@ -416,6 +430,11 @@ impl BitfieldDag {
     /// Add a vertex with its parent dependencies. Parents not yet in the DAG
     /// are skipped (the layer above must insert parents first). Returns the
     /// assigned compact index.
+    ///
+    /// The vertex is recorded with an all-zero epoch-2 PoW target — correct for
+    /// every pre-epoch-2 block (the V0 header carries none, and
+    /// `WorkPolicy::HashTargetV2` is never active there, so it is never read).
+    /// Epoch-2 ingestion uses [`BitfieldDag::add_vertex_with_target`] instead.
     pub fn add_vertex(
         &mut self,
         vertex_id: BlockHash,
@@ -424,12 +443,29 @@ impl BitfieldDag {
         producer: [u8; 32],
         difficulty: u64,
     ) -> u32 {
+        self.add_vertex_with_target(vertex_id, parents, height, producer, difficulty, [0u8; 32])
+    }
+
+    /// Add a vertex, recording the 256-bit PoW `target` (big-endian) it was
+    /// mined against for epoch-2 work-weighted fork choice
+    /// (`WorkPolicy::HashTargetV2`). Identical to [`BitfieldDag::add_vertex`] in
+    /// every other respect; the plain form is exactly this with a zero target.
+    pub fn add_vertex_with_target(
+        &mut self,
+        vertex_id: BlockHash,
+        parents: &[BlockHash],
+        height: u64,
+        producer: [u8; 32],
+        difficulty: u64,
+        target: [u8; 32],
+    ) -> u32 {
         let idx = self.index_map.get_or_insert(vertex_id);
         self.ensure_capacity(idx);
 
         self.heights[idx as usize] = height;
         self.producers[idx as usize] = producer;
         self.difficulties[idx as usize] = difficulty;
+        self.targets[idx as usize] = target;
 
         // Build past set: union of all parents' past sets + parents themselves
         let cap = self.index_map.capacity();
@@ -670,6 +706,13 @@ impl BitfieldDag {
     pub fn difficulty_of(&self, vertex_id: &BlockHash) -> Option<u64> {
         let idx = self.index_map.get_index(vertex_id)?;
         self.difficulties.get(idx as usize).copied()
+    }
+
+    /// Epoch-2 PoW target of an active vertex, by index — the hot path used by
+    /// `WorkPolicy::HashTargetV2`, which already holds indices. All-zero for a
+    /// vertex added without a target (every pre-epoch-2 block); see `targets`.
+    pub fn target_at(&self, idx: u32) -> [u8; 32] {
+        self.targets.get(idx as usize).copied().unwrap_or([0u8; 32])
     }
 
     /// Remove vertices below the cutoff height, recycling indices — the hard

@@ -2340,7 +2340,7 @@ fn run_start() -> Result<()> {
                             let (a, s, f) = dag_drain_apply(br, &mut dag_bodies, &mut chain,
                                 &mut |braw| { let _ = chain_log.append_bytes(braw); },
                                 &send_bridge, &bridge_bridge, &dex_bridge, &usds_bridge, &usds_polygon_bridge,
-                                &shielded_bridge, &mut mint_hash_to_tx_hashes);
+                                &shielded_bridge, &nation_bridge, &mut mint_hash_to_tx_hashes);
                             applied += a; dag_ord_skipped += s; dag_apply_failed += f;
                             if a > 0 { publish_money!(); }
                             let tip_h = br.selected_tip().and_then(|h| dag_bodies.get(&h)).map(|b| b.header.height);
@@ -2646,6 +2646,11 @@ fn run_start() -> Result<()> {
                         v.extend(dex_bridge.snapshot_for_mint());
                         v.extend(usds_bridge.snapshot_for_mint());
                         v.extend(usds_polygon_bridge.snapshot_for_mint());
+                        // 2026-11-25: one signed action executes once — never offer what the chain
+                        // this candidate extends already carries (see `dag_carried_counts`).
+                        if let Some(br) = braid.as_ref() {
+                            drop_carried(&mut v, dag_carried_counts(&chain, br, &dag_bodies, &mint_hash_to_tx_hashes));
+                        }
                         v
                     };
                     // ONE-CHAIN: when the adaptive emission controller is live, IT
@@ -2852,7 +2857,7 @@ fn run_start() -> Result<()> {
                                 let (a, s, f) = dag_drain_apply(br, &mut dag_bodies, &mut chain,
                                     &mut |braw| { let _ = chain_log.append_bytes(braw); },
                                     &send_bridge, &bridge_bridge, &dex_bridge, &usds_bridge, &usds_polygon_bridge,
-                                    &shielded_bridge, &mut mint_hash_to_tx_hashes);
+                                    &shielded_bridge, &nation_bridge, &mut mint_hash_to_tx_hashes);
                                 applied += a; dag_ord_skipped += s; dag_apply_failed += f;
                                 if a > 0 { publish_money!(); }
                                 // Tip proof on the DEPTH-RULE line (2026-09-26). The signer used to be
@@ -4374,7 +4379,7 @@ fn run_start() -> Result<()> {
                                         br, &mut dag_bodies, &mut chain,
                                         &mut |braw| { let _ = chain_log.append_bytes(braw); },
                                         &send_bridge, &bridge_bridge, &dex_bridge, &usds_bridge, &usds_polygon_bridge,
-                                        &shielded_bridge, &mut mint_hash_to_tx_hashes);
+                                        &shielded_bridge, &nation_bridge, &mut mint_hash_to_tx_hashes);
                                     applied += a;
                                     dag_ord_skipped += s;
                                     dag_apply_failed += f;
@@ -4767,7 +4772,7 @@ fn run_start() -> Result<()> {
                                         let (a, s, f) = dag_drain_apply(br, &mut dag_bodies, &mut chain,
                                             &mut |braw| { let _ = chain_log.append_bytes(braw); },
                                             &send_bridge, &bridge_bridge, &dex_bridge, &usds_bridge, &usds_polygon_bridge,
-                                            &shielded_bridge, &mut mint_hash_to_tx_hashes);
+                                            &shielded_bridge, &nation_bridge, &mut mint_hash_to_tx_hashes);
                                         applied += a; dag_ord_skipped += s; dag_apply_failed += f;
                                         if a > 0 { publish_money!(); sigil_api::height::set(chain.height()); }
                                     }
@@ -4828,7 +4833,7 @@ fn run_start() -> Result<()> {
                         let (a, s, f) = dag_drain_apply(br, &mut dag_bodies, &mut chain,
                             &mut |braw| { let _ = chain_log.append_bytes(braw); },
                             &send_bridge, &bridge_bridge, &dex_bridge, &usds_bridge, &usds_polygon_bridge,
-                            &shielded_bridge, &mut mint_hash_to_tx_hashes);
+                            &shielded_bridge, &nation_bridge, &mut mint_hash_to_tx_hashes);
                         applied += a; dag_ord_skipped += s; dag_apply_failed += f;
                         if a > 0 { publish_money!(); }
                     }
@@ -5121,7 +5126,7 @@ fn run_start() -> Result<()> {
                             br, &mut dag_bodies, &mut chain,
                             &mut |braw| { let _ = chain_log.append_bytes(braw); },
                             &send_bridge, &bridge_bridge, &dex_bridge, &usds_bridge, &usds_polygon_bridge,
-                            &shielded_bridge, &mut mint_hash_to_tx_hashes);
+                            &shielded_bridge, &nation_bridge, &mut mint_hash_to_tx_hashes);
                         applied += a;
                         backfilled += a;
                         dag_ord_skipped += s;
@@ -5585,6 +5590,7 @@ use genesis::{
 // call site keeps compiling unchanged — see `producer/dag.rs` and `producer/mint.rs`
 // in sigil-top for the shared consumer this move exists for.
 use dag::{
+    dag_carried_counts, drop_carried,
     compute_topology_commitment, dag_drain_apply, dag_seed_braid,
     body_use, dag_store_body, dag_store_body_ranked, pending_insert, prune_mint_hash_tracking, topology_commit_hash,
     window_is_complete, MINT_HASH_TRACKING_CAP, PENDING_MAX_AHEAD, PENDING_MAX_ENTRIES,
@@ -6385,6 +6391,7 @@ mod dag_wiring_tests {
         let usds_bridge = sigil_api::usds::UsdsBridge::new();
         let usds_polygon_bridge = sigil_api::usds_bridge::UsdsBridgeBridge::new(None, None);
         let shielded_bridge = sigil_api::shielded::ShieldedBridge::new();
+        let nation_bridge = sigil_api::nation::NationBridge::new();
         let mut persisted: Vec<Vec<u8>> = Vec::new();
 
         // genesis
@@ -6401,7 +6408,7 @@ mod dag_wiring_tests {
         let (a, _s, f) = dag_drain_apply(&mut braid, &mut dag_bodies, &mut chain, &mut |braw| {
             persisted.push(braw.to_vec());
         }, &send_bridge, &bridge_bridge, &dex_bridge, &usds_bridge, &usds_polygon_bridge,
-           &shielded_bridge, &mut mint_hash_to_tx_hashes);
+           &shielded_bridge, &nation_bridge, &mut mint_hash_to_tx_hashes);
         assert_eq!((a, f), (2, 0), "genesis + the honest b1 applied");
         assert_eq!(persisted.len(), 2);
         let rec1 = chain_log::decode_record(&persisted[1]).unwrap();
@@ -6442,11 +6449,12 @@ mod dag_wiring_tests {
         let usds_bridge = sigil_api::usds::UsdsBridge::new();
         let usds_polygon_bridge = sigil_api::usds_bridge::UsdsBridgeBridge::new(None, None);
         let shielded_bridge = sigil_api::shielded::ShieldedBridge::new();
+        let nation_bridge = sigil_api::nation::NationBridge::new();
         let mut persisted: Vec<Vec<u8>> = Vec::new();
         let mut drain = |braid: &mut Braid, bodies: &mut std::collections::HashMap<_, _>, chain: &mut ChainTip, persisted: &mut Vec<Vec<u8>>| {
             dag_drain_apply(braid, bodies, chain, &mut |braw| persisted.push(braw.to_vec()),
                 &send_bridge, &bridge_bridge, &dex_bridge, &usds_bridge, &usds_polygon_bridge,
-                &shielded_bridge, &mut mint_hash_to_tx_hashes)
+                &shielded_bridge, &nation_bridge, &mut mint_hash_to_tx_hashes)
         };
 
         braid.insert(BlockView::from(&g.header));
@@ -6503,6 +6511,7 @@ mod dag_wiring_tests {
         let usds_bridge = sigil_api::usds::UsdsBridge::new();
         let usds_polygon_bridge = sigil_api::usds_bridge::UsdsBridgeBridge::new(None, None);
         let shielded_bridge = sigil_api::shielded::ShieldedBridge::new();
+        let nation_bridge = sigil_api::nation::NationBridge::new();
         let mut persisted: Vec<Vec<u8>> = Vec::new();
         let (mut applied, mut skipped) = (0u64, 0u64);
         // Worst-case arrival: children before parents (park → cascade unpark).
@@ -6516,7 +6525,7 @@ mod dag_wiring_tests {
             let (a, s, f) = dag_drain_apply(&mut braid, &mut dag_bodies, &mut chain, &mut |braw| {
                 persisted.push(braw.to_vec());
             }, &send_bridge, &bridge_bridge, &dex_bridge, &usds_bridge, &usds_polygon_bridge,
-               &shielded_bridge, &mut mint_hash_to_tx_hashes);
+               &shielded_bridge, &nation_bridge, &mut mint_hash_to_tx_hashes);
             applied += a;
             skipped += s;
             assert_eq!(f, 0, "no apply failures through the real chokepoint");

@@ -149,6 +149,51 @@ pub fn dag_build_frontier(
     frontier
 }
 
+/// What the UNSETTLED part of the chain a candidate extends already carries: tx hash → how many
+/// times, from the settled tip up to the selected tip, counting only blocks THIS maker minted
+/// (queues are per maker, so only its own blocks can carry its own pending actions).
+///
+/// 2026-11-25, measured (`chronos_usds_executes_once`): pending stablecoin, DEX, bridge and nation
+/// actions ride in every candidate until they settle, `SigilTx` has no nonce, and the frontier
+/// state already contains the previous block's copy — so one signed USDS mint was executed TWICE
+/// under certificates (the live order) and once per unsettled height without them. Shielded
+/// payments were protected by their nullifiers and an exclusion of their own since 2026-09-08.
+pub fn dag_carried_counts(
+    chain: &ChainTip,
+    braid: &Braid,
+    dag_bodies: &HashMap<BlockHash, Block>,
+    mint_hash_to_tx_hashes: &HashMap<BlockHash, Vec<[u8; 32]>>,
+) -> HashMap<[u8; 32], usize> {
+    let mut out: HashMap<[u8; 32], usize> = HashMap::new();
+    let base = chain.height();
+    let Some(mut cur) = braid.selected_tip() else { return out };
+    while let Some(b) = dag_bodies.get(&cur) {
+        if b.header.height < base {
+            break; // settled already: its queue entries are retired by `dag_drain_apply`
+        }
+        for h in mint_hash_to_tx_hashes.get(&cur).into_iter().flatten() {
+            *out.entry(*h).or_default() += 1;
+        }
+        cur = b.header.parent_hash;
+    }
+    out
+}
+
+/// Drop from `txs` every action the chain being extended already carries. Counted, not a set: two
+/// identical actions are two queue entries, and one carried copy hides exactly one of them.
+pub fn drop_carried(txs: &mut Vec<sigil_tx::SignedTx>, mut carried: HashMap<[u8; 32], usize>) {
+    if carried.is_empty() {
+        return;
+    }
+    txs.retain(|t| match carried.get_mut(&t.tx.hash()) {
+        Some(n) if *n > 0 => {
+            *n -= 1;
+            false
+        }
+        _ => true,
+    });
+}
+
 /// SIGIL_DAG=1 drain step (design §3.2 step 4): pull the braid's newly
 /// finalized order and state-apply EXACTLY the blocks that extend the local
 /// tip (`parent_hash == tip && height == next`) through the full, UNMODIFIED
@@ -184,6 +229,9 @@ pub fn dag_drain_apply(
     // all), but it's required for a tx that DOES land to behave correctly once the
     // MAX_AGE fix lets it actually reach finalization.
     shielded_bridge: &sigil_api::shielded::ShieldedBridge,
+    // 2026-11-25: was missing — a settled nation action (oracle push, delegation, gauge push,
+    // attestation) was never retired in DAG mode and was applied again in every block for 40 min.
+    nation_bridge: &sigil_api::nation::NationBridge,
     mint_hash_to_tx_hashes: &mut HashMap<BlockHash, Vec<[u8; 32]>>,
 ) -> (u64, u64, u64) {
     // Cross-node divergence detector (opt-in, test meshes): log every
@@ -259,6 +307,7 @@ pub fn dag_drain_apply(
                     usds_bridge.confirm_applied(&hashes);
                     usds_polygon_bridge.confirm_applied(&hashes);
                     shielded_bridge.confirm_applied(&hashes);
+                    nation_bridge.confirm_applied(&hashes);
                 }
             }
             Err(e) => {

@@ -493,6 +493,18 @@ impl NationBridge {
         }
     }
 
+    /// How many actions wait to settle.
+    pub fn pending_count(&self) -> usize {
+        self.pending.lock().unwrap().len()
+    }
+
+    /// Chronos only: queue an already-authorized action (every real route verifies the wallet's
+    /// signature first; consensus checks the authority again when it applies).
+    #[doc(hidden)]
+    pub fn queue_for_test(&self, tx: SigilTx) -> [u8; 32] {
+        self.queue(tx)
+    }
+
     /// Is this tx hash still pending in the bridge?
     pub fn contains(&self, hash: &[u8; 32]) -> bool {
         self.pending.lock().unwrap().contains_key(hash)

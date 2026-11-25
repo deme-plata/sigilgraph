@@ -17,7 +17,7 @@ use sigil_node::chain::ChainTip;
 use sigil_node::coinbase::{self, Rejection};
 use sigil_node::dag::{
     compute_topology_commitment, dag_build_frontier, dag_drain_apply, dag_seed_braid,
-    dag_store_body,
+    dag_carried_counts, dag_store_body, drop_carried,
 };
 use sigil_node::mint::mint_next_block;
 use sigil_shield::note_cipher::is_tagged_envelope;
@@ -70,6 +70,12 @@ pub struct Harness {
     /// contributes on the live node): GaugePush, OraclePush… Drained on the tick they are
     /// offered; a refused one shows up in `rejections`.
     pub extra_txs: Vec<SignedTx>,
+    /// The LIVE order (2026-11-25): the node settles what is final, and only then is the block it
+    /// just minted certified — so a block settles on the NEXT tick, after its successor was minted.
+    pub certify_after_drain: bool,
+    /// The 2026-11-25 rule (`dag::drop_carried`). `false` = the loop as it ran until then, so the
+    /// double execution stays reproducible and the fix stays measured.
+    pub drop_carried: bool,
 }
 
 impl Harness {
@@ -101,6 +107,8 @@ impl Harness {
             applied_blocks: Vec::new(),
             genesis_height,
             extra_txs: Vec::new(),
+            certify_after_drain: false,
+            drop_carried: true,
         }
     }
 
@@ -146,6 +154,14 @@ impl Harness {
             }
             OfferPolicy::OldUnconditional => self.api.shielded.snapshot_for_mint(),
         };
+        // What the live node also puts into every candidate (lib.rs `block_txs`). Nothing offered
+        // it here until 2026-11-25; empty for every scenario that queues no stablecoin action.
+        txs.extend(self.api.usds.snapshot_for_mint());
+        txs.extend(self.api.nation.snapshot_for_mint());
+        // the old loop (kept so the 2026-09-08 incident stays reproducible) had no such rule
+        if self.drop_carried && self.policy == OfferPolicy::Fixed {
+            drop_carried(&mut txs, dag_carried_counts(&self.chain, &self.braid, &self.dag_bodies, &self.mint_map));
+        }
         txs.append(&mut self.extra_txs);
         self.offered.extend(txs.iter().map(|t| t.tx.hash()));
 
@@ -166,7 +182,7 @@ impl Harness {
         if !minted.is_empty() {
             self.mint_map.insert(vh, minted);
         }
-        if self.gate {
+        if self.gate && !self.certify_after_drain {
             let _ = self.braid.set_certified(minted_height, vh);
         }
         let (_applied, _skipped, failed) = dag_drain_apply(
@@ -180,8 +196,12 @@ impl Harness {
             &self.api.usds,
             &self.api.usds_bridge,
             &self.api.shielded,
+            &self.api.nation,
             &mut self.mint_map,
         );
+        if self.gate && self.certify_after_drain {
+            let _ = self.braid.set_certified(minted_height, vh);
+        }
         assert_eq!(failed, 0, "spine apply must never fail against our own candidates");
         self.mirror_follower();
         if let Ok(mut w) = self.api.state.write() {

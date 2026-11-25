@@ -122,6 +122,7 @@ sigil-chronos = { path = "../sigil-chronos", optional = true }
 flux-chronos  = { path = "../../../flux/crates/flux-chronos", optional = true }
 
 [dev-dependencies]
+sigil-usds = { path = "../sigil-usds" }
 # Test-only: finality_wire.rs's committee tests construct a real
 # sigil_braidpool::committee::Committee. Non-test code does not touch it.
 sigil-braidpool = { path = "../sigil-braidpool" }

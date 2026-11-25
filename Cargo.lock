@@ -9256,6 +9256,7 @@ dependencies = [
  "sigil-tip-proof",
  "sigil-tx",
  "sigil-updater",
+ "sigil-usds",
  "sigil-vm",
  "tokio",
  "tracing",

@@ -360,6 +360,7 @@ pub fn run_soak(ticks: u64, reorg_every: u64, drain_every: u64, seed: u128) -> S
                 &usds_bridge,
                 &usds_polygon_bridge,
                 &shielded_bridge,
+                &sigil_api::nation::NationBridge::new(),
                 &mut mint_hash_to_tx_hashes,
             );
             assert_eq!(failed, 0, "tick {tick}: a finality drain must never fail through the real chokepoint");

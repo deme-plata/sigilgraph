@@ -506,11 +506,15 @@
       if (bridgeBusy || window.__exchangeBridgeRunning) return; window.__exchangeBridgeRunning = true; var back = bridge.dataset.dir === 'to_sigil', dest = $('xcDest').value.trim(), amount;
       try {
         amount = MM.parseAmount8($('xcAmt').value); if (amount <= 0n) throw new Error('Enter an amount greater than zero.');
-        if (!back && amount * 100n > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('Amount exceeds the bridge API safe precision limit. Use a smaller transfer.');
+        // bridgeV7-20261125: with the private-wallet bridge a lock is a normal private payment (the page
+        // checks it against the private balance and its limits); burning follows its published status.
+        var v7 = window.sigilBridgeV7 ? await window.sigilBridgeV7() : null;
+        if (back && MM.setBurnEnabled) MM.setBurnEnabled(!!(v7 && v7.active));
+        if (!back && !v7 && amount * 100n > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('Amount exceeds the bridge API safe precision limit. Use a smaller transfer.');
         if (!(back ? /^[0-9a-f]{64}$/i : /^0x[0-9a-f]{40}$/i).test(dest) || /^0x0{40}$/i.test(dest) || /^0{64}$/.test(dest)) throw new Error('Enter a valid non-zero destination address for ' + (back ? 'SIGIL.' : 'Polygon.'));
         if (back && (!MM.burnEnabled || !MM.burnEnabled())) throw new Error('Return bridge is disabled. Do not burn wrapped tokens.');
-        if (!back) { var raw = window.SIGIL_RAW; if (raw == null) throw new Error('Native balance is unavailable. Refresh your wallet.'); if (amount > BigInt(raw) / 100n) throw new Error('Amount exceeds your available native balance.'); }
-        if (!back && !(await window.sigilConfirm('Bridge ' + fmt(amount, 8) + ' native SIGIL to Polygon?\n\nRecipient: ' + dest + '\nBridge token: ' + MM.TOKEN.address + '\n\nThis locks SIGIL before settlement and relayer minting. It does not buy wSIGIL.'))) return;
+        if (!back && !v7) { var raw = window.SIGIL_RAW; if (raw == null) throw new Error('Native balance is unavailable. Refresh your wallet.'); if (amount > BigInt(raw) / 100n) throw new Error('Amount exceeds your available native balance.'); }
+        if (!back && !v7 && !(await window.sigilConfirm('Bridge ' + fmt(amount, 8) + ' native SIGIL to Polygon?\n\nRecipient: ' + dest + '\nBridge token: ' + MM.TOKEN.address + '\n\nThis locks SIGIL before settlement and relayer minting. It does not buy wSIGIL.'))) return;
         bridgeBusy = true; bridge.querySelectorAll('input,button,select').forEach(function (e) { e.dataset.exDisabled = e.disabled ? '1' : '0'; e.disabled = true; });
         await originalGo();
       } catch (e) { $('xcMsg').textContent = e.message; $('xcMsg').style.color = '#ffa5b2'; }

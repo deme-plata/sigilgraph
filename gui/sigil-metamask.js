@@ -639,6 +639,8 @@
     balanceOfWei: balanceOfWei,
     burnToSigil: burnToSigil,
     burnEnabled: function () { return BRIDGE_BURN_ENABLED; },
+    // 2026-11-25: the page turns this on only after /bridge/status.json said the bridge is open.
+    setBurnEnabled: function (on) { BRIDGE_BURN_ENABLED = on === true; },
     // Read any Polygon ERC-20 (falls back to public RPCs when MetaMask is absent),
     // so the wallet's asset list can show the Polygon side without a second RPC client.
     rawCall: rawCall,

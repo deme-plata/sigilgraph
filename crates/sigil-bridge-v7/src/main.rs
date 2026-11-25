@@ -65,6 +65,7 @@ async fn main() -> Result<()> {
                 per_day_sigil: 500.0,
                 status_file: arg("--status").unwrap_or_default(),
                 sigil_nodes: nodes,
+                pay_node: arg("--pay-node").unwrap_or_default(),
                 evm_rpcs: rpcs,
             };
             ensure!(a["network"] == cfg.network.as_str(), "the node is on {}", a["network"]);

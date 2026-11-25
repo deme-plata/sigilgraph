@@ -21,6 +21,10 @@ pub struct Config {
     pub network: String,
     /// The first is read and paid through; a deposit counts only when ALL of them hold it.
     pub sigil_nodes: Vec<String>,
+    /// Payments are handed to this node (a block-maker settles them at once; a follower passes them
+    /// on slowly). Empty = the first of `sigil_nodes`.
+    #[serde(default)]
+    pub pay_node: String,
     pub evm_rpcs: Vec<String>,
     pub chain_id: u64,
     pub chain_name: String,
@@ -65,6 +69,7 @@ pub struct Bridge {
     pub dir: PathBuf,
     pub cfg: Config,
     pub nodes: Vec<Node>,
+    pay: Node,
     pub vault: Vault,
     pub evm: Evm,
     pub ledger: Ledger,
@@ -89,7 +94,8 @@ impl Bridge {
             Ok(s) => serde_json::from_str::<Value>(&s)?["block"].as_u64().context("cursor.json names no block")?,
             Err(_) => cfg.start_block,
         };
-        Ok(Self { dir: dir.to_path_buf(), nodes: cfg.sigil_nodes.iter().map(|u| Node::new(u)).collect(), cfg, vault, evm, ledger, token, cursor, last_books: None, last_error: None, waits: BTreeMap::new(), registered: false })
+        let pay = Node::new(if cfg.pay_node.is_empty() { &cfg.sigil_nodes[0] } else { &cfg.pay_node });
+        Ok(Self { dir: dir.to_path_buf(), pay, nodes: cfg.sigil_nodes.iter().map(|u| Node::new(u)).collect(), cfg, vault, evm, ledger, token, cursor, last_books: None, last_error: None, waits: BTreeMap::new(), registered: false })
     }
 
     pub fn paused(&self) -> Option<String> {
@@ -105,7 +111,7 @@ impl Bridge {
 
     /// The network and chain really are the configured ones.
     pub async fn check_worlds(&self) -> Result<()> {
-        for n in &self.nodes {
+        for n in self.nodes.iter().chain([&self.pay]) {
             let net = n.network()?;
             ensure!(net == self.cfg.network, "{} is on {net}, expected {}", n.url, self.cfg.network);
         }
@@ -304,7 +310,7 @@ impl Bridge {
         let pay = self.vault.build(&self.nodes[0], epoch, &positions, outs)?;
         // On disk BEFORE it leaves: a crash after this line can only re-send the same notes.
         self.ledger.record(Event::Intent { for_id: id.into(), merge, epoch, positions, nullifiers: pay.nullifiers, cm_outs: pay.cm_outs, amount: owed.to_string(), fee: FEE.to_string(), ts_ms: now_ms() })?;
-        let r = self.nodes[0].post("/v1/shielded_send", &pay.body)?;
+        let r = self.pay.post("/v1/shielded_send", &pay.body)?;
         match r["txid"].as_str() {
             Some(t) => {
                 eprintln!("→ {} {id}: tx {t}", if merge { "merge for" } else { "paying" });
@@ -346,7 +352,7 @@ impl Bridge {
         }
         let age = now_ms().saturating_sub(o.ts_ms);
         let status = match &o.txid {
-            Some(t) => self.nodes[0].tx_status(t).unwrap_or_default().0,
+            Some(t) => self.pay.tx_status(t).unwrap_or_default().0,
             None => "unsent".into(),
         };
         let retry = match status.as_str() {

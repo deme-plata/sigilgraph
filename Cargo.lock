@@ -8746,6 +8746,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "sigil-bridge-v7"
+version = "5.1.1"
+dependencies = [
+ "alloy",
+ "anyhow",
+ "blake3",
+ "ed25519-dalek",
+ "hex",
+ "rand 0.8.6",
+ "serde",
+ "serde_json",
+ "sigil-shield",
+ "sigil-state",
+ "tokio",
+ "ureq",
+]
+
+[[package]]
 name = "sigil-btc-miner"
 version = "5.1.1"
 dependencies = [

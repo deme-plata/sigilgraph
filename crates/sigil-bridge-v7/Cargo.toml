@@ -1,0 +1,23 @@
+[package]
+name = "sigil-bridge-v7"
+version.workspace = true
+edition = "2021"
+description = "SIGIL <-> Polygon bridge whose vault is an ordinary private v7 wallet (Option A): no consensus change, no block-maker change"
+
+[[bin]]
+name = "sigil-bridge-v7"
+path = "src/main.rs"
+
+[dependencies]
+sigil-shield = { path = "../sigil-shield" }
+sigil-state = { path = "../sigil-state" }
+ed25519-dalek = { version = "2.2" }
+hex = "0.4"
+blake3 = { workspace = true }
+rand = { workspace = true }
+ureq = { version = "2", default-features = false, features = ["tls", "json"] }
+serde = { workspace = true }
+serde_json = "1"
+alloy = { version = "1", features = ["full"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time"] }
+anyhow = "1"

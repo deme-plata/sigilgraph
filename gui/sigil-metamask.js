@@ -8,10 +8,12 @@
    ── Everything here was verified against the LIVE deployment, not assumed ──
 
    Wrapped-SIGIL ERC-20, Polygon mainnet (chain 137):
-     0xc224602C32F5c7f68d3Ef002aE4C99e4C7Df25B7
-   Verified live 2026-08-26 by eth_call against a public Polygon RPC:
-     symbol()   -> "SIGIL"
+     0x3FCED760b0DE6d57F96835C6110b1227941Ec2e9
+   Verified live 2026-11-25 by eth_call:
+     symbol()   -> "wSIGIL3"
      decimals() -> 18        (0x12)
+   burn(uint256,bytes32) and BurnedTo are the same interface as the retired first
+   token; the notes below were measured on that one (2026-08-26).
 
    The RETURN leg (Polygon -> native SIGIL) calls, on that contract:
      burn(uint256 amount, bytes32 destSigilAddress)   selector 0xbcf64e05
@@ -52,9 +54,11 @@
     blockExplorerUrls: ['https://polygonscan.com']
   };
 
+  // 2026-11-25: wSIGIL3, the token of the live wSIGIL/USDC pool. The retired first token
+  // (0xc224602C…25B7) carries MetaMask's "Malicious" label: never offer it to a wallet again.
   var TOKEN = {
-    address: '0xc224602C32F5c7f68d3Ef002aE4C99e4C7Df25B7',
-    symbol: 'SIGIL',
+    address: '0x3FCED760b0DE6d57F96835C6110b1227941Ec2e9',
+    symbol: 'wSIGIL3',
     decimals: 18
   };
 
@@ -564,10 +568,8 @@
     // MEANS — and releases nothing on the SIGIL side. There is no undo and no
     // support desk.
     //
-    // The token this helper points at (0xc224602C…25B7) is also the OLD wSIGIL, whose
-    // backing did not survive the g2 chain reset and whose pool is ~99% drained. Its
-    // replacement wSIGIL3 (0x3FCED760…C2e9, deployed 2026-09-06) is tradeable on
-    // Uniswap but likewise has no live bridge behind it yet.
+    // Since 2026-11-25 this helper points at wSIGIL3 (0x3FCED760…c2e9). It trades on
+    // Uniswap; whether a burn is paid out is decided by the bridge service, below.
     //
     // So the guard is here, in the ONE function every caller funnels through, rather
     // than in a button handler that a second caller could bypass. Lift it in the same

@@ -8206,14 +8206,14 @@ window.copyReceive=copyReceive; window.copyMineCmd=copyMineCmd; window.sigilLogo
     if(!v.active){
       go.textContent='🚫 BRIDGE NOT ACTIVE'; go.disabled=true; go.style.opacity='.5'; go.style.cursor='not-allowed';
       note.innerHTML='<b style="color:#ff9d9d">The bridge is not open right now.</b> '+(v.why_not||[]).map(function(w){ return esc(String(w)); }).join(' · ')
-        +'. Your SIGIL stays safe in this wallet. <a href="/bridge/" target="_blank" rel="noopener" style="color:#6df3ff">status</a>';
+        +'. Your SIGIL stays safe in this wallet. <a href="/bridge/index.html" target="_blank" rel="noopener" style="color:#6df3ff">status</a>';
       return;
     }
     go.textContent='🌉 BRIDGE TO POLYGON'; go.disabled=false; go.style.opacity=''; go.style.cursor='';
     var L=v.limits||{};
     note.innerHTML='Sends a <b>private payment</b> to the bridge vault; '+esc(v.symbol||'wSIGIL3')+' is minted 1:1 to your Polygon address, normally within a minute. '
       +'Between '+xcSig(L.min)+' and '+xcSig(L.per_transfer)+' SIGIL per transfer. Testnet coins: nothing here is worth money. '
-      +'<a href="/bridge/" target="_blank" rel="noopener" style="color:#6df3ff">status</a>';
+      +'<a href="/bridge/index.html" target="_blank" rel="noopener" style="color:#6df3ff">status</a>';
   }
   /* The payment itself is the normal private send, prefilled. The memo carries the 0x address. */
   function xcGoV7(v, base8, dest){
@@ -8246,8 +8246,8 @@ window.copyReceive=copyReceive; window.copyMineCmd=copyMineCmd; window.sigilLogo
     var go=$('xcGo'), note=$('xcNote'); if(!go || !note || !v) return;
     go.textContent=on?'🔥 BURN & BRIDGE':'🚫 BRIDGE NOT ACTIVE'; go.disabled=!on; go.style.opacity=on?'':'.5'; go.style.cursor=on?'':'not-allowed';
     note.innerHTML=on
-      ? 'Burns your '+esc(v.symbol||'wSIGIL3')+' on Polygon (irreversible); the vault pays the same amount of SIGIL privately to the address above, minus the 0.00001 SIGIL network fee. Testnet coins. <a href="/bridge/" target="_blank" rel="noopener" style="color:#6df3ff">status</a>'
-      : '<b style="color:#ff9d9d">The bridge is not open right now, so burning is off.</b> '+(v.why_not||[]).map(function(w){ return esc(String(w)); }).join(' · ')+'. Your tokens are safe where they are. <a href="/bridge/" target="_blank" rel="noopener" style="color:#6df3ff">status</a>';
+      ? 'Burns your '+esc(v.symbol||'wSIGIL3')+' on Polygon (irreversible); the vault pays the same amount of SIGIL privately to the address above, minus the 0.00001 SIGIL network fee. Testnet coins. <a href="/bridge/index.html" target="_blank" rel="noopener" style="color:#6df3ff">status</a>'
+      : '<b style="color:#ff9d9d">The bridge is not open right now, so burning is off.</b> '+(v.why_not||[]).map(function(w){ return esc(String(w)); }).join(' · ')+'. Your tokens are safe where they are. <a href="/bridge/index.html" target="_blank" rel="noopener" style="color:#6df3ff">status</a>';
   }
   function xcApplyLockGate(st, pubBase, privG){
     if(dir!=='to_polygon' || !st) return;
@@ -8485,7 +8485,7 @@ window.copyReceive=copyReceive; window.copyMineCmd=copyMineCmd; window.sigilLogo
           ['direction','Polygon → SIGIL'],
           ['tx','<a href="'+MM.explorerTx(tx)+'" target="_blank" rel="noreferrer" style="color:#6df3ff">'+esc(shortH(tx))+'</a>'],
           ['to', esc(shortH(destS))]
-        ], 'The burn is on Polygon now. The bridge pays the same amount back as a private SIGIL payment once Polygon has finalized the burn (normally under a minute), minus the 0.00001 SIGIL network fee. Each burn is paid exactly once. Progress: sigilgraph.org/bridge/');
+        ], 'The burn is on Polygon now. The bridge pays the same amount back as a private SIGIL payment once Polygon has finalized the burn (normally under a minute), minus the 0.00001 SIGIL network fee. Each burn is paid exactly once. Progress: sigilgraph.org/bridge/index.html');
       }
     }catch(e){
       msg(e && e.code===4001 ? 'Cancelled in MetaMask.' : ('✗ '+((e&&e.message)||e)),'#ff8a8a');

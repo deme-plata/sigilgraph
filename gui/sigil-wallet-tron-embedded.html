@@ -4409,7 +4409,7 @@ window.sigilPostProof = sigilPostProof;
      settles. That mint is NOT instant and NOT reversible from here — this
      modal only submits the lock, it does not wait for or confirm the mint,
      so the copy below says so plainly instead of implying otherwise. -->
-<script src="/exchange-v2/sigil-metamask.js?v=20261125-1"></script>
+<script src="/exchange-v2/sigil-metamask.js?v=20261125-2"></script>
 <script src="/exchange-v1/wsigil-market.js?v=20261015-2"></script>
 <div id="bridge-modal" style="display:none;position:fixed;inset:0;z-index:10001;background:rgba(2,5,9,.82);backdrop-filter:blur(8px);align-items:center;justify-content:center;padding:18px">
   <div style="width:100%;max-width:460px;max-height:88vh;display:flex;flex-direction:column;background:linear-gradient(160deg,#06121c,#04080c);border:1px solid rgba(33,212,253,.32);border-radius:16px;box-shadow:0 0 60px rgba(33,212,253,.18);overflow:hidden;font-family:'Rajdhani',system-ui,sans-serif">
@@ -8185,8 +8185,73 @@ window.copyReceive=copyReceive; window.copyMineCmd=copyMineCmd; window.sigilLogo
   function xcPrivGlyphs(){
     try{ return window.__sigilShieldRaw!=null ? BigInt(window.__sigilShieldRaw) : null; }catch(_){ return null; }
   }
+  /* bridgeV7-20261125 ─ the bridge is a separate program whose vault is an ordinary private wallet:
+     a lock is a private payment to it with the 0x address in the memo. It writes what it is doing
+     to /bridge/status.json every few seconds; a stale or missing file means "not active". */
+  async function xcV7(){
+    try{
+      var r=await fetch('/bridge/status.json?t='+Date.now(),{cache:'no-store'}); if(!r.ok) return null;
+      var v=await r.json();
+      if(!v || v.ok!==true || v.version!==1 || !/^[0-9a-f]{64}$/.test(v.vault||'')) return null;
+      if(Math.abs(Date.now()-Number(v.ts_ms||0))>180000) return null;
+      return v;
+    }catch(_){ return null; }
+  }
+  function xcGl(x){ try{ return BigInt(x); }catch(_){ return 0n; } }
+  function xcSig(x){ return fmt8(xcGl(x)/100n).replace(/\.?0+$/,''); }
+  function xcApplyV7(v, privG){
+    var go=$('xcGo'), note=$('xcNote'); if(!go || !note) return;
+    if(privG!=null) availBase=privG/100n;
+    var el=$('xcAvail'); if(el && privG!=null) el.textContent=fmt8(privG/100n)+' SIGIL private';
+    if(!v.active){
+      go.textContent='🚫 BRIDGE NOT ACTIVE'; go.disabled=true; go.style.opacity='.5'; go.style.cursor='not-allowed';
+      note.innerHTML='<b style="color:#ff9d9d">The bridge is not open right now.</b> '+(v.why_not||[]).map(function(w){ return esc(String(w)); }).join(' · ')
+        +'. Your SIGIL stays safe in this wallet. <a href="/bridge/" target="_blank" rel="noopener" style="color:#6df3ff">status</a>';
+      return;
+    }
+    go.textContent='🌉 BRIDGE TO POLYGON'; go.disabled=false; go.style.opacity=''; go.style.cursor='';
+    var L=v.limits||{};
+    note.innerHTML='Sends a <b>private payment</b> to the bridge vault; '+esc(v.symbol||'wSIGIL3')+' is minted 1:1 to your Polygon address, normally within a minute. '
+      +'Between '+xcSig(L.min)+' and '+xcSig(L.per_transfer)+' SIGIL per transfer. Testnet coins: nothing here is worth money. '
+      +'<a href="/bridge/" target="_blank" rel="noopener" style="color:#6df3ff">status</a>';
+  }
+  /* The payment itself is the normal private send, prefilled. The memo carries the 0x address. */
+  function xcGoV7(v, base8, dest){
+    var d=String(dest||'').trim();
+    if(!/^0x[0-9a-fA-F]{40}$/.test(d)){ msg('Destination must be a valid Polygon address (0x… 40 hex).','#ff8a8a'); return; }
+    var g=base8*100n, L=v.limits||{};
+    if(g<xcGl(L.min)){ msg('The smallest transfer is '+xcSig(L.min)+' SIGIL.','#ff8a8a'); return; }
+    if(g>xcGl(L.per_transfer)){ msg('The largest single transfer is '+xcSig(L.per_transfer)+' SIGIL.','#ff8a8a'); return; }
+    var privG=xcPrivGlyphs();
+    if(privG!=null && g+100000n>privG){ msg('You need the amount plus the 0.00001 SIGIL network fee in your private balance.','#ff8a8a'); return; }
+    if(typeof window.openSend!=='function'){ msg('The send window did not load — reload the page.','#ff8a8a'); return; }
+    var xm=$('xchain-modal'); if(xm) xm.style.display='none'; document.body.style.overflow='';
+    window.openSend();
+    window.__xcBridgeMemo=true;
+    setTimeout(function(){
+      var set=function(id,val){ var e=document.getElementById(id); if(e){ e.value=val; try{ e.dispatchEvent(new Event('input',{bubbles:true})); }catch(_){} } };
+      set('uniAddr', v.vault); set('uniAmt', fmt8(base8).replace(/,/g,'')); set('privMemo', 'bridge-lock/1 chain='+Number(v.chain_id)+' to='+d);
+      try{ if(typeof uniMsg==='function') uniMsg('🌉 Bridge payment — the recipient is the bridge vault and your Polygon address '+d.slice(0,8)+'…'+d.slice(-6)+' travels inside the private memo. Do not change the recipient. Press Send.', '#6df3ff'); }catch(_){}
+    }, 140);
+  }
+  /* A bridge memo must never ride along with a later, ordinary payment. */
+  (function(){
+    var oc=window.closeSend; if(typeof oc!=='function') return;
+    window.closeSend=function(){ if(window.__xcBridgeMemo){ window.__xcBridgeMemo=false; var m=document.getElementById('privMemo'); if(m) m.value=''; } return oc.apply(this,arguments); };
+  })();
+  window.sigilBridgeV7=xcV7;
+  function xcApplyBurnV7(v){
+    if(dir!=='to_sigil' || !MM || !MM.setBurnEnabled) return;
+    var on=!!(v && v.active); MM.setBurnEnabled(on);
+    var go=$('xcGo'), note=$('xcNote'); if(!go || !note || !v) return;
+    go.textContent=on?'🔥 BURN & BRIDGE':'🚫 BRIDGE NOT ACTIVE'; go.disabled=!on; go.style.opacity=on?'':'.5'; go.style.cursor=on?'':'not-allowed';
+    note.innerHTML=on
+      ? 'Burns your '+esc(v.symbol||'wSIGIL3')+' on Polygon (irreversible); the vault pays the same amount of SIGIL privately to the address above, minus the 0.00001 SIGIL network fee. Testnet coins. <a href="/bridge/" target="_blank" rel="noopener" style="color:#6df3ff">status</a>'
+      : '<b style="color:#ff9d9d">The bridge is not open right now, so burning is off.</b> '+(v.why_not||[]).map(function(w){ return esc(String(w)); }).join(' · ')+'. Your tokens are safe where they are. <a href="/bridge/" target="_blank" rel="noopener" style="color:#6df3ff">status</a>';
+  }
   function xcApplyLockGate(st, pubBase, privG){
     if(dir!=='to_polygon' || !st) return;
+    if(st.v7){ xcApplyV7(st.v7, privG); return; }
     var go=$('xcGo'), note=$('xcNote'); if(!go || !note) return;
     var off=!st.relayer, paused=!!st.paused;
     var privTxt=(privG!=null && privG>0n) ? fmt8(privG/100n)+' SIGIL' : '';
@@ -8205,6 +8270,8 @@ window.copyReceive=copyReceive; window.copyMineCmd=copyMineCmd; window.sigilLogo
   }
   async function xcLockGate(pubBase, privG){
     if(lastBridgeSt) xcApplyLockGate(lastBridgeSt, pubBase, privG);   // no enabled-button flicker on reopen
+    var v7=await xcV7();
+    if(v7){ lastBridgeSt={v7:v7}; xcApplyLockGate(lastBridgeSt, pubBase, privG); return; }
     try{
       var r=await fetch('/v1/bridge/status',{cache:'no-store'}); var j=await r.json();
       var st=j && (j.data||j);
@@ -8249,6 +8316,7 @@ window.copyReceive=copyReceive; window.copyMineCmd=copyMineCmd; window.sigilLogo
         if(el) el.textContent=xcAvailText(availBase, privG);   // sealedV7Gens-20261123
         xcLockGate(availBase, privG);
       } else {
+        xcV7().then(xcApplyBurnV7);
         var st = MM ? MM.getState() : {};
         if(!st.connected){ availBase=0n; if(el) el.textContent='connect MetaMask'; return; }
         var wei = await MM.balanceOfWei(st.account);
@@ -8322,6 +8390,12 @@ window.copyReceive=copyReceive; window.copyMineCmd=copyMineCmd; window.sigilLogo
            UNITS: this modal works in 8dp base units (MM.parseAmount8 / availBase);
            the chain is 10dp (glyphs). Convert ONCE here — never send 8dp to the node,
            it would lock 100x less than the user typed. */
+        var v7now=await xcV7();
+        if(v7now){
+          lastBridgeSt={v7:v7now};
+          if(!v7now.active){ msg('The bridge is not open right now: '+(v7now.why_not||[]).join(' · '),'#ff8a8a'); return; }
+          xcGoV7(v7now, base, dest); return;
+        }
         var destN=dest.toLowerCase().replace(/^0x/,'');
         if(!/^[0-9a-f]{40}$/.test(destN)){ msg('Destination must be a valid Polygon address (0x… 40 hex).','#ff8a8a'); return; }
         var from=sigilAddr();
@@ -8395,6 +8469,15 @@ window.copyReceive=copyReceive; window.copyMineCmd=copyMineCmd; window.sigilLogo
         var destS=dest.toLowerCase().replace(/^0x/,'');
         if(!/^[0-9a-f]{64}$/.test(destS)){ msg('Destination must be a 64-hex SIGIL address.','#ff8a8a'); return; }
         if(!MM || !MM.getState().connected){ msg('Connect MetaMask first.','#ff8a8a'); return; }
+        // bridgeV7-20261125: a burn is paid only while the bridge is open and only to an address that can receive.
+        var vb=await xcV7();
+        if(!vb || !vb.active){ msg('The bridge is not open right now'+(vb&&vb.why_not?': '+vb.why_not.join(' · '):'')+'. Burning is off so that no coins are destroyed unpaid.','#ff8a8a'); return; }
+        try{
+          var kr=await fetch('/v1/shielded/address?wallet='+destS,{cache:'no-store'}); var kj=await kr.json();
+          if(!kj || kj.ok!==true || !kj.pk_encrypt){ msg('That SIGIL address cannot receive private coins yet. Open the wallet once (it publishes its receiving key), then try again.','#ff8a8a'); return; }
+        }catch(_){ msg('Could not check the SIGIL address — try again in a moment.','#ff8a8a'); return; }
+        if(!MM.setBurnEnabled){ msg('Reload the page: the MetaMask helper is an older version.','#ff8a8a'); return; }
+        MM.setBurnEnabled(true);
         if(!(await window.sigilConfirm('Burn '+fmt8(base)+' wrapped SIGIL on Polygon?\n\nThis is a real, IRREVERSIBLE Polygon transaction. The bridge relayer will then release the same amount of native SIGIL to:\n\n'+destS))) { msg('Cancelled.','#fbbf24'); return; }
         msg('Confirm the burn in MetaMask…','#6df3ff');
         var tx=await MM.burnToSigil(base, destS);
@@ -8402,7 +8485,7 @@ window.copyReceive=copyReceive; window.copyMineCmd=copyMineCmd; window.sigilLogo
           ['direction','Polygon → SIGIL'],
           ['tx','<a href="'+MM.explorerTx(tx)+'" target="_blank" rel="noreferrer" style="color:#6df3ff">'+esc(shortH(tx))+'</a>'],
           ['to', esc(shortH(destS))]
-        ], 'The burn is on Polygon now. The relayer releases native SIGIL once the burn has enough confirmations — it polls every ~15s, so allow a few minutes. Each burn can only ever be released once.');
+        ], 'The burn is on Polygon now. The bridge pays the same amount back as a private SIGIL payment once Polygon has finalized the burn (normally under a minute), minus the 0.00001 SIGIL network fee. Each burn is paid exactly once. Progress: sigilgraph.org/bridge/');
       }
     }catch(e){
       msg(e && e.code===4001 ? 'Cancelled in MetaMask.' : ('✗ '+((e&&e.message)||e)),'#ff8a8a');
@@ -11316,7 +11399,7 @@ document.getElementById('sigilOSModal').addEventListener('click',function(e){ if
   });
 })();
 </script>
-<script src="/exchange-v2/sigil-swap.js?v=20261119-1"></script>
+<script src="/exchange-v2/sigil-swap.js?v=20261125-1"></script>
 <script src="/address-book-v1/sigil-address-book.js?v=20261016-1"></script>
 <script src="/send-v1/sigil-send.js?v=20261016-1"></script>
 <!-- sigilQrScan-20261120: webcam / picture QR scan for the Send window (jsQR loaded on first use) -->

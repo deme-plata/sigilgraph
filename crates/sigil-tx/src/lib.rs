@@ -23,6 +23,9 @@
 
 use serde::{Deserialize, Serialize};
 
+/// A transaction authorised by its wallet's own signed request text (E2-min brick B1).
+pub mod wallet_auth;
+
 /// Wire-format adapter for `u128`. SIGIL tx fixtures, gossipsub frames, and
 /// future RPC payloads all carry amounts as decimal strings (`"1000000"`),
 /// not JSON numbers — because serde_json's derive-generated `deserialize_u128`
@@ -920,6 +923,11 @@ impl SignedTx {
     /// 3. the actual signature, dispatched by `sig_scheme` (the agility seam).
     pub fn verify_signature(&self) -> Result<(), TxApplyError> {
         self.precheck()?;
+        // The wallet-message scheme binds differently (the key IS the address, the signed
+        // bytes are the wallet's request text with the nonce in it), so it has its own path.
+        if self.sig_scheme == SigScheme::WalletMessageEd25519 {
+            return wallet_auth::verify_wallet_message(self);
+        }
         let want_pk = self.sig_scheme.expected_pubkey_len();
         if self.pubkey.0.len() != want_pk {
             return Err(TxApplyError::PubKeyLengthMismatch {
@@ -963,6 +971,8 @@ impl SignedTx {
             SigScheme::HybridSqiEd25519 => Err(TxApplyError::NotImplemented(
                 "HybridSqiEd25519 tx verification not yet wired (block-header scheme only)",
             )),
+            // Returned above, before the BLAKE3 binding that does not apply to it.
+            SigScheme::WalletMessageEd25519 => wallet_auth::verify_wallet_message(self),
         }
     }
 }
@@ -1313,6 +1323,10 @@ impl AuthorizedBatch {
             )),
             SigScheme::HybridSqiEd25519 => Err(TxApplyError::NotImplemented(
                 "HybridSqiEd25519 batch verify not yet wired (block-header scheme only)",
+            )),
+            // A wallet signs one request text per transaction, never a batch root.
+            SigScheme::WalletMessageEd25519 => Err(TxApplyError::NotImplemented(
+                "a wallet-message signature authorises one transaction, not a batch",
             )),
         }
     }

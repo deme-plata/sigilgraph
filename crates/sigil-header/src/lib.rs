@@ -100,6 +100,17 @@ pub enum SigScheme {
     /// verification happens at the `sigil-node` layer (`producer_signing`),
     /// not here — see `verify_producer_sig`'s doc for why.
     HybridSqiEd25519 = 3,
+    /// 2026-11-26 (E2-min brick B1): a transaction authorised by its WALLET's own
+    /// signed request text, `sigil-rpc/v1|<action>|<fields>|nonce=<n>` — the text every
+    /// SIGIL wallet (web, phone, sigil-top) already signs and the API door already checks.
+    /// Ed25519, 64-byte signature, and the 32-byte public key IS the wallet address (the
+    /// "raw-pubkey-as-address" scheme of `sigil-api/src/send.rs`), so — unlike every scheme
+    /// above — there is no `BLAKE3(pubkey)` binding. A follower rebuilds the text from the
+    /// transaction and its nonce (`sigil_tx::wallet_auth::wallet_message`) and checks the
+    /// signature itself, so the nonce is covered and no wallet needs a new release.
+    /// Appended last so every existing variant keeps its bincode index and every block
+    /// already written decodes exactly as before. Nothing constructs it on g2/g3.
+    WalletMessageEd25519 = 4,
 }
 
 /// Variable-length signature bytes. The concrete length is determined by
@@ -125,6 +136,7 @@ impl SigScheme {
             // 2 (version+count) + SQIsign leg [1+2+292+2+129=426] + Ed25519 leg
             // [1+2+64+2+32=101] = 529, fixed since the leg order/sizes are fixed.
             SigScheme::HybridSqiEd25519 => 529,
+            SigScheme::WalletMessageEd25519 => 64,
         }
     }
 
@@ -139,6 +151,8 @@ impl SigScheme {
             // Not a single flat pubkey (two independent keys embedded in the
             // signature bundle itself) — unused by anything that reads this.
             SigScheme::HybridSqiEd25519 => 0,
+            // The wallet's Ed25519 key, which is also its address.
+            SigScheme::WalletMessageEd25519 => 32,
         }
     }
 }
@@ -971,6 +985,9 @@ impl SigilBlockHeaderV0 {
             scheme @ (SigScheme::SqiSign5 | SigScheme::Dilithium5 | SigScheme::HybridSqiEd25519) => {
                 Err(HeaderError::ProducerPubkeyUnavailable { scheme })
             }
+            // A wallet's request-text signature authorises one transaction; it is never a
+            // block producer's signature. Refuse a header that claims it.
+            SigScheme::WalletMessageEd25519 => Err(HeaderError::ProducerSigInvalid),
         }
     }
 

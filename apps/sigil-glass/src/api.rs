@@ -309,7 +309,30 @@ impl Client {
 
 /// An HTTP error in a few words (never the whole chain of causes, never a URL with a wallet in it).
 fn short(e: &reqwest::Error) -> String {
-    if e.is_connect() {
+    // SIGIL_GLASS_DEBUG=1 prints the whole chain of causes (without the URL) to stderr.
+    if std::env::var_os("SIGIL_GLASS_DEBUG").is_some() {
+        use std::error::Error;
+        let mut line = format!("[sigil-glass] http: connect={} timeout={}", e.is_connect(), e.is_timeout());
+        let mut cause = e.source();
+        while let Some(c) = cause {
+            line.push_str(&format!(" <- {c}"));
+            cause = c.source();
+        }
+        eprintln!("{line}");
+    }
+    {
+        use std::error::Error;
+        let mut cause = e.source();
+        while let Some(c) = cause {
+            if c.to_string().contains("certificate") {
+                return "its certificate is not trusted on this computer".into();
+            }
+            cause = c.source();
+        }
+    }
+    if e.is_timeout() && e.is_connect() {
+        "no answer in time (is the node running?)".into()
+    } else if e.is_connect() {
         "no answer (is the node running?)".into()
     } else if e.is_timeout() {
         "the node took too long to answer".into()

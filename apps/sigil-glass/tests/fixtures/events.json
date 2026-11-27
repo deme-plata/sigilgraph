@@ -1,0 +1,384 @@
+event: certificate
+id: 14106190
+data: {"seq":14106190,"kind":"certificate","height":26990797,"spine_block_hash":"3a4a4381b48a44acdd4b0ff516afab4510761d256ab3351633b0bf4b5798d059","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796200186}
+
+event: tip
+id: 14106197
+data: {"seq":14106197,"kind":"tip","height":26990798,"ts_ms":1795796200279}
+
+event: certificate
+id: 14106198
+data: {"seq":14106198,"kind":"certificate","height":26990798,"spine_block_hash":"16197ac372187eab943cc9d89d465997c151b3785622ab7edeec5bd69557784f","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796200322}
+
+event: tip
+id: 14106199
+data: {"seq":14106199,"kind":"tip","height":26990799,"ts_ms":1795796200372}
+
+event: certificate
+id: 14106206
+data: {"seq":14106206,"kind":"certificate","height":26990799,"spine_block_hash":"a6d161e7fd5601a6b6fe5e3c5ad47e7a32727d38bc597a0671755bb77ad794c4","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796200439}
+
+event: tip
+id: 14106213
+data: {"seq":14106213,"kind":"tip","height":26990800,"ts_ms":1795796200510}
+
+event: certificate
+id: 14106214
+data: {"seq":14106214,"kind":"certificate","height":26990800,"spine_block_hash":"0e32cd61cc5e8d6a55ddd1c422cde56442279e64ef673ed47c2a194d778bfe71","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796200558}
+
+event: tip
+id: 14106215
+data: {"seq":14106215,"kind":"tip","height":26990801,"ts_ms":1795796200622}
+
+event: certificate
+id: 14106222
+data: {"seq":14106222,"kind":"certificate","height":26990801,"spine_block_hash":"0f254be70f624729ac8fcd2dbab79fc3db3bd32e6e3fcb96992ba2813d5fcd1c","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796200691}
+
+event: tip
+id: 14106229
+data: {"seq":14106229,"kind":"tip","height":26990802,"ts_ms":1795796200761}
+
+event: certificate
+id: 14106230
+data: {"seq":14106230,"kind":"certificate","height":26990802,"spine_block_hash":"42ed03ad8b1b7b768e71fa06f9796a53cb62c133fab6e7d455f65fa166dd936e","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796200806}
+
+event: tip
+id: 14106231
+data: {"seq":14106231,"kind":"tip","height":26990803,"ts_ms":1795796200871}
+
+event: certificate
+id: 14106238
+data: {"seq":14106238,"kind":"certificate","height":26990803,"spine_block_hash":"febb7e025a7561c2bd9db4f0278a388d43edd4dccaac9a7c0c2c42d85210a34d","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796200930}
+
+event: tip
+id: 14106245
+data: {"seq":14106245,"kind":"tip","height":26990804,"ts_ms":1795796201022}
+
+event: certificate
+id: 14106246
+data: {"seq":14106246,"kind":"certificate","height":26990804,"spine_block_hash":"4df7c0400891489d8a4ce8622e4aba9efb7114e694e3940262eb56f93b262b9b","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796201078}
+
+event: tip
+id: 14106247
+data: {"seq":14106247,"kind":"tip","height":26990805,"ts_ms":1795796201122}
+
+event: certificate
+id: 14106254
+data: {"seq":14106254,"kind":"certificate","height":26990805,"spine_block_hash":"f327ecb7fe769106ad2c6efcf5bcd2befa683497f3b4e5c5d66ee549570ef956","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796201188}
+
+event: tip
+id: 14106261
+data: {"seq":14106261,"kind":"tip","height":26990806,"ts_ms":1795796201258}
+
+event: certificate
+id: 14106262
+data: {"seq":14106262,"kind":"certificate","height":26990806,"spine_block_hash":"f54cd6674216762efe4438d83065a6aee4391943d3ebf62c9d9caebd55e6d3fa","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796201301}
+
+event: tip
+id: 14106263
+data: {"seq":14106263,"kind":"tip","height":26990807,"ts_ms":1795796201371}
+
+event: certificate
+id: 14106270
+data: {"seq":14106270,"kind":"certificate","height":26990807,"spine_block_hash":"cc906efd64b231e514775e2373c562888c3e147bcba1cda95711928b96bd3f9f","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796201433}
+
+event: tip
+id: 14106277
+data: {"seq":14106277,"kind":"tip","height":26990808,"ts_ms":1795796201508}
+
+event: certificate
+id: 14106278
+data: {"seq":14106278,"kind":"certificate","height":26990808,"spine_block_hash":"4ac22f119d8b82f79a6974c3e376ebef0c38f0de7ff1985c26639944d63d8ed8","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796201550}
+
+event: tip
+id: 14106279
+data: {"seq":14106279,"kind":"tip","height":26990809,"ts_ms":1795796201622}
+
+event: certificate
+id: 14106286
+data: {"seq":14106286,"kind":"certificate","height":26990809,"spine_block_hash":"e40819d285da4878aa028416588fbcf8921f0d5ee785c16403f39f8fea50c491","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796201684}
+
+event: tip
+id: 14106293
+data: {"seq":14106293,"kind":"tip","height":26990810,"ts_ms":1795796201759}
+
+event: certificate
+id: 14106294
+data: {"seq":14106294,"kind":"certificate","height":26990810,"spine_block_hash":"49047ecbea796ad2b6a30cd5435f1b8af2f7b81983ab8e71487375ece9e9cc76","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796201804}
+
+event: tip
+id: 14106295
+data: {"seq":14106295,"kind":"tip","height":26990811,"ts_ms":1795796201871}
+
+event: certificate
+id: 14106302
+data: {"seq":14106302,"kind":"certificate","height":26990811,"spine_block_hash":"b45ad395a809eefcf8f817b952ee6929dd093e7af2172814c75ef5542bda7541","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796201932}
+
+event: tip
+id: 14106309
+data: {"seq":14106309,"kind":"tip","height":26990812,"ts_ms":1795796202013}
+
+event: certificate
+id: 14106310
+data: {"seq":14106310,"kind":"certificate","height":26990812,"spine_block_hash":"eac955f15b5d3bd4bebf8bb2fb488685ab11ecd24f97b75cd4deb58f245145ea","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796202056}
+
+event: tip
+id: 14106311
+data: {"seq":14106311,"kind":"tip","height":26990813,"ts_ms":1795796202139}
+
+event: certificate
+id: 14106318
+data: {"seq":14106318,"kind":"certificate","height":26990813,"spine_block_hash":"bc4ed078b2c2331f9154580ec203a547bedf0bb120d627cf74ca8b7dee7eb2b2","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796202203}
+
+event: tip
+id: 14106325
+data: {"seq":14106325,"kind":"tip","height":26990814,"ts_ms":1795796202263}
+
+event: certificate
+id: 14106326
+data: {"seq":14106326,"kind":"certificate","height":26990814,"spine_block_hash":"696ff6b11a49eef8cf600bd8b7a28606b38c8a1f5a2c93e1ba7936ed7f0fd11e","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796202306}
+
+event: tip
+id: 14106327
+data: {"seq":14106327,"kind":"tip","height":26990815,"ts_ms":1795796202371}
+
+event: certificate
+id: 14106334
+data: {"seq":14106334,"kind":"certificate","height":26990815,"spine_block_hash":"d52a1d8dbcdfd7d62916d78cd620d15c44ca7c1cd9b4230dd7aaba07c2feefba","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796202440}
+
+event: tip
+id: 14106341
+data: {"seq":14106341,"kind":"tip","height":26990816,"ts_ms":1795796202510}
+
+event: certificate
+id: 14106342
+data: {"seq":14106342,"kind":"certificate","height":26990816,"spine_block_hash":"b0d354669299267189ba218ad0be3bf6894dc75b51e84ebf81366834c9974d2c","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796202557}
+
+event: tip
+id: 14106343
+data: {"seq":14106343,"kind":"tip","height":26990817,"ts_ms":1795796202622}
+
+event: certificate
+id: 14106350
+data: {"seq":14106350,"kind":"certificate","height":26990817,"spine_block_hash":"8995bfb3c830c3575b7adab78cf5ba7d437cc6ca8f0d0948a3d1d86f434dbc06","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796202688}
+
+event: tip
+id: 14106357
+data: {"seq":14106357,"kind":"tip","height":26990818,"ts_ms":1795796202761}
+
+event: certificate
+id: 14106358
+data: {"seq":14106358,"kind":"certificate","height":26990818,"spine_block_hash":"fea498fec0370d8bee3fa37c495b8b52842b6842a728696e72e2b24f4d53535a","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796202810}
+
+event: tip
+id: 14106359
+data: {"seq":14106359,"kind":"tip","height":26990819,"ts_ms":1795796202871}
+
+event: certificate
+id: 14106366
+data: {"seq":14106366,"kind":"certificate","height":26990819,"spine_block_hash":"2f6d931fad3b525353107f898b991125d799cffb5ffae66ad622499b22892a90","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796202943}
+
+event: tip
+id: 14106373
+data: {"seq":14106373,"kind":"tip","height":26990820,"ts_ms":1795796203012}
+
+event: certificate
+id: 14106374
+data: {"seq":14106374,"kind":"certificate","height":26990820,"spine_block_hash":"9d6e251761fea25f9b3790789599211d02beeba3ed289f264bab89470c550f09","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796203059}
+
+event: tip
+id: 14106375
+data: {"seq":14106375,"kind":"tip","height":26990821,"ts_ms":1795796203122}
+
+event: certificate
+id: 14106382
+data: {"seq":14106382,"kind":"certificate","height":26990821,"spine_block_hash":"5f88ad6e68f36583a4fc3b4162ef9f4e6c5345fa224b82e483fa43a20678af53","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796203189}
+
+event: tip
+id: 14106389
+data: {"seq":14106389,"kind":"tip","height":26990822,"ts_ms":1795796203262}
+
+event: certificate
+id: 14106390
+data: {"seq":14106390,"kind":"certificate","height":26990822,"spine_block_hash":"658cc4e236d480a63fa82661cfeb1db470b61b6fad86e820359520be72a27706","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796203308}
+
+event: tip
+id: 14106391
+data: {"seq":14106391,"kind":"tip","height":26990823,"ts_ms":1795796203372}
+
+event: certificate
+id: 14106398
+data: {"seq":14106398,"kind":"certificate","height":26990823,"spine_block_hash":"55abece5e3fc140770a924accf520a419ffcf7b0ce0167bff0b24fedb499c235","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796203440}
+
+event: tip
+id: 14106405
+data: {"seq":14106405,"kind":"tip","height":26990824,"ts_ms":1795796203511}
+
+event: certificate
+id: 14106406
+data: {"seq":14106406,"kind":"certificate","height":26990824,"spine_block_hash":"fb04eeaa7811195c0f4bf4320858723db2fa48e692e2da49372d48b4de6e796e","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796203557}
+
+event: tip
+id: 14106407
+data: {"seq":14106407,"kind":"tip","height":26990825,"ts_ms":1795796203621}
+
+event: certificate
+id: 14106414
+data: {"seq":14106414,"kind":"certificate","height":26990825,"spine_block_hash":"aa210f56a53fbfca537e16d6f89febcb342f59e878f6f57c7b4fef138cff4908","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796203722}
+
+event: tip
+id: 14106421
+data: {"seq":14106421,"kind":"tip","height":26990826,"ts_ms":1795796203781}
+
+event: certificate
+id: 14106422
+data: {"seq":14106422,"kind":"certificate","height":26990826,"spine_block_hash":"342c6317959f450d3c8d94fdaa4674861cd6815311dd1f03d145f762f791de73","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796203831}
+
+event: tip
+id: 14106423
+data: {"seq":14106423,"kind":"tip","height":26990827,"ts_ms":1795796203872}
+
+event: certificate
+id: 14106430
+data: {"seq":14106430,"kind":"certificate","height":26990827,"spine_block_hash":"aa79ea4aba6499963a15f0dcf19c74dc051e6aa829c62de1a7c389e92142771d","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796203943}
+
+event: tip
+id: 14106437
+data: {"seq":14106437,"kind":"tip","height":26990828,"ts_ms":1795796204009}
+
+event: certificate
+id: 14106438
+data: {"seq":14106438,"kind":"certificate","height":26990828,"spine_block_hash":"f647cf0feb9486b85f5e0af85b5f2d3a81882fa00f0d6dabf7cf65d1a3bd8771","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796204054}
+
+event: tip
+id: 14106439
+data: {"seq":14106439,"kind":"tip","height":26990829,"ts_ms":1795796204124}
+
+event: certificate
+id: 14106446
+data: {"seq":14106446,"kind":"certificate","height":26990829,"spine_block_hash":"08c620f0837a47d3651f157c253ff2111653d03a66a4ae1a96db1f30367ef23f","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796204198}
+
+event: tip
+id: 14106453
+data: {"seq":14106453,"kind":"tip","height":26990830,"ts_ms":1795796204260}
+
+event: certificate
+id: 14106454
+data: {"seq":14106454,"kind":"certificate","height":26990830,"spine_block_hash":"7b0937d2c822442b02238f2f98b5140c873b4abaee4442596e346a8676321655","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796204303}
+
+event: tip
+id: 14106455
+data: {"seq":14106455,"kind":"tip","height":26990831,"ts_ms":1795796204371}
+
+event: certificate
+id: 14106462
+data: {"seq":14106462,"kind":"certificate","height":26990831,"spine_block_hash":"5e8ce47ec26cda443fcaf9c7a09369fd3e8149ed50578702117cd2babd78fb7b","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796204435}
+
+event: tip
+id: 14106469
+data: {"seq":14106469,"kind":"tip","height":26990832,"ts_ms":1795796204508}
+
+event: certificate
+id: 14106470
+data: {"seq":14106470,"kind":"certificate","height":26990832,"spine_block_hash":"ecb37d3cef02f32caa483bb5fee04612fc8fe3db83601b2e3fbefc87216cfe26","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796204551}
+
+event: tip
+id: 14106471
+data: {"seq":14106471,"kind":"tip","height":26990833,"ts_ms":1795796204622}
+
+event: certificate
+id: 14106478
+data: {"seq":14106478,"kind":"certificate","height":26990833,"spine_block_hash":"2f8c4c49c3561f84e74a6e9d53ab09cae5d6e801ee6b2a9eeffc0ec1be6fa434","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796204686}
+
+event: tip
+id: 14106485
+data: {"seq":14106485,"kind":"tip","height":26990834,"ts_ms":1795796204758}
+
+event: certificate
+id: 14106486
+data: {"seq":14106486,"kind":"certificate","height":26990834,"spine_block_hash":"28fe25d1616defd95bf8365339b8f501fc30fe28925afc0c84df0e7db921c8ef","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796204802}
+
+event: tip
+id: 14106487
+data: {"seq":14106487,"kind":"tip","height":26990835,"ts_ms":1795796204872}
+
+event: certificate
+id: 14106494
+data: {"seq":14106494,"kind":"certificate","height":26990835,"spine_block_hash":"6eeb7badd31718158f1bc3e9ea861038dd09b7d14e2bbb1f4fb6c36776bbbaaf","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796204934}
+
+event: tip
+id: 14106501
+data: {"seq":14106501,"kind":"tip","height":26990836,"ts_ms":1795796205008}
+
+event: certificate
+id: 14106502
+data: {"seq":14106502,"kind":"certificate","height":26990836,"spine_block_hash":"395052df2c2418abadf746ff22b7ce99390f03b20f023ef1160753d863c4b3ac","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796205052}
+
+event: tip
+id: 14106503
+data: {"seq":14106503,"kind":"tip","height":26990837,"ts_ms":1795796205122}
+
+event: certificate
+id: 14106510
+data: {"seq":14106510,"kind":"certificate","height":26990837,"spine_block_hash":"1ca197e56e63a8d3892b1f7a82089d97597f250c94c0bb31af40151556d02b2c","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796205186}
+
+event: tip
+id: 14106517
+data: {"seq":14106517,"kind":"tip","height":26990838,"ts_ms":1795796205260}
+
+event: certificate
+id: 14106518
+data: {"seq":14106518,"kind":"certificate","height":26990838,"spine_block_hash":"5705e80221c894741450219031205ed6b058417f93b1ac56fcc2ebaae1c9a91e","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796205301}
+
+event: tip
+id: 14106519
+data: {"seq":14106519,"kind":"tip","height":26990839,"ts_ms":1795796205372}
+
+event: certificate
+id: 14106526
+data: {"seq":14106526,"kind":"certificate","height":26990839,"spine_block_hash":"f44080aba4f302db307cad423bc6749c2313c0c4df65410f9cdad9028a7a5151","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796205433}
+
+event: tip
+id: 14106533
+data: {"seq":14106533,"kind":"tip","height":26990840,"ts_ms":1795796205510}
+
+event: certificate
+id: 14106534
+data: {"seq":14106534,"kind":"certificate","height":26990840,"spine_block_hash":"4adf34228cf51b8cd6ceb1c683a5e73eb5cfe6ef99c1c49658daf215e4a6d8a8","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796205555}
+
+event: tip
+id: 14106535
+data: {"seq":14106535,"kind":"tip","height":26990841,"ts_ms":1795796205622}
+
+event: certificate
+id: 14106542
+data: {"seq":14106542,"kind":"certificate","height":26990841,"spine_block_hash":"a97f6d403d199b352d0cd9e9982fdab7be65e48387c0d18ab17f50db25e32250","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796205682}
+
+event: tip
+id: 14106549
+data: {"seq":14106549,"kind":"tip","height":26990842,"ts_ms":1795796205761}
+
+event: certificate
+id: 14106550
+data: {"seq":14106550,"kind":"certificate","height":26990842,"spine_block_hash":"d5b0136523681598fd5305e9c84367458740be19e05189cf8eb86b9fa10fe092","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796205805}
+
+event: tip
+id: 14106551
+data: {"seq":14106551,"kind":"tip","height":26990843,"ts_ms":1795796205872}
+
+event: certificate
+id: 14106558
+data: {"seq":14106558,"kind":"certificate","height":26990843,"spine_block_hash":"3aa335a90448434a58985fe4cf9e84abf374b9397d2e385fca7354dc294e8499","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796205937}
+
+event: tip
+id: 14106565
+data: {"seq":14106565,"kind":"tip","height":26990844,"ts_ms":1795796206009}
+
+event: certificate
+id: 14106566
+data: {"seq":14106566,"kind":"certificate","height":26990844,"spine_block_hash":"b971e5a800692e315ec79849cc97b180293a82dfd5862f2b949aad39116336c5","votes":1,"committee_size":1,"quorum":1,"ts_ms":1795796206057}
+
+event: tip
+id: 14106567
+data: {"seq":14106567,"kind":"tip","height":26990845,"ts_ms":1795796206121}
+

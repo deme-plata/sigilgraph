@@ -1,0 +1,29 @@
+[package]
+name = "sigil-glass"
+version = "0.1.0"
+edition = "2021"
+description = "SIGIL Glass — a native window onto a SIGIL node (Slint). It looks, and only looks: no keys, no signing."
+license = "MIT OR Apache-2.0"
+
+# Its own workspace on purpose: Slint brings a few hundred crates, and they must not
+# land in SIGIL's Cargo.lock (the node's and sigil-top's builds would pay for them).
+[workspace]
+
+[dependencies]
+# femtovg (OpenGL) draws the glows; the software renderer is the fallback where there is
+# no OpenGL. Both are pure Rust and cross-build to Windows with mingw.
+slint = { version = "=1.17.1", default-features = false, features = ["compat-1-2", "std", "renderer-femtovg", "renderer-software", "backend-winit"] }
+# Same HTTP stack as sigil-top: rustls with bundled roots, no OS certificate store needed.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls-webpki-roots"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# --shot: one picture of the window, for looking at it on a machine without a screen.
+png = "0.17"
+
+[build-dependencies]
+slint-build = "=1.17.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

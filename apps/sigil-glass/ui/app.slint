@@ -1,0 +1,1240 @@
+// SIGIL Glass — a window onto a SIGIL node.
+// Obsidian and violet, gold only where something is proven (the seal, an agreement).
+
+import { ScrollView, LineEdit } from "std-widgets.slint";
+import "fonts/Lato-Regular.ttf";
+import "fonts/Lato-Bold.ttf";
+import "fonts/Lato-Light.ttf";
+import "fonts/DejaVuSansMono.ttf";
+import "fonts/DejaVuSansMono-Bold.ttf";
+
+export struct PeerRow { id: string, place: string, seen: string, fresh: float, height: string, behind: string, progress: float, angle: float, orbit: int }
+export struct MinerRow { wallet: string, rig: string, rate: string, unit: string, share: float, kind: string, shielded: bool, seen: string }
+export struct EpochRow { epoch: int, notes: string, fill: float, anchor: string, open: bool }
+export struct CellRow { col: int, lane: int, height: string, hash: string, producer: string, blue: bool, merges: int, hue: float, sealed: bool }
+export struct RootRow { name: string, value: string, empty: bool }
+export struct Command { id: int, label: string, hint: string }
+
+export global Feed {
+    // the node being asked
+    in property <bool> online;
+    in property <string> endpoint: "—";
+    in property <string> network: "—";
+    in property <string> problem;
+    in property <bool> remote;
+    in property <string> version;
+    // the clock every moving thing reads (seconds, about 30 times a second)
+    in property <float> now;
+    in property <float> sealed-at: -100;
+    // chain
+    in property <string> height: "—";
+    in property <string> sealed-height: "—";
+    in property <string> gap: "—";
+    in property <string> pace: "—";
+    in property <string> sentence: "Asking the node…";
+    in property <string> gate: "—";
+    in property <int> committee;
+    in property <int> quorum;
+    in property <int> votes;
+    in property <string> order-hash;
+    in property <string> spine-hash;
+    in property <[float]> beats;
+    in property <[CellRow]> cells;
+    in property <int> lanes: 1;
+    in property <int> producers;
+    in property <[RootRow]> roots;
+    // supply
+    in property <string> supply: "—";
+    in property <string> cap: "21,000,000";
+    in property <float> minted;
+    in property <string> minted-pct: "—";
+    // all SIGIL ever minted is either held in the open or in the shielded pool
+    in property <string> supply-open: "—";
+    in property <string> supply-shielded: "—";
+    in property <float> pool-share;
+    in property <string> pool-share-pct: "—";
+    // mining
+    in property <string> hashrate: "—";
+    in property <string> hashrate-unit;
+    in property <[float]> hash-bars;
+    in property <string> hash-low;
+    in property <string> hash-high;
+    in property <int> live-miners;
+    in property <string> shares: "—";
+    in property <string> blocks-mined: "—";
+    in property <string> rejects: "—";
+    in property <[MinerRow]> miners;
+    // privacy
+    in property <float> shielded;
+    in property <string> shielded-pct: "—";
+    in property <string> shield-keys: "—";
+    in property <string> notes-total: "—";
+    in property <string> nullifiers: "—";
+    in property <string> locked: "—";
+    in property <[EpochRow]> epochs;
+    // network
+    in property <[PeerRow]> peers;
+    in property <int> peer-count;
+    in property <int> synced-peers;
+    in property <string> mesh: "—";
+    in property <string> node-id: "—";
+    // the second witness: 0 nobody to ask, 1 not comparable yet, 2 they agree, 3 they differ
+    in property <int> witness;
+    in property <string> witness-title: "One node";
+    in property <string> witness-detail;
+    in property <string> witness-host;
+    in property <[string]> limits;
+    // watching an address: 0 nothing yet, 1 asking, 2 answered, 3 could not
+    in-out property <string> watch-address;
+    in property <string> watch-balance;
+    in property <string> watch-note;
+    in property <int> watch-state;
+    // the window itself
+    in-out property <bool> mask;
+    in property <string> toast;
+    in property <float> toast-at: -100;
+    in property <[Command]> commands;
+
+    callback watch(string);
+    callback open-wallet();
+    callback copy(string);
+    callback set-endpoint(string);
+    callback set-witness(string);
+    callback add-shortcut();
+    callback palette-query(string);
+    callback palette-run(int);
+
+    // Addresses and ids, hidden while someone else can see the screen.
+    public pure function hide(s: string) -> string {
+        return mask ? "••••••••••••" : s;
+    }
+}
+
+global Theme {
+    out property <color> bg: #0a0a0f;
+    out property <color> bg-2: #0f0c18;
+    out property <color> panel: #15111f;
+    out property <color> panel-2: #1a1428;
+    out property <color> line: #2a2140;
+    out property <color> accent: #8b5cf6;
+    out property <color> bright: #c084fc;
+    out property <color> gold: #fbbf24;
+    out property <color> text: #e2e8f0;
+    out property <color> dim: #9aa3b8;
+    out property <color> faint: #667089;
+    out property <color> good: #34d399;
+    out property <color> warn: #f59e0b;
+    out property <color> bad: #f87171;
+    out property <string> mono: "DejaVu Sans Mono";
+}
+
+// ── small parts ─────────────────────────────────────────────────────────────
+
+component Kicker inherits Text {
+    color: Theme.faint;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 1.6px;
+}
+
+component Num inherits Text {
+    color: Theme.text;
+    font-family: Theme.mono;
+    font-weight: 700;
+}
+
+component Icon inherits Path {
+    in property <string> d;
+    in property <color> tint: Theme.dim;
+    viewbox-width: 24;
+    viewbox-height: 24;
+    commands: d;
+    stroke: tint;
+    stroke-width: 1.7px;
+    fill: transparent;
+}
+
+component Card inherits Rectangle {
+    in property <string> title;
+    in property <string> aside;
+    in property <bool> lit;
+    vertical-stretch: 0;
+    border-radius: 14px;
+    background: Theme.panel;
+    border-width: 1px;
+    border-color: lit ? Theme.accent.with-alpha(0.6) : Theme.line;
+    drop-shadow-blur: lit ? 30px : 0px;
+    drop-shadow-color: Theme.accent.with-alpha(0.22);
+    VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 8px;
+            Kicker { text: root.title; vertical-alignment: center; }
+            Rectangle { horizontal-stretch: 1; }
+            Text { text: root.aside; color: Theme.faint; font-size: 11px; vertical-alignment: center; }
+        }
+        @children
+    }
+}
+
+// A full circle with part of it drawn: `value` 0..1.
+component Ring inherits Rectangle {
+    in property <float> value;
+    in property <color> tint: Theme.accent;
+    in property <length> thick: 8px;
+    property <float> shown: min(0.9995, max(0.0005, root.value));
+    animate shown { duration: 700ms; easing: ease-out; }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: Theme.line;
+        stroke-width: root.thick;
+        fill: transparent;
+        MoveTo { x: 50; y: 8; }
+        ArcTo { x: 50; y: 92; radius-x: 42; radius-y: 42; sweep: true; }
+        ArcTo { x: 50; y: 8; radius-x: 42; radius-y: 42; sweep: true; }
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        stroke: root.tint;
+        stroke-width: root.thick;
+        stroke-line-cap: round;
+        fill: transparent;
+        MoveTo { x: 50; y: 8; }
+        ArcTo {
+            x: 50 + 42 * sin(root.shown * 360deg);
+            y: 50 - 42 * cos(root.shown * 360deg);
+            radius-x: 42;
+            radius-y: 42;
+            large-arc: root.shown > 0.5;
+            sweep: true;
+        }
+    }
+    @children
+}
+
+// Bars along a baseline, each 0..1 of the height. The last `hot` bars are gold.
+component Bars inherits Rectangle {
+    in property <[float]> values;
+    in property <color> tint: Theme.accent;
+    in property <int> hot: 0;
+    in property <length> gap: 2px;
+    HorizontalLayout {
+        spacing: root.gap;
+        alignment: stretch;
+        for v[i] in root.values: Rectangle {
+            horizontal-stretch: 1;
+            Rectangle {
+                y: parent.height - self.height;
+                height: max(2px, parent.height * v);
+                border-radius: 1.5px;
+                background: i >= root.values.length - root.hot ? Theme.gold : root.tint.with-alpha(0.35 + 0.65 * v);
+            }
+        }
+    }
+}
+
+component Tile inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <string> unit;
+    in property <color> tint: Theme.text;
+    vertical-stretch: 0;
+    border-radius: 10px;
+    background: Theme.panel-2;
+    VerticalLayout {
+        padding: 12px;
+        spacing: 6px;
+        Kicker { text: root.label; }
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            Num { text: root.value; font-size: 20px; color: root.tint; vertical-alignment: bottom; }
+            Text { text: root.unit; color: Theme.dim; font-size: 12px; vertical-alignment: bottom; }
+        }
+    }
+}
+
+component Btn inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    callback clicked();
+    height: 34px;
+    min-width: label.preferred-width + 28px;
+    border-radius: 9px;
+    background: root.primary ? (ta.has-hover ? Theme.bright : Theme.accent) : (ta.has-hover ? Theme.line : Theme.panel-2);
+    border-width: root.primary ? 0px : 1px;
+    border-color: Theme.line;
+    animate background { duration: 120ms; }
+    label := Text {
+        text: root.text;
+        color: root.primary ? #0a0a0f : Theme.text;
+        font-size: 13px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A hash or an address that copies itself when clicked.
+component Copyable inherits Rectangle {
+    in property <string> label;
+    in property <string> shown;
+    in property <string> full;
+    height: 44px;
+    border-radius: 8px;
+    background: ta.has-hover ? Theme.panel-2 : transparent;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        Kicker { text: root.label; vertical-alignment: center; width: 110px; }
+        Text { text: root.shown; color: Theme.text; font-family: Theme.mono; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+        Text { text: ta.has-hover ? "copy" : ""; color: Theme.bright; font-size: 11px; vertical-alignment: center; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Feed.copy(root.full); }
+    }
+}
+
+component Dot inherits Rectangle {
+    in property <color> tint: Theme.good;
+    in property <bool> breathing: true;
+    width: 8px;
+    height: 8px;
+    border-radius: 4px;
+    background: root.tint;
+    opacity: root.breathing ? 0.55 + 0.45 * sin(Feed.now * 180deg) : 1;
+}
+
+// The seal: a ring that pulses each time the node certifies a new height.
+component Seal inherits Rectangle {
+    property <float> phase: min(1, max(0, (Feed.now - Feed.sealed-at) / 1.4));
+    Rectangle {
+        width: 64px + 70px * root.phase;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: self.width / 2;
+        border-width: 2px;
+        border-color: Theme.gold.with-alpha(0.9 * (1 - root.phase));
+    }
+    Rectangle {
+        width: 64px + 34px * root.phase;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: self.width / 2;
+        border-width: 1px;
+        border-color: Theme.bright.with-alpha(0.7 * (1 - root.phase));
+    }
+    Rectangle {
+        width: 64px;
+        height: 64px;
+        x: (parent.width - 64px) / 2;
+        y: (parent.height - 64px) / 2;
+        border-radius: 32px;
+        background: @radial-gradient(circle, Theme.accent.with-alpha(0.55) 0%, Theme.panel 78%);
+        border-width: 1.5px;
+        border-color: root.phase < 0.35 ? Theme.gold : Theme.accent;
+        animate border-color { duration: 400ms; }
+        Icon {
+            width: 28px;
+            height: 28px;
+            d: "M12 2l8 3v6c0 5-3.4 9.3-8 11-4.6-1.7-8-6-8-11V5z M8.5 12l2.5 2.5 4.5-5";
+            tint: root.phase < 0.35 ? Theme.gold : Theme.bright;
+        }
+    }
+}
+
+component WitnessBadge inherits Rectangle {
+    property <color> tint: Feed.witness == 2 ? Theme.gold : Feed.witness == 3 ? Theme.bad : Feed.witness == 1 ? Theme.warn : Theme.faint;
+    height: 30px;
+    width: row.preferred-width + 22px;
+    horizontal-stretch: 0;
+    border-radius: 15px;
+    background: root.tint.with-alpha(0.12);
+    border-width: 1px;
+    border-color: root.tint.with-alpha(0.5);
+    row := HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 11px;
+        spacing: 7px;
+        alignment: center;
+        VerticalLayout { alignment: center; Dot { tint: root.tint; breathing: Feed.witness == 1; } }
+        Text { text: Feed.witness-title; color: root.tint; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+    }
+}
+
+// ── pages ───────────────────────────────────────────────────────────────────
+
+component Overview inherits Rectangle {
+    VerticalLayout {
+        spacing: 16px;
+        // the tip, the seal and the heartbeat
+        Card {
+            title: "THE CHAIN, RIGHT NOW";
+            aside: Feed.network;
+            lit: true;
+            height: 250px;
+            HorizontalLayout {
+                spacing: 24px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 4px;
+                    alignment: start;
+                    Kicker { text: "HEIGHT"; }
+                    Num { text: Feed.height; font-size: 58px; }
+                    HorizontalLayout {
+                        spacing: 18px;
+                        alignment: start;
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Num { text: Feed.pace; font-size: 18px; color: Theme.bright; vertical-alignment: bottom; }
+                            Text { text: "blocks / s"; color: Theme.dim; font-size: 12px; vertical-alignment: bottom; }
+                        }
+                        HorizontalLayout {
+                            spacing: 6px;
+                            Text { text: "sealed"; color: Theme.dim; font-size: 12px; vertical-alignment: bottom; }
+                            Num { text: Feed.sealed-height; font-size: 18px; color: Theme.gold; vertical-alignment: bottom; }
+                            Text { text: Feed.gap; color: Theme.dim; font-size: 12px; vertical-alignment: bottom; }
+                        }
+                    }
+                    Rectangle { height: 10px; }
+                    Kicker { text: "HEARTBEAT · BLOCKS ARRIVING, LAST 24 SECONDS"; }
+                    Bars { values: Feed.beats; hot: 2; height: 46px; tint: Theme.accent; }
+                }
+                Seal { width: 170px; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 16px;
+            Card {
+                title: "SUPPLY";
+                aside: "of " + Feed.cap;
+                HorizontalLayout {
+                    spacing: 14px;
+                    Ring {
+                        width: 86px;
+                        height: 86px;
+                        value: max(Feed.minted, 0.012);
+                        tint: Theme.gold;
+                        Text { text: Feed.minted-pct + "%"; color: Theme.gold; font-size: 13px; font-weight: 700; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 4px;
+                        Num { text: Feed.supply; font-size: 22px; }
+                        Text { text: "SIGIL minted so far"; color: Theme.dim; font-size: 12px; }
+                        Text { text: Feed.supply-open + " in the open · " + Feed.supply-shielded + " shielded"; color: Theme.faint; font-size: 11px; }
+                    }
+                }
+            }
+            Card {
+                title: "HASHRATE";
+                aside: Feed.live-miners + (Feed.live-miners == 1 ? " miner" : " miners");
+                VerticalLayout {
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        Num { text: Feed.hashrate; font-size: 26px; vertical-alignment: bottom; }
+                        Text { text: Feed.hashrate-unit; color: Theme.dim; font-size: 13px; vertical-alignment: bottom; }
+                    }
+                    Bars { values: Feed.hash-bars; height: 40px; gap: 1px; tint: Theme.bright; }
+                }
+            }
+            Card {
+                title: "PRIVACY";
+                aside: Feed.shield-keys + " keys";
+                HorizontalLayout {
+                    spacing: 14px;
+                    Ring {
+                        width: 86px;
+                        height: 86px;
+                        value: Feed.shielded;
+                        tint: Theme.bright;
+                        Text { text: Feed.shielded-pct + "%"; color: Theme.bright; font-size: 13px; font-weight: 700; }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 4px;
+                        Text { text: "of the hashrate mines\nto a shielded address"; color: Theme.dim; font-size: 12px; }
+                        Num { text: Feed.nullifiers; font-size: 15px; }
+                        Text { text: "notes spent, nobody knows whose"; color: Theme.faint; font-size: 11px; }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 16px;
+            Tile { label: "PEERS"; value: Feed.peer-count; unit: Feed.synced-peers + " at the tip"; horizontal-stretch: 1; height: 74px; }
+            Tile { label: "SEALED BY"; value: Feed.votes + " of " + Feed.committee; unit: Feed.gate; tint: Theme.gold; horizontal-stretch: 1; height: 74px; }
+            Tile { label: "OF ALL SIGIL IS SHIELDED"; value: Feed.pool-share-pct + "%"; tint: Theme.bright; horizontal-stretch: 1; height: 74px; }
+            Tile { label: "BLOCKS MINED BY MINERS"; value: Feed.blocks-mined; horizontal-stretch: 1; height: 74px; }
+        }
+        HorizontalLayout {
+            spacing: 16px;
+            Card {
+                title: "WHAT IS TRUE, AND WHAT IS NOT YET";
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    spacing: 7px;
+                    alignment: start;
+                    for line in Feed.limits: Text { text: "•  " + line; color: Theme.dim; font-size: 12.5px; wrap: word-wrap; }
+                }
+            }
+            Card {
+                title: "SECOND WITNESS";
+                aside: Feed.witness-host;
+                width: 400px;
+                VerticalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    HorizontalLayout { alignment: start; WitnessBadge { } }
+                    Text { text: Feed.witness-detail; color: Theme.dim; font-size: 12.5px; wrap: word-wrap; }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+component Chain inherits Rectangle {
+    in-out property <int> picked: -1;
+    property <CellRow> shown: root.picked >= 0 && root.picked < Feed.cells.length ? Feed.cells[root.picked] : Feed.cells[Feed.cells.length - 1];
+    VerticalLayout {
+        spacing: 16px;
+        Card {
+            title: "THE SPINE · NEWEST ON THE RIGHT";
+            aside: Feed.producers + (Feed.producers == 1 ? " producer" : " producers") + " · " + Feed.lanes + (Feed.lanes == 1 ? " lane" : " lanes");
+            lit: true;
+            VerticalLayout {
+                spacing: 12px;
+                strip := Rectangle {
+                    height: 34px * Feed.lanes + 8px;
+                    property <length> pitch: self.width / 40;
+                    // the line the blocks sit on
+                    Rectangle { y: 16px; height: 2px; background: Theme.line; }
+                    for c[i] in Feed.cells: Rectangle {
+                        x: c.col * strip.pitch + (strip.pitch - self.width) / 2;
+                        y: c.lane * 34px + 4px;
+                        width: min(24px, strip.pitch - 5px);
+                        height: 24px;
+                        border-radius: 6px;
+                        background: c.sealed ? hsv(265 + 40 * c.hue, 0.62, i == root.picked ? 1.0 : 0.85) : Theme.panel-2;
+                        border-width: i == Feed.cells.length - 1 || i == root.picked ? 2px : 1px;
+                        border-color: i == root.picked ? Theme.text : i == Feed.cells.length - 1 ? Theme.gold : c.blue ? Theme.accent : Theme.bad;
+                        drop-shadow-blur: i == Feed.cells.length - 1 ? 14px : 0px;
+                        drop-shadow-color: Theme.gold.with-alpha(0.6);
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.picked = i == root.picked ? -1 : i; }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 16px;
+                    Tile { label: "BLOCK"; value: root.shown.height; horizontal-stretch: 1; }
+                    Tile { label: "KIND"; value: root.shown.blue ? "blue" : "red"; tint: root.shown.blue ? Theme.bright : Theme.bad; horizontal-stretch: 1; }
+                    Tile { label: "MERGES"; value: root.shown.merges; horizontal-stretch: 1; }
+                    Tile { label: "STATE"; value: root.shown.sealed ? "sealed" : "not yet sealed"; tint: root.shown.sealed ? Theme.gold : Theme.dim; horizontal-stretch: 1; }
+                }
+                Copyable { label: "HASH"; shown: root.shown.hash; full: root.shown.hash; }
+                Copyable { label: "PRODUCER"; shown: Feed.hide(root.shown.producer); full: root.shown.producer; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 16px;
+            Card {
+                title: "THE SEAL";
+                aside: "finality certificate";
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    spacing: 10px;
+                    alignment: start;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Tile { label: "SEALED AT"; value: Feed.sealed-height; tint: Theme.gold; horizontal-stretch: 2; }
+                        Tile { label: "HOW"; value: Feed.gate; horizontal-stretch: 1; }
+                        Tile { label: "SIGNERS"; value: Feed.votes + " of " + Feed.committee; horizontal-stretch: 1; }
+                    }
+                    Copyable { label: "ORDER"; shown: Feed.order-hash; full: Feed.order-hash; }
+                    Copyable { label: "SPINE BLOCK"; shown: Feed.spine-hash; full: Feed.spine-hash; }
+                }
+            }
+            Card {
+                title: "STATE ROOTS";
+                aside: "what every node must agree on";
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    spacing: 2px;
+                    alignment: start;
+                    for r in Feed.roots: Copyable {
+                        label: r.name;
+                        shown: r.empty ? "empty — nothing in it yet" : r.value;
+                        full: r.value;
+                        height: 36px;
+                    }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+component Privacy inherits Rectangle {
+    VerticalLayout {
+        spacing: 16px;
+        HorizontalLayout {
+            spacing: 16px;
+            Card {
+                title: "SHIELDED HASHRATE";
+                lit: true;
+                width: 300px;
+                VerticalLayout {
+                    spacing: 12px;
+                    alignment: center;
+                    HorizontalLayout {
+                        alignment: center;
+                        Ring {
+                            width: 168px;
+                            height: 168px;
+                            value: Feed.shielded;
+                            tint: Theme.bright;
+                            thick: 12px;
+                            VerticalLayout {
+                                alignment: center;
+                                Num { text: Feed.shielded-pct + "%"; font-size: 34px; horizontal-alignment: center; color: Theme.bright; }
+                                Text { text: "shielded"; color: Theme.dim; font-size: 12px; horizontal-alignment: center; }
+                            }
+                        }
+                    }
+                    Text { text: "Share of all mining power whose rewards go straight into the shielded pool."; color: Theme.dim; font-size: 12px; wrap: word-wrap; horizontal-alignment: center; }
+                }
+            }
+            VerticalLayout {
+                spacing: 16px;
+                HorizontalLayout {
+                    spacing: 16px;
+                    Tile { label: "SHIELD KEYS REGISTERED"; value: Feed.shield-keys; horizontal-stretch: 1; height: 78px; }
+                    Tile { label: "NOTES CREATED"; value: Feed.notes-total; horizontal-stretch: 1; height: 78px; }
+                    Tile { label: "NOTES SPENT"; value: Feed.nullifiers; horizontal-stretch: 1; height: 78px; }
+                    Tile { label: "IN THE POOL"; value: Feed.locked; unit: "SIGIL"; tint: Theme.gold; horizontal-stretch: 1; height: 78px; }
+                }
+                Card {
+                    title: "NOTE EPOCHS";
+                    aside: "each holds 32,768 notes, then is sealed for good";
+                    HorizontalLayout {
+                        spacing: 14px;
+                        for e in Feed.epochs: VerticalLayout {
+                            spacing: 6px;
+                            horizontal-stretch: 1;
+                            Rectangle {
+                                height: 74px;
+                                border-radius: 8px;
+                                background: Theme.panel-2;
+                                clip: true;
+                                Rectangle {
+                                    y: parent.height - self.height;
+                                    height: parent.height * max(e.fill, 0.03);
+                                    background: e.open ? @linear-gradient(0deg, Theme.accent 0%, Theme.bright 100%) : Theme.accent.with-alpha(0.45);
+                                }
+                                Num { text: e.notes; font-size: 14px; }
+                            }
+                            Text { text: (e.open ? "epoch " + e.epoch + " · filling" : "epoch " + e.epoch + " · sealed"); color: e.open ? Theme.bright : Theme.dim; font-size: 11.5px; horizontal-alignment: center; }
+                            Text { text: e.anchor; color: Theme.faint; font-family: Theme.mono; font-size: 10px; horizontal-alignment: center; }
+                        }
+                    }
+                }
+            }
+        }
+        Card {
+            title: "WHERE ALL SIGIL IS";
+            aside: Feed.supply + " minted of " + Feed.cap;
+            VerticalLayout {
+                spacing: 8px;
+                Rectangle {
+                    height: 18px;
+                    border-radius: 9px;
+                    background: Theme.panel-2;
+                    clip: true;
+                    Rectangle {
+                        x: 0;
+                        width: parent.width * Feed.pool-share;
+                        background: @linear-gradient(90deg, Theme.accent 0%, Theme.bright 100%);
+                        animate width { duration: 700ms; easing: ease-out; }
+                    }
+                }
+                HorizontalLayout {
+                    Text { text: Feed.supply-shielded + " SIGIL shielded · " + Feed.pool-share-pct + "%"; color: Theme.bright; font-size: 12.5px; font-weight: 700; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Text { text: Feed.supply-open + " SIGIL in the open"; color: Theme.dim; font-size: 12.5px; }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 16px;
+            Card {
+                title: "WHAT ANYONE CAN SEE";
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    spacing: 7px;
+                    alignment: start;
+                    for t in ["How many notes exist, and how many were spent.", "That a spend happened, and that it was valid.", "The total SIGIL held in the pool.", "Which miners pay out to a shielded address."]: Text { text: "+  " + t; color: Theme.dim; font-size: 12.5px; wrap: word-wrap; }
+                }
+            }
+            Card {
+                title: "WHAT NOBODY CAN SEE";
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    spacing: 7px;
+                    alignment: start;
+                    for t in ["Who owns a note, or who it was sent to.", "How much any note is worth.", "Which earlier note a spend used up.", "Your balance — not this window, not the node you ask."]: Text { text: "–  " + t; color: Theme.dim; font-size: 12.5px; wrap: word-wrap; }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+component Network inherits Rectangle {
+    HorizontalLayout {
+        spacing: 16px;
+        Card {
+            title: "THE MESH";
+            aside: Feed.mesh;
+            lit: true;
+            width: 420px;
+            sky := Rectangle {
+                property <length> cx: self.width / 2;
+                property <length> cy: self.height / 2;
+                property <length> r1: min(self.width, self.height) * 0.22;
+                property <length> r2: min(self.width, self.height) * 0.34;
+                property <length> r3: min(self.width, self.height) * 0.45;
+                for rr in [sky.r1, sky.r2, sky.r3]: Rectangle {
+                    x: sky.cx - rr;
+                    y: sky.cy - rr;
+                    width: rr * 2;
+                    height: rr * 2;
+                    border-radius: rr;
+                    border-width: 1px;
+                    border-color: Theme.line;
+                }
+                // this node
+                Rectangle {
+                    x: sky.cx - 15px;
+                    y: sky.cy - 15px;
+                    width: 30px;
+                    height: 30px;
+                    border-radius: 15px;
+                    background: @radial-gradient(circle, Theme.bright 0%, Theme.accent 70%);
+                    drop-shadow-blur: 22px;
+                    drop-shadow-color: Theme.accent;
+                }
+                for p in Feed.peers: Rectangle {
+                    property <length> rr: p.orbit == 0 ? sky.r1 : p.orbit == 1 ? sky.r2 : sky.r3;
+                    property <angle> a: p.angle * 1deg + Feed.now * (p.orbit == 0 ? 7deg : p.orbit == 1 ? -4.5deg : 2.5deg);
+                    property <length> size: 7px + 7px * p.progress;
+                    x: sky.cx + self.rr * cos(self.a) - self.size / 2;
+                    y: sky.cy + self.rr * sin(self.a) - self.size / 2;
+                    width: self.size;
+                    height: self.size;
+                    border-radius: self.size / 2;
+                    background: p.progress > 0.999 ? Theme.good : Theme.warn;
+                    opacity: 0.35 + 0.65 * p.fresh;
+                }
+                Text {
+                    y: sky.cy + 24px;
+                    width: 100%;
+                    horizontal-alignment: center;
+                    text: Feed.hide(Feed.node-id);
+                    color: Theme.dim;
+                    font-size: 11px;
+                }
+            }
+        }
+        VerticalLayout {
+            spacing: 16px;
+            HorizontalLayout {
+                spacing: 16px;
+                Tile { label: "PEERS"; value: Feed.peer-count; horizontal-stretch: 1; height: 78px; }
+                Tile { label: "AT THE TIP"; value: Feed.synced-peers; tint: Theme.good; horizontal-stretch: 1; height: 78px; }
+                Tile { label: "NOT AT THE TIP"; value: Feed.peer-count - Feed.synced-peers; tint: Theme.warn; horizontal-stretch: 1; height: 78px; }
+            }
+            Card {
+                title: "PEERS";
+                aside: "closest ring = on this machine";
+                vertical-stretch: 1;
+                ScrollView {
+                    VerticalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        for p in Feed.peers: Rectangle {
+                            height: 44px;
+                            border-radius: 8px;
+                            background: Theme.panel-2;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 12px;
+                                VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: p.progress > 0.999 ? Theme.good : Theme.warn; opacity: 0.35 + 0.65 * p.fresh; } }
+                                Text { text: Feed.hide(p.id); color: Theme.text; font-family: Theme.mono; font-size: 12px; vertical-alignment: center; width: 120px; }
+                                Text { text: p.place; color: Theme.dim; font-size: 12px; vertical-alignment: center; width: 110px; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    spacing: 4px;
+                                    horizontal-stretch: 1;
+                                    Text { text: p.behind; color: p.progress > 0.999 ? Theme.dim : Theme.warn; font-size: 11px; }
+                                    Rectangle {
+                                        height: 3px;
+                                        border-radius: 1.5px;
+                                        background: Theme.line;
+                                        Rectangle { x: 0; width: parent.width * p.progress; border-radius: 1.5px; background: p.progress > 0.999 ? Theme.good : Theme.warn; }
+                                    }
+                                }
+                                Text { text: p.seen; color: Theme.faint; font-size: 11px; vertical-alignment: center; horizontal-alignment: right; width: 64px; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Mining inherits Rectangle {
+    VerticalLayout {
+        spacing: 16px;
+        Card {
+            title: "NETWORK HASHRATE · LAST 24 HOURS";
+            aside: Feed.hash-low + " – " + Feed.hash-high;
+            lit: true;
+            height: 240px;
+            VerticalLayout {
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Num { text: Feed.hashrate; font-size: 46px; vertical-alignment: bottom; }
+                    Text { text: Feed.hashrate-unit; color: Theme.dim; font-size: 16px; vertical-alignment: bottom; }
+                }
+                Bars { values: Feed.hash-bars; tint: Theme.bright; gap: 2px; vertical-stretch: 1; }
+            }
+        }
+        HorizontalLayout {
+            spacing: 16px;
+            Tile { label: "MINERS ONLINE"; value: Feed.live-miners; horizontal-stretch: 1; height: 78px; }
+            Tile { label: "BLOCKS MINED"; value: Feed.blocks-mined; tint: Theme.gold; horizontal-stretch: 1; height: 78px; }
+            Tile { label: "SHARES ACCEPTED"; value: Feed.shares; horizontal-stretch: 1; height: 78px; }
+            Tile { label: "SHARES REFUSED"; value: Feed.rejects; tint: Theme.dim; horizontal-stretch: 1; height: 78px; }
+        }
+        Card {
+            title: "MINERS";
+            aside: "who is mining right now";
+            vertical-stretch: 1;
+            ScrollView {
+                VerticalLayout {
+                    spacing: 4px;
+                    alignment: start;
+                    for m in Feed.miners: Rectangle {
+                        height: 48px;
+                        border-radius: 8px;
+                        background: Theme.panel-2;
+                        clip: true;
+                        Rectangle { x: 0; width: parent.width * m.share; background: Theme.accent.with-alpha(0.13); }
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 12px;
+                            Text { text: Feed.hide(m.rig); color: Theme.text; font-size: 13px; font-weight: 700; vertical-alignment: center; width: 200px; overflow: elide; }
+                            Text { text: Feed.hide(m.wallet); color: Theme.dim; font-family: Theme.mono; font-size: 12px; vertical-alignment: center; width: 150px; }
+                            Text { text: m.kind; color: Theme.faint; font-size: 12px; vertical-alignment: center; width: 44px; }
+                            Text { text: m.shielded ? "shielded" : "transparent"; color: m.shielded ? Theme.bright : Theme.warn; font-size: 12px; vertical-alignment: center; width: 90px; }
+                            Rectangle { horizontal-stretch: 1; }
+                            Num { text: m.rate; font-size: 15px; vertical-alignment: center; horizontal-alignment: right; }
+                            Text { text: m.unit; color: Theme.dim; font-size: 12px; vertical-alignment: center; width: 44px; }
+                            Text { text: m.seen; color: Theme.faint; font-size: 11px; vertical-alignment: center; horizontal-alignment: right; width: 50px; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Wallet inherits Rectangle {
+    VerticalLayout {
+        spacing: 16px;
+        Card {
+            title: "WATCH AN ADDRESS";
+            aside: "looking only — nothing is signed or sent from here";
+            lit: true;
+            VerticalLayout {
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    addr := LineEdit {
+                        placeholder-text: "a 64-character SIGIL address";
+                        text <=> Feed.watch-address;
+                        horizontal-stretch: 1;
+                        accepted => { Feed.watch(self.text); }
+                    }
+                    Btn { text: "Look"; primary: true; clicked => { Feed.watch(addr.text); } }
+                }
+                if Feed.watch-state == 2: HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Num { text: Feed.watch-balance; font-size: 40px; color: Theme.gold; vertical-alignment: bottom; }
+                    Text { text: "SIGIL, in the open"; color: Theme.dim; font-size: 14px; vertical-alignment: bottom; }
+                }
+                Text {
+                    text: Feed.watch-state == 0 ? "Paste an address to see what it holds in the open. What it holds shielded cannot be seen — by anyone." : Feed.watch-note;
+                    color: Feed.watch-state == 3 ? Theme.bad : Theme.dim;
+                    font-size: 12.5px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 16px;
+            Card {
+                title: "THE FULL WALLET";
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    Text { text: "Sending, shielding and swapping live in the SIGIL wallet, where your keys are. This window never asks for them."; color: Theme.dim; font-size: 12.5px; wrap: word-wrap; }
+                    HorizontalLayout { alignment: start; Btn { text: "Open the wallet"; primary: true; clicked => { Feed.open-wallet(); } } }
+                }
+            }
+            Card {
+                title: "THIS WINDOW";
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        Btn { text: Feed.mask ? "Show addresses again" : "Hide addresses (screen sharing)"; clicked => { Feed.mask = !Feed.mask; } }
+                        Btn { text: "Add a desktop shortcut"; clicked => { Feed.add-shortcut(); } }
+                    }
+                    Text { text: "SIGIL Glass " + Feed.version + " · keys: 1–6 pages, M hide addresses, Ctrl+K anything"; color: Theme.faint; font-size: 11.5px; wrap: word-wrap; }
+                }
+            }
+        }
+        Card {
+            title: "WHICH NODES TO ASK";
+            aside: "your own node first — then nobody has to be believed";
+            VerticalLayout {
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Kicker { text: "ASK"; vertical-alignment: center; width: 90px; }
+                    ep := LineEdit { text: Feed.endpoint; horizontal-stretch: 1; accepted => { Feed.set-endpoint(self.text); } }
+                    Btn { text: "Use"; clicked => { Feed.set-endpoint(ep.text); } }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Kicker { text: "CROSS-CHECK"; vertical-alignment: center; width: 90px; }
+                    wi := LineEdit { text: Feed.witness-host; placeholder-text: "a second node, for example https://sigilgraph.org"; horizontal-stretch: 1; accepted => { Feed.set-witness(self.text); } }
+                    Btn { text: "Use"; clicked => { Feed.set-witness(wi.text); } }
+                }
+            }
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+// ── the shell ───────────────────────────────────────────────────────────────
+
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <string> key;
+    in property <bool> active;
+    callback go();
+    height: 62px;
+    Rectangle {
+        x: 10px;
+        y: 4px;
+        width: parent.width - 20px;
+        height: parent.height - 8px;
+        border-radius: 12px;
+        background: root.active ? Theme.accent.with-alpha(0.18) : ta.has-hover ? Theme.panel-2 : transparent;
+        animate background { duration: 140ms; }
+    }
+    Rectangle {
+        x: 0;
+        y: 18px;
+        width: 3px;
+        height: root.active ? 26px : 0px;
+        border-radius: 1.5px;
+        background: Theme.bright;
+        animate height { duration: 180ms; easing: ease-out; }
+    }
+    VerticalLayout {
+        alignment: center;
+        spacing: 5px;
+        HorizontalLayout { alignment: center; Icon { width: 22px; height: 22px; d: root.icon; tint: root.active ? Theme.bright : Theme.dim; } }
+        Text { text: root.label; color: root.active ? Theme.text : Theme.faint; font-size: 10.5px; horizontal-alignment: center; }
+    }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.go(); }
+    }
+}
+
+export component App inherits Window {
+    title: "SIGIL Glass";
+    preferred-width: 1320px;
+    preferred-height: 860px;
+    min-width: 1120px;
+    min-height: 720px;
+    background: Theme.bg;
+    default-font-family: "Lato";
+    default-font-size: 13px;
+
+    in-out property <int> page: 0;
+    in-out property <bool> palette: false;
+    property <[string]> titles: ["Overview", "Chain", "Privacy", "Network", "Mining", "Wallet"];
+
+    // Put `s` on the clipboard (called from Rust, which has no clipboard of its own).
+    public function to-clipboard(s: string) {
+        board.text = s;
+        board.select-all();
+        board.copy();
+    }
+    public function focus-keys() {
+        keys.focus();
+    }
+    board := TextInput { visible: false; width: 0px; height: 0px; }
+
+    // a faint glow behind everything, so the window is not a flat black
+    Rectangle {
+        background: @radial-gradient(circle, Theme.accent.with-alpha(0.10) 0%, Theme.bg.with-alpha(0) 62%);
+        x: -root.width * 0.25;
+        y: -root.height * 0.55;
+        width: root.width * 1.1;
+        height: root.height * 1.3;
+    }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if (e.modifiers.control && (e.text == "k" || e.text == "K")) {
+                root.palette = !root.palette;
+                if (root.palette) { Feed.palette-query(""); find.focus(); }
+                return accept;
+            }
+            if (e.text == Key.Escape && root.palette) { root.palette = false; return accept; }
+            if (root.palette) { return reject; }
+            if (e.text == "1") { root.page = 0; return accept; }
+            if (e.text == "2") { root.page = 1; return accept; }
+            if (e.text == "3") { root.page = 2; return accept; }
+            if (e.text == "4") { root.page = 3; return accept; }
+            if (e.text == "5") { root.page = 4; return accept; }
+            if (e.text == "6") { root.page = 5; return accept; }
+            if (e.text == "m" || e.text == "M") { Feed.mask = !Feed.mask; return accept; }
+            return reject;
+        }
+
+        HorizontalLayout {
+            // the rail
+            Rectangle {
+                width: 88px;
+                background: Theme.bg-2;
+                Rectangle { x: parent.width - 1px; width: 1px; background: Theme.line; }
+                VerticalLayout {
+                    padding-top: 18px;
+                    padding-bottom: 14px;
+                    spacing: 2px;
+                    // the mark: a sigil in a ring that turns slowly
+                    Rectangle {
+                        height: 58px;
+                        Rectangle {
+                            width: 40px;
+                            height: 40px;
+                            x: (parent.width - 40px) / 2;
+                            y: 4px;
+                            border-radius: 20px;
+                            background: @radial-gradient(circle, Theme.accent.with-alpha(0.5) 0%, Theme.bg-2 80%);
+                            border-width: 1.5px;
+                            border-color: Theme.bright;
+                            drop-shadow-blur: 16px;
+                            drop-shadow-color: Theme.accent.with-alpha(0.6);
+                            Icon { width: 22px; height: 22px; d: "M12 3l7 9-7 9-7-9z M5 12h14 M12 3v18"; tint: Theme.text; }
+                        }
+                    }
+                    Rectangle { height: 8px; }
+                    NavItem { label: "Overview"; active: root.page == 0; go => { root.page = 0; } icon: "M3 3h8v8H3z M13 3h8v5h-8z M13 10h8v11h-8z M3 13h8v8H3z"; }
+                    NavItem { label: "Chain"; active: root.page == 1; go => { root.page = 1; } icon: "M3 9h6v6H3z M15 9h6v6h-6z M9 12h6"; }
+                    NavItem { label: "Privacy"; active: root.page == 2; go => { root.page = 2; } icon: "M12 2l8 3v6c0 5-3.4 9.3-8 11-4.6-1.7-8-6-8-11V5z"; }
+                    NavItem { label: "Network"; active: root.page == 3; go => { root.page = 3; } icon: "M12 3a2 2 0 1 1 0 4a2 2 0 1 1 0-4z M5 16a2 2 0 1 1 0 4a2 2 0 1 1 0-4z M19 16a2 2 0 1 1 0 4a2 2 0 1 1 0-4z M11 7l-5 9 M13 7l5 9 M7 18h10"; }
+                    NavItem { label: "Mining"; active: root.page == 4; go => { root.page = 4; } icon: "M4 20V10 M9 20V4 M14 20v-8 M19 20V7"; }
+                    NavItem { label: "Wallet"; active: root.page == 5; go => { root.page = 5; } icon: "M3 7h15a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3H3z M3 7V5a1 1 0 0 1 1-1h12 M16 13.5h2"; }
+                    Rectangle { vertical-stretch: 1; }
+                    VerticalLayout {
+                        spacing: 6px;
+                        HorizontalLayout { alignment: center; Dot { tint: Feed.online ? Theme.good : Theme.bad; } }
+                        Text { text: Feed.online ? "live" : "offline"; color: Feed.online ? Theme.good : Theme.bad; font-size: 10.5px; horizontal-alignment: center; }
+                    }
+                }
+            }
+            // everything else
+            VerticalLayout {
+                padding-left: 26px;
+                padding-right: 26px;
+                padding-top: 18px;
+                padding-bottom: 12px;
+                spacing: 16px;
+                HorizontalLayout {
+                    height: 40px;
+                    spacing: 12px;
+                    Text { text: root.titles[root.page]; color: Theme.text; font-size: 24px; font-weight: 300; vertical-alignment: center; }
+                    Rectangle { horizontal-stretch: 1; }
+                    if Feed.mask: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 30px;
+                            width: 150px;
+                            border-radius: 15px;
+                            background: Theme.bright.with-alpha(0.12);
+                            border-width: 1px;
+                            border-color: Theme.bright.with-alpha(0.5);
+                            Text { text: "addresses hidden"; color: Theme.bright; font-size: 12px; font-weight: 700; }
+                        }
+                    }
+                    VerticalLayout { alignment: center; WitnessBadge { } }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 30px;
+                            width: host.preferred-width + 24px;
+                            border-radius: 15px;
+                            background: Theme.panel-2;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            host := Text { text: Feed.endpoint; color: Theme.dim; font-size: 12px; }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 30px;
+                            width: 96px;
+                            border-radius: 15px;
+                            background: pk.has-hover ? Theme.line : Theme.panel-2;
+                            border-width: 1px;
+                            border-color: Theme.line;
+                            Text { text: "Ctrl K"; color: Theme.dim; font-size: 12px; font-family: Theme.mono; }
+                            pk := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.palette = true; Feed.palette-query(""); find.focus(); }
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                    if root.page == 0: Overview { }
+                    if root.page == 1: Chain { }
+                    if root.page == 2: Privacy { }
+                    if root.page == 3: Network { }
+                    if root.page == 4: Mining { }
+                    if root.page == 5: Wallet { }
+                }
+                // one honest sentence, always there
+                HorizontalLayout {
+                    height: 22px;
+                    spacing: 10px;
+                    VerticalLayout { alignment: center; Dot { tint: Feed.online ? Theme.accent : Theme.bad; } }
+                    Text { text: Feed.online ? Feed.sentence : Feed.problem; color: Feed.online ? Theme.dim : Theme.bad; font-size: 12.5px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                }
+            }
+        }
+    }
+
+    // a word that comes and goes ("copied")
+    if Feed.now - Feed.toast-at < 2.4: Rectangle {
+        x: (root.width - self.width) / 2;
+        y: root.height - 78px;
+        width: said.preferred-width + 36px;
+        height: 38px;
+        border-radius: 19px;
+        background: Theme.panel-2;
+        border-width: 1px;
+        border-color: Theme.gold.with-alpha(0.7);
+        drop-shadow-blur: 24px;
+        drop-shadow-color: Theme.gold.with-alpha(0.25);
+        opacity: min(1, (2.4 - (Feed.now - Feed.toast-at)) * 2.5);
+        said := Text { text: Feed.toast; color: Theme.text; font-size: 13px; }
+    }
+
+    // Ctrl+K: go anywhere, do anything, by typing a few letters
+    if root.palette: Rectangle {
+        background: #000000a0;
+        TouchArea { clicked => { root.palette = false; keys.focus(); } }
+    }
+    Rectangle {
+        visible: root.palette;
+        x: (root.width - self.width) / 2;
+        y: 120px;
+        width: 560px;
+        height: 60px + min(8, Feed.commands.length) * 44px + 14px;
+        border-radius: 16px;
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.7);
+        drop-shadow-blur: 50px;
+        drop-shadow-color: Theme.accent.with-alpha(0.45);
+        VerticalLayout {
+            padding: 12px;
+            spacing: 6px;
+            find := LineEdit {
+                placeholder-text: "Go to a page, copy the tip, hide addresses…";
+                height: 40px;
+                edited(t) => { Feed.palette-query(t); }
+                accepted => {
+                    if (Feed.commands.length > 0) {
+                        Feed.palette-run(Feed.commands[0].id);
+                        root.palette = false;
+                        self.text = "";
+                        keys.focus();
+                    }
+                }
+            }
+            for c[i] in Feed.commands: Rectangle {
+                height: 38px;
+                border-radius: 8px;
+                background: row.has-hover || i == 0 ? Theme.accent.with-alpha(0.18) : transparent;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    Text { text: c.label; color: Theme.text; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; }
+                    Text { text: c.hint; color: Theme.faint; font-size: 11.5px; vertical-alignment: center; }
+                }
+                row := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        Feed.palette-run(c.id);
+                        root.palette = false;
+                        find.text = "";
+                        keys.focus();
+                    }
+                }
+            }
+        }
+    }
+}

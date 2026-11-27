@@ -1,0 +1,518 @@
+//! Asking the node, again and again, off the window's thread — and turning the answers
+//! into one `Frame`: everything the window shows, as plain words and numbers.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::api::{self, Client};
+use crate::view::{self, Verdict};
+
+pub const PUBLIC_NODE: &str = "https://sigilgraph.org";
+pub const OWN_NODE: &str = "http://127.0.0.1:18181";
+/// sigil-top's own little server (the [W] wallet), which relays `/v1` to its node.
+pub const SIGIL_TOP: &str = "http://127.0.0.1:9800";
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    /// The node to ask; empty = find one (this machine first, then the public one).
+    pub endpoint: String,
+    /// A second node to cross-check the first against; empty = none.
+    pub witness: String,
+    pub watch: String,
+    pub mask: bool,
+}
+
+impl Config {
+    fn path() -> Option<std::path::PathBuf> {
+        let base = if cfg!(windows) {
+            std::env::var_os("APPDATA").map(std::path::PathBuf::from)
+        } else {
+            std::env::var_os("XDG_CONFIG_HOME")
+                .map(std::path::PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
+        };
+        base.map(|b| b.join("sigil-glass").join("config.json"))
+    }
+
+    pub fn load() -> Config {
+        Self::path().and_then(|p| std::fs::read(p).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self) {
+        if let Some(p) = Self::path() {
+            if let Some(dir) = p.parent() {
+                let _ = std::fs::create_dir_all(dir);
+            }
+            let _ = std::fs::write(p, serde_json::to_vec_pretty(self).unwrap_or_default());
+        }
+    }
+}
+
+/// What the window's thread and the asking threads share.
+#[derive(Default)]
+pub struct Shared {
+    pub cfg: Mutex<Config>,
+    /// Bumped when the nodes to ask change: every thread starts over.
+    pub generation: AtomicU64,
+    /// The heartbeat, and how far the node's clock is from ours (ms, ours minus theirs).
+    pub pulse: Mutex<(view::Pulse, i64)>,
+    /// An address the user asked to look at, not answered yet.
+    pub watch: Mutex<Option<String>>,
+    /// The latest full hashes, for "copy" in the command palette.
+    pub latest: Mutex<Latest>,
+}
+
+#[derive(Default, Clone)]
+pub struct Latest {
+    pub height: u64,
+    pub order_hash: String,
+    pub spine_hash: String,
+}
+
+pub fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PeerRow {
+    pub id: String,
+    pub place: String,
+    pub seen: String,
+    pub fresh: f32,
+    pub height: String,
+    pub behind: String,
+    pub progress: f32,
+    pub angle: f32,
+    pub orbit: i32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct MinerRow {
+    pub wallet: String,
+    pub rig: String,
+    pub rate: String,
+    pub unit: String,
+    pub share: f32,
+    pub kind: String,
+    pub shielded: bool,
+    pub seen: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EpochRow {
+    pub epoch: i32,
+    pub notes: String,
+    pub fill: f32,
+    pub anchor: String,
+    pub open: bool,
+}
+
+/// Everything the window shows after one round of asking.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Frame {
+    pub online: bool,
+    pub endpoint: String,
+    pub remote: bool,
+    pub network: String,
+    pub problem: String,
+    pub height: String,
+    pub sealed_height: String,
+    pub sealed_n: u64,
+    pub gap: String,
+    pub pace: String,
+    pub sentence: String,
+    pub gate: String,
+    pub committee: i32,
+    pub quorum: i32,
+    pub votes: i32,
+    pub order_hash: String,
+    pub spine_hash: String,
+    pub cells: Vec<view::Cell>,
+    pub lanes: i32,
+    pub producers: i32,
+    /// (name, value, empty)
+    pub roots: Vec<(String, String, bool)>,
+    pub supply: String,
+    pub cap: String,
+    pub minted: f32,
+    pub minted_pct: String,
+    pub supply_open: String,
+    pub supply_shielded: String,
+    pub pool_share: f32,
+    pub pool_share_pct: String,
+    pub hashrate: String,
+    pub hashrate_unit: String,
+    pub hash_bars: Vec<f32>,
+    pub hash_low: String,
+    pub hash_high: String,
+    pub live_miners: i32,
+    pub shares: String,
+    pub blocks_mined: String,
+    pub rejects: String,
+    pub miners: Vec<MinerRow>,
+    pub shielded: f32,
+    pub shielded_pct: String,
+    pub shield_keys: String,
+    pub notes_total: String,
+    pub nullifiers: String,
+    pub locked: String,
+    pub epochs: Vec<EpochRow>,
+    pub peers: Vec<PeerRow>,
+    pub peer_count: i32,
+    pub synced_peers: i32,
+    pub mesh: String,
+    pub node_id: String,
+    pub witness: i32,
+    pub witness_title: String,
+    pub witness_detail: String,
+    pub witness_host: String,
+    pub limits: Vec<String>,
+    /// Some when an address was looked up this round: (state 2 ok / 3 failed, balance, note).
+    pub watched: Option<(i32, String, String)>,
+}
+
+/// What is remembered between rounds.
+#[derive(Default)]
+struct Memory {
+    rate: view::Rate,
+    witness: view::Witness,
+    supply: Option<api::Supply>,
+    topology: Option<api::Topology>,
+    shielded: Option<api::Shielded>,
+    history: Vec<api::HashPoint>,
+    slow_at: Option<Instant>,
+    history_at: Option<Instant>,
+}
+
+fn is_remote(base: &str) -> bool {
+    !(base.contains("127.0.0.1") || base.contains("localhost") || base.contains("[::1]"))
+}
+
+/// The first of these that answers: the user's choice, a node on this machine, sigil-top, the public node.
+pub fn find_node(wanted: &str) -> String {
+    if !wanted.trim().is_empty() {
+        return wanted.trim().trim_end_matches('/').to_string();
+    }
+    for base in [OWN_NODE, SIGIL_TOP] {
+        if Client::new(base).health().is_ok() {
+            return base.to_string();
+        }
+    }
+    PUBLIC_NODE.to_string()
+}
+
+/// One round: ask, remember, and say what to show. `started` is when the window opened.
+fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Instant, shared: &Shared) -> Frame {
+    let mut f = Frame { endpoint: node.host(), remote: is_remote(&node.base), cap: "21,000,000".into(), ..Default::default() };
+    let cert = node.certificate();
+    let integrity = node.integrity();
+    let miners = node.miners();
+    let recent = node.recent(48);
+    if let (Err(e), Err(_)) = (&cert, &integrity) {
+        f.problem = format!("{} does not answer: {e}", node.host());
+        return f;
+    }
+    f.online = true;
+    let now = Instant::now();
+    if mem.slow_at.is_none_or(|t| now.duration_since(t) > Duration::from_secs(12)) {
+        mem.slow_at = Some(now);
+        mem.supply = node.supply().ok().or(mem.supply.take());
+        mem.topology = node.topology().ok().or(mem.topology.take());
+        mem.shielded = node.shielded().ok().or(mem.shielded.take());
+    }
+    if mem.history_at.is_none_or(|t| now.duration_since(t) > Duration::from_secs(60)) {
+        mem.history_at = Some(now);
+        if let Ok(h) = node.hashrate() {
+            mem.history = h;
+        }
+    }
+
+    let cert = cert.unwrap_or_default();
+    let integrity = integrity.unwrap_or_default();
+    let miners = miners.unwrap_or_default();
+    let tip = integrity.height.or(integrity.applied_height).unwrap_or(0).max(miners.height.saturating_sub(1)).max(cert.height);
+    let rate = mem.rate.push(started.elapsed().as_secs_f64(), tip);
+    let gap = tip.saturating_sub(cert.height);
+    f.height = view::int(tip);
+    f.sealed_height = view::int(cert.height);
+    f.sealed_n = cert.height;
+    f.gap = match gap {
+        0 => "at the tip".into(),
+        1 => "1 block behind".into(),
+        n => format!("{} blocks behind", view::int(n)),
+    };
+    f.pace = format!("{rate:.1}");
+    f.gate = if cert.gate.is_empty() { "—".into() } else { cert.gate.clone() };
+    f.committee = cert.committee_size as i32;
+    f.quorum = cert.quorum as i32;
+    f.votes = cert.votes.len() as i32;
+    f.order_hash = cert.order_hash.clone();
+    f.spine_hash = cert.spine_block_hash.clone();
+    *shared.latest.lock().unwrap() = Latest { height: tip, order_hash: cert.order_hash.clone(), spine_hash: cert.spine_block_hash.clone() };
+
+    let blocks = recent.map(|r| r.blocks).unwrap_or_default();
+    f.cells = view::weave(&blocks, 40);
+    f.lanes = f.cells.iter().map(|c| c.lane + 1).max().unwrap_or(1) as i32;
+    let mut producers: Vec<&str> = f.cells.iter().map(|c| c.producer.as_str()).collect();
+    producers.sort();
+    producers.dedup();
+    f.producers = producers.len() as i32;
+
+    let r = &integrity.roots;
+    f.roots = [("WALLETS", &r.wallet_state_root), ("SHIELDED POOL", &r.shielded_pool_root), ("DEX", &r.dex_state_root), ("EVENTS", &r.event_log_root), ("CONTRACTS", &r.contract_state_root)]
+        .into_iter()
+        .filter(|(_, v)| !v.is_empty())
+        .map(|(n, v)| (n.to_string(), v.clone(), v.bytes().all(|b| b == b'0')))
+        .collect();
+
+    // What was minted = what is held in the open + what is in the shielded pool. Shown only
+    // when both are known: the open part alone would read as "all of it" and be wrong.
+    if let (Some(s), Some(pool)) = (&mem.supply, &mem.shielded) {
+        let (total, of_cap, hidden) = view::issued(s.native_supply, pool.value_locked, s.max_supply);
+        f.supply = view::sigil(total, 0);
+        f.cap = view::sigil(s.max_supply, 0);
+        f.minted = of_cap as f32;
+        f.minted_pct = view::pct(of_cap * 100.0);
+        f.supply_open = view::sigil(s.native_supply, 0);
+        f.supply_shielded = view::sigil(pool.value_locked, 0);
+        f.pool_share = hidden as f32;
+        f.pool_share_pct = view::pct(hidden * 100.0);
+    }
+
+    let (rate_text, unit) = view::hps(miners.net_hps);
+    f.hashrate = rate_text;
+    f.hashrate_unit = unit.into();
+    f.live_miners = miners.live_miners as i32;
+    f.shares = view::int(miners.shares_accepted);
+    f.blocks_mined = view::int(miners.blocks_accepted);
+    f.rejects = view::int(miners.rejects.iter().map(|r| r.1 as u64).sum());
+    f.miners = miners
+        .miners
+        .iter()
+        .map(|m| {
+            let (rate, unit) = view::hps(m.hash_rate);
+            MinerRow {
+                wallet: view::short(&m.wallet, 8, 6),
+                rig: m.rig.clone(),
+                rate,
+                unit: unit.into(),
+                share: if miners.net_hps > 0.0 { (m.hash_rate / miners.net_hps).clamp(0.0, 1.0) as f32 } else { 0.0 },
+                kind: m.kind.clone(),
+                shielded: m.shielded,
+                seen: view::ago(m.last_seen_secs_ago),
+            }
+        })
+        .collect();
+    let values: Vec<f64> = mem.history.iter().map(|p| p.hashrate).collect();
+    let (bars, lo, hi) = view::bars(&values, 96);
+    f.hash_bars = bars;
+    if !values.is_empty() {
+        let (l, lu) = view::hps(lo);
+        let (h, hu) = view::hps(hi);
+        f.hash_low = format!("{l} {lu}");
+        f.hash_high = format!("{h} {hu}");
+    }
+    f.shielded = (miners.shielded_hps_pct / 100.0).clamp(0.0, 1.0) as f32;
+    f.shielded_pct = view::pct(miners.shielded_hps_pct);
+    f.shield_keys = view::int(miners.registered_shield_keys);
+
+    if let Some(s) = &mem.shielded {
+        f.network = s.network.clone();
+        f.nullifiers = view::int(s.nullifiers);
+        f.locked = view::sigil(s.value_locked, 0);
+        if f.shield_keys == "0" {
+            f.shield_keys = view::int(s.registered);
+        }
+        let cap = s.capacity.max(1) as f32;
+        let mut epochs: Vec<EpochRow> = s
+            .sealed_epochs
+            .iter()
+            .filter(|e| e.notes > 0)
+            .map(|e| EpochRow { epoch: e.epoch as i32, notes: view::int(e.notes), fill: e.notes as f32 / cap, anchor: view::short(&e.anchor, 6, 4), open: false })
+            .collect();
+        let mut total: u64 = s.sealed_epochs.iter().map(|e| e.notes).sum();
+        if let Some(e) = &s.v7 {
+            total += e.notes;
+            epochs.push(EpochRow { epoch: e.epoch as i32, notes: view::int(e.notes), fill: e.notes as f32 / cap, anchor: view::short(&e.anchor, 6, 4), open: true });
+        }
+        f.notes_total = view::int(total);
+        f.epochs = epochs;
+    }
+
+    if let Some(t) = &mem.topology {
+        f.mesh = t.mesh_quality.clone();
+        f.node_id = t.self_node_id.clone();
+        f.peer_count = t.peers.len() as i32;
+        let wall = now_ms();
+        f.peers = t
+            .peers
+            .iter()
+            .map(|p| {
+                let age = wall.saturating_sub(p.last_seen_ms) / 1000;
+                let place = view::place(&p.multiaddr);
+                let h = t.peer_heights.get(&p.peer_id).copied();
+                let (behind, progress) = match h {
+                    Some(h) if tip.saturating_sub(h) <= 128 => ("at the tip".to_string(), 1.0),
+                    Some(h) => (format!("{} blocks behind", view::int(tip.saturating_sub(h))), (h as f64 / tip.max(1) as f64).clamp(0.0, 0.995) as f32),
+                    None => ("height not announced".to_string(), 0.5),
+                };
+                let seed = p.peer_id.bytes().fold(0u32, |a, b| a.wrapping_mul(131).wrapping_add(b as u32));
+                PeerRow {
+                    id: format!("…{}", &p.peer_id[p.peer_id.len().saturating_sub(8)..]),
+                    place: place.into(),
+                    seen: view::ago(age),
+                    fresh: (1.0 - age as f32 / 600.0).clamp(0.0, 1.0),
+                    height: h.map(view::int).unwrap_or_else(|| "—".into()),
+                    behind,
+                    progress,
+                    angle: (seed % 360) as f32,
+                    orbit: match place {
+                        "this machine" => 0,
+                        "private network" => 1,
+                        _ => 2,
+                    },
+                }
+            })
+            .collect();
+        f.synced_peers = f.peers.iter().filter(|p| p.progress > 0.999).count() as i32;
+    }
+
+    // The second witness.
+    mem.witness.ours(&cert);
+    let verdict = match second {
+        None => Verdict::Alone,
+        Some(other) => {
+            f.witness_host = other.host();
+            match other.certificate() {
+                Ok(c) => {
+                    mem.witness.theirs(&c);
+                    mem.witness.verdict()
+                }
+                Err(e) => Verdict::Waiting(format!("{} does not answer: {e}", other.host())),
+            }
+        }
+    };
+    (f.witness, f.witness_title, f.witness_detail) = match &verdict {
+        Verdict::Alone => (0, "One node".to_string(), "Only one node is being asked, so there is nothing to compare it with. Name a second node under Wallet → Which nodes to ask.".to_string()),
+        Verdict::Waiting(why) => (1, "Comparing…".to_string(), format!("Not comparable yet: {why}.")),
+        Verdict::Agree { height, exact } => (
+            2,
+            "2 nodes agree".to_string(),
+            format!(
+                "Both commit to the same order of blocks at height {}{}.",
+                view::int(*height),
+                if *exact { ", and the same height was seen on both with the same block" } else { "" }
+            ),
+        ),
+        Verdict::Disagree { height, ours, theirs } => (
+            3,
+            "Nodes DISAGREE".to_string(),
+            format!("At height {} this node says {} and the other says {}. One of them is on another history — do not trust either until you know which.", view::int(*height), view::short(ours, 10, 6), view::short(theirs, 10, 6)),
+        ),
+    };
+
+    f.sentence = view::sentence(rate, gap, f.peer_count as u64, miners.shielded_hps_pct, &cert.gate, cert.committee_size);
+    f.limits = view::limits(cert.committee_size, &cert.gate, producers.len(), &verdict, f.remote);
+
+    // An address the user asked about.
+    if let Some(addr) = shared.watch.lock().unwrap().take() {
+        let a = addr.trim().to_lowercase();
+        f.watched = Some(if a.len() != 64 || !a.bytes().all(|b| b.is_ascii_hexdigit()) {
+            (3, String::new(), "That is not a SIGIL address: it should be 64 characters, 0–9 and a–f.".into())
+        } else {
+            match node.balance(&a) {
+                Ok(b) => (2, view::sigil(b.balance, 4), format!("Held in the open by {} at height {}. Anything it holds shielded is not in this number, and cannot be.", view::short(&a, 8, 6), view::int(tip))),
+                Err(e) => (3, String::new(), format!("The node could not say: {e}")),
+            }
+        });
+    }
+    f
+}
+
+/// Keep asking and hand every frame to `show`, until the process ends.
+pub fn run(shared: Arc<Shared>, started: Instant, show: impl Fn(Frame) + Send + 'static) {
+    std::thread::Builder::new()
+        .name("glass-ask".into())
+        .spawn(move || {
+            let mut generation = u64::MAX;
+            let mut node = Client::new(PUBLIC_NODE);
+            let mut second: Option<Client> = None;
+            let mut mem = Memory::default();
+            loop {
+                let g = shared.generation.load(Ordering::Acquire);
+                if g != generation {
+                    generation = g;
+                    let cfg = shared.cfg.lock().unwrap().clone();
+                    let base = find_node(&cfg.endpoint);
+                    // With no second node named: cross-check a node of your own against the public one.
+                    let other = if !cfg.witness.trim().is_empty() {
+                        Some(cfg.witness.trim().trim_end_matches('/').to_string())
+                    } else if base != PUBLIC_NODE {
+                        Some(PUBLIC_NODE.to_string())
+                    } else {
+                        None
+                    };
+                    second = other.filter(|o| *o != base).map(|o| Client::new(&o));
+                    node = Client::new(&base);
+                    mem = Memory::default();
+                    *shared.pulse.lock().unwrap() = Default::default();
+                    events(shared.clone(), node.clone(), g);
+                }
+                show(round(&node, second.as_ref(), &mut mem, started, &shared));
+                // About 1.5 s between rounds; sooner when the user asked for something.
+                for _ in 0..15 {
+                    if shared.generation.load(Ordering::Acquire) != generation || shared.watch.lock().unwrap().is_some() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+            }
+        })
+        .expect("thread");
+}
+
+/// Follow the node's live events for as long as `generation` holds: every block's own
+/// arrival time feeds the heartbeat. A stream that ends is opened again.
+fn events(shared: Arc<Shared>, node: Client, generation: u64) {
+    let _ = std::thread::Builder::new().name("glass-events".into()).spawn(move || {
+        while shared.generation.load(Ordering::Acquire) == generation {
+            let _ = node.events(|ev| {
+                if ev.kind == "tip" && ev.ts_ms > 0 {
+                    let mut p = shared.pulse.lock().unwrap();
+                    // How far apart the clocks are: the smallest gap seen is the closest to the truth.
+                    let gap = now_ms() as i64 - ev.ts_ms as i64;
+                    if p.1 == 0 || gap.abs() < p.1.abs() {
+                        p.1 = gap;
+                    }
+                    p.0.tip(ev.height, ev.ts_ms);
+                }
+                shared.generation.load(Ordering::Acquire) == generation
+            });
+            std::thread::sleep(Duration::from_secs(2));
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_node_on_this_machine_is_not_someone_elses() {
+        assert!(!is_remote(OWN_NODE) && !is_remote(SIGIL_TOP) && !is_remote("http://localhost:18181"));
+        assert!(is_remote(PUBLIC_NODE) && is_remote("http://10.77.0.5:18181"));
+        assert_eq!(find_node(" https://example.org/ "), "https://example.org", "a named node is used as named");
+    }
+
+    #[test]
+    fn settings_survive_being_written_and_read() {
+        let c = Config { endpoint: "http://127.0.0.1:18181".into(), witness: PUBLIC_NODE.into(), watch: "ab".repeat(32), mask: true };
+        let back: Config = serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap();
+        assert_eq!(back, c);
+        assert_eq!(serde_json::from_str::<Config>("{}").unwrap(), Config::default(), "an old or empty file is fine");
+    }
+}

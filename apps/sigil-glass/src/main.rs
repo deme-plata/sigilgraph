@@ -1,0 +1,414 @@
+//! SIGIL Glass — a native window onto a SIGIL node.
+//!
+//! It looks, and only looks: the chain's height and seal, its heartbeat, supply,
+//! hashrate, the shielded pool, the peers — read from a node's `/v1` API. It holds no
+//! key and signs nothing; sending lives in the wallet.
+//!
+//!   sigil-glass                         open the window (finds a node by itself)
+//!   sigil-glass --endpoint URL          ask this node
+//!   sigil-glass --witness URL           cross-check against this second node
+//!   sigil-glass --page N                start on page N (1 Overview … 6 Wallet)
+//!   sigil-glass --install-shortcut      add SIGIL Glass to the desktop / app menu
+//!   sigil-glass --shot FILE [--wait S]  render one picture of the window and exit
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod api;
+mod feed;
+mod shortcut;
+mod view;
+
+use std::rc::Rc;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
+
+slint::include_modules!();
+
+fn arg(args: &[String], name: &str) -> Option<String> {
+    args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned()
+}
+
+fn model<T: Clone + 'static>(v: Vec<T>) -> ModelRc<T> {
+    ModelRc::from(Rc::new(VecModel::from(v)))
+}
+
+/// What Ctrl+K offers: (id, what it does, a hint). Ids 0–5 are the pages.
+const COMMANDS: &[(i32, &str, &str)] = &[
+    (0, "Go to Overview", "1"),
+    (1, "Go to Chain", "2"),
+    (2, "Go to Privacy", "3"),
+    (3, "Go to Network", "4"),
+    (4, "Go to Mining", "5"),
+    (5, "Go to Wallet", "6"),
+    (10, "Copy the tip height", ""),
+    (11, "Copy the order hash", ""),
+    (12, "Copy the sealed block's hash", ""),
+    (20, "Hide or show addresses", "M"),
+    (21, "Open the wallet", ""),
+    (22, "Add a desktop shortcut", ""),
+    (30, "Ask the node on this machine", "127.0.0.1:18181"),
+    (31, "Ask the public node", "sigilgraph.org"),
+];
+
+fn commands(query: &str) -> Vec<Command> {
+    let q = query.trim().to_lowercase();
+    COMMANDS
+        .iter()
+        .filter(|(_, label, hint)| q.split_whitespace().all(|w| label.to_lowercase().contains(w) || hint.to_lowercase().contains(w)))
+        .take(8)
+        .map(|&(id, label, hint)| Command { id, label: label.into(), hint: hint.into() })
+        .collect()
+}
+
+/// Put one round's answers on the window.
+fn show(ui: &App, f: feed::Frame, last_sealed: &std::cell::Cell<u64>, clock: Instant) {
+    let d = ui.global::<Feed>();
+    d.set_online(f.online);
+    d.set_endpoint(f.endpoint.into());
+    d.set_remote(f.remote);
+    d.set_problem(f.problem.into());
+    if !f.online {
+        return; // keep the last good numbers on screen; the sentence says what is wrong
+    }
+    if !f.network.is_empty() {
+        d.set_network(f.network.into());
+    }
+    d.set_height(f.height.into());
+    d.set_sealed_height(f.sealed_height.into());
+    d.set_gap(f.gap.into());
+    d.set_pace(f.pace.into());
+    d.set_sentence(f.sentence.into());
+    d.set_gate(f.gate.into());
+    d.set_committee(f.committee);
+    d.set_quorum(f.quorum);
+    d.set_votes(f.votes);
+    d.set_order_hash(f.order_hash.into());
+    d.set_spine_hash(f.spine_hash.into());
+    if f.sealed_n > last_sealed.get() {
+        last_sealed.set(f.sealed_n);
+        d.set_sealed_at(clock.elapsed().as_secs_f32());
+    }
+    let sealed = f.sealed_n;
+    d.set_cells(model(
+        f.cells
+            .into_iter()
+            .map(|c| CellRow {
+                col: c.col as i32,
+                lane: c.lane as i32,
+                height: view::int(c.height).into(),
+                hash: c.hash.into(),
+                producer: c.producer.into(),
+                blue: c.blue,
+                merges: c.merges as i32,
+                hue: c.hue,
+                sealed: c.height <= sealed,
+            })
+            .collect(),
+    ));
+    d.set_lanes(f.lanes);
+    d.set_producers(f.producers);
+    d.set_roots(model(f.roots.into_iter().map(|(name, value, empty)| RootRow { name: name.into(), value: value.into(), empty }).collect()));
+    if !f.supply.is_empty() {
+        d.set_supply(f.supply.into());
+        d.set_cap(f.cap.into());
+        d.set_minted(f.minted);
+        d.set_minted_pct(f.minted_pct.into());
+        d.set_supply_open(f.supply_open.into());
+        d.set_supply_shielded(f.supply_shielded.into());
+        d.set_pool_share(f.pool_share);
+        d.set_pool_share_pct(f.pool_share_pct.into());
+    }
+    d.set_hashrate(f.hashrate.into());
+    d.set_hashrate_unit(f.hashrate_unit.into());
+    d.set_hash_bars(model(f.hash_bars));
+    d.set_hash_low(f.hash_low.into());
+    d.set_hash_high(f.hash_high.into());
+    d.set_live_miners(f.live_miners);
+    d.set_shares(f.shares.into());
+    d.set_blocks_mined(f.blocks_mined.into());
+    d.set_rejects(f.rejects.into());
+    d.set_miners(model(
+        f.miners
+            .into_iter()
+            .map(|m| MinerRow { wallet: m.wallet.into(), rig: m.rig.into(), rate: m.rate.into(), unit: m.unit.into(), share: m.share, kind: m.kind.into(), shielded: m.shielded, seen: m.seen.into() })
+            .collect(),
+    ));
+    d.set_shielded(f.shielded);
+    d.set_shielded_pct(f.shielded_pct.into());
+    d.set_shield_keys(f.shield_keys.into());
+    d.set_notes_total(f.notes_total.into());
+    d.set_nullifiers(f.nullifiers.into());
+    d.set_locked(f.locked.into());
+    d.set_epochs(model(f.epochs.into_iter().map(|e| EpochRow { epoch: e.epoch, notes: e.notes.into(), fill: e.fill, anchor: e.anchor.into(), open: e.open }).collect()));
+    d.set_peers(model(
+        f.peers
+            .into_iter()
+            .map(|p| PeerRow { id: p.id.into(), place: p.place.into(), seen: p.seen.into(), fresh: p.fresh, height: p.height.into(), behind: p.behind.into(), progress: p.progress, angle: p.angle, orbit: p.orbit })
+            .collect(),
+    ));
+    d.set_peer_count(f.peer_count);
+    d.set_synced_peers(f.synced_peers);
+    d.set_mesh(f.mesh.into());
+    d.set_node_id(f.node_id.into());
+    d.set_witness(f.witness);
+    d.set_witness_title(f.witness_title.into());
+    d.set_witness_detail(f.witness_detail.into());
+    d.set_witness_host(f.witness_host.into());
+    d.set_limits(model(f.limits.into_iter().map(SharedString::from).collect()));
+    if let Some((state, balance, note)) = f.watched {
+        d.set_watch_state(state);
+        d.set_watch_balance(balance.into());
+        d.set_watch_note(note.into());
+    }
+}
+
+fn save_png(buf: &slint::SharedPixelBuffer<slint::Rgba8Pixel>, path: &str) -> Result<(), String> {
+    let file = std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| e.to_string())?);
+    let mut enc = png::Encoder::new(file, buf.width(), buf.height());
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header().map_err(|e| e.to_string())?.write_image_data(buf.as_bytes()).map_err(|e| e.to_string())
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--install-shortcut") {
+        match shortcut::install() {
+            Ok(made) => println!("{made}"),
+            Err(e) => {
+                eprintln!("could not add the shortcut: {e}");
+                std::process::exit(1);
+            }
+        }
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("SIGIL Glass {} — a window onto a SIGIL node\n\n  sigil-glass [--endpoint URL] [--witness URL] [--page 1-6]\n  sigil-glass --install-shortcut\n  sigil-glass --shot FILE [--wait SECONDS]", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+
+    let ui = App::new()?;
+    let clock = Instant::now();
+    let shared = Arc::new(feed::Shared::default());
+    {
+        let mut cfg = feed::Config::load();
+        if let Some(e) = arg(&args, "--endpoint").or_else(|| std::env::var("SIGIL_GLASS_NODE").ok()) {
+            cfg.endpoint = e;
+        }
+        if let Some(w) = arg(&args, "--witness") {
+            cfg.witness = w;
+        }
+        let d = ui.global::<Feed>();
+        d.set_version(env!("CARGO_PKG_VERSION").into());
+        d.set_mask(cfg.mask);
+        d.set_watch_address(cfg.watch.clone().into());
+        d.set_commands(model(commands("")));
+        *shared.cfg.lock().unwrap() = cfg;
+        shared.generation.store(1, Ordering::Release);
+    }
+    if let Some(p) = arg(&args, "--page").and_then(|p| p.parse::<i32>().ok()) {
+        ui.set_page((p - 1).clamp(0, 5));
+    }
+
+    let toast = {
+        let weak = ui.as_weak();
+        move |text: &str| {
+            if let Some(ui) = weak.upgrade() {
+                let d = ui.global::<Feed>();
+                d.set_toast(text.into());
+                d.set_toast_at(clock.elapsed().as_secs_f32());
+            }
+        }
+    };
+
+    // The asking happens on other threads; each round lands here as one frame.
+    {
+        let weak = ui.as_weak();
+        feed::run(shared.clone(), clock, move |frame| {
+            let weak = weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                thread_local!(static LAST_SEALED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
+                if let Some(ui) = weak.upgrade() {
+                    LAST_SEALED.with(|last| show(&ui, frame, last, clock));
+                }
+            });
+        });
+    }
+
+    // The clock everything that moves reads, and the heartbeat four times a second.
+    let ticker = slint::Timer::default();
+    {
+        let (weak, shared) = (ui.as_weak(), shared.clone());
+        let mut n = 0u32;
+        ticker.start(slint::TimerMode::Repeated, Duration::from_millis(33), move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let d = ui.global::<Feed>();
+            d.set_now(clock.elapsed().as_secs_f32());
+            n += 1;
+            if n % 8 == 0 {
+                let p = shared.pulse.lock().unwrap();
+                let node_now = (feed::now_ms() as i64 - p.1).max(0) as u64;
+                d.set_beats(model(p.0.beats(node_now)));
+            }
+        });
+    }
+
+    let d = ui.global::<Feed>();
+    {
+        let (weak, toast) = (ui.as_weak(), toast.clone());
+        d.on_copy(move |s| {
+            if let Some(ui) = weak.upgrade() {
+                ui.invoke_to_clipboard(s);
+                ui.invoke_focus_keys();
+                toast("Copied");
+            }
+        });
+    }
+    {
+        let (weak, shared) = (ui.as_weak(), shared.clone());
+        d.on_watch(move |addr| {
+            let addr = addr.trim().to_string();
+            if addr.is_empty() {
+                return;
+            }
+            if let Some(ui) = weak.upgrade() {
+                let d = ui.global::<Feed>();
+                d.set_watch_state(1);
+                d.set_watch_note("Asking the node…".into());
+            }
+            let mut cfg = shared.cfg.lock().unwrap();
+            cfg.watch = addr.clone();
+            cfg.save();
+            *shared.watch.lock().unwrap() = Some(addr);
+        });
+    }
+    let point_at = {
+        let (shared, toast) = (shared.clone(), toast.clone());
+        move |endpoint: Option<String>, witness: Option<String>| {
+            let mut cfg = shared.cfg.lock().unwrap();
+            if let Some(e) = endpoint {
+                cfg.endpoint = e.trim().to_string();
+                // A host as it is shown ("127.0.0.1:18181") is a node on plain http.
+                if !cfg.endpoint.is_empty() && !cfg.endpoint.contains("://") {
+                    cfg.endpoint = format!("http://{}", cfg.endpoint);
+                }
+            }
+            if let Some(w) = witness {
+                cfg.witness = w.trim().to_string();
+                if !cfg.witness.is_empty() && !cfg.witness.contains("://") {
+                    cfg.witness = format!("https://{}", cfg.witness);
+                }
+            }
+            cfg.save();
+            shared.generation.fetch_add(1, Ordering::AcqRel);
+            toast("Asking there now");
+        }
+    };
+    {
+        let p = point_at.clone();
+        d.on_set_endpoint(move |e| p(Some(e.to_string()), None));
+        let p = point_at.clone();
+        d.on_set_witness(move |w| p(None, Some(w.to_string())));
+    }
+    let open_wallet = {
+        let toast = toast.clone();
+        move || {
+            // The wallet on this machine when sigil-top is running, else the public one.
+            let local = api::Client::new(feed::SIGIL_TOP).health().is_ok();
+            let url = if local { "http://localhost:9800/" } else { "https://sigilgraph.org/" };
+            match shortcut::open_in_browser(url) {
+                Ok(()) => toast(if local { "Opening the wallet on this machine" } else { "Opening the wallet at sigilgraph.org" }),
+                Err(e) => toast(&format!("Could not open a browser: {e}")),
+            }
+        }
+    };
+    let add_shortcut = {
+        let toast = toast.clone();
+        move || match shortcut::install() {
+            Ok(made) => toast(&made),
+            Err(e) => toast(&format!("Could not add the shortcut: {e}")),
+        }
+    };
+    d.on_open_wallet(open_wallet.clone());
+    d.on_add_shortcut(add_shortcut.clone());
+    {
+        let weak = ui.as_weak();
+        d.on_palette_query(move |q| {
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<Feed>().set_commands(model(commands(&q)));
+            }
+        });
+    }
+    {
+        let (weak, shared, toast) = (ui.as_weak(), shared.clone(), toast.clone());
+        d.on_palette_run(move |id| {
+            let Some(ui) = weak.upgrade() else { return };
+            let latest = shared.latest.lock().unwrap().clone();
+            let copy = |s: String| {
+                ui.invoke_to_clipboard(s.into());
+                toast("Copied");
+            };
+            match id {
+                0..=5 => ui.set_page(id),
+                10 => copy(latest.height.to_string()),
+                11 => copy(latest.order_hash),
+                12 => copy(latest.spine_hash),
+                20 => {
+                    let d = ui.global::<Feed>();
+                    d.set_mask(!d.get_mask());
+                }
+                21 => open_wallet(),
+                22 => add_shortcut(),
+                30 => point_at(Some(feed::OWN_NODE.into()), None),
+                31 => point_at(Some(feed::PUBLIC_NODE.into()), None),
+                _ => {}
+            }
+        });
+    }
+
+    // One picture of the window, for looking at it without a screen.
+    if let Some(out) = arg(&args, "--shot") {
+        let wait = arg(&args, "--wait").and_then(|w| w.parse::<f64>().ok()).unwrap_or(6.0);
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(Duration::from_secs_f64(wait), move || {
+            if let Some(ui) = weak.upgrade() {
+                match ui.window().take_snapshot().map_err(|e| e.to_string()).and_then(|b| save_png(&b, &out)) {
+                    Ok(()) => eprintln!("picture written to {out}"),
+                    Err(e) => eprintln!("no picture: {e}"),
+                }
+            }
+            let _ = slint::quit_event_loop();
+        });
+    }
+
+    ui.invoke_focus_keys();
+    ui.run()?;
+
+    // Remember how the window was left.
+    let mut cfg = shared.cfg.lock().unwrap();
+    cfg.mask = ui.global::<Feed>().get_mask();
+    cfg.save();
+    let _ = ui.global::<Feed>().get_cells().row_count(); // keeps `Model` in use on every platform
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_palette_finds_things_by_a_few_letters() {
+        assert_eq!(commands("").len(), 8, "the first eight when nothing is typed");
+        let labels = |q: &str| commands(q).into_iter().map(|c| c.label.to_string()).collect::<Vec<_>>();
+        assert_eq!(labels("priv"), ["Go to Privacy"]);
+        assert_eq!(labels("copy hash"), ["Copy the order hash", "Copy the sealed block's hash"]);
+        assert_eq!(labels("sigilgraph"), ["Ask the public node"], "found by its hint too");
+        assert_eq!(labels("HIDE"), ["Hide or show addresses"]);
+        assert!(labels("zzz").is_empty());
+        let mut ids: Vec<i32> = COMMANDS.iter().map(|c| c.0).collect();
+        ids.dedup();
+        assert_eq!(ids.len(), COMMANDS.len(), "no id twice");
+    }
+}

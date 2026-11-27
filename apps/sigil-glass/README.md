@@ -1,0 +1,81 @@
+# SIGIL Glass
+
+A native window onto a SIGIL node, written in Rust with [Slint](https://slint.dev).
+
+It looks, and only looks. It reads a node's `/v1` API and shows the chain's height and
+seal, its heartbeat, supply, hashrate, the shielded pool and the peers. It holds no key
+and signs nothing: sending, shielding and swapping stay in the SIGIL wallet.
+
+## Run it
+
+```
+sigil-glass                         open the window; it finds a node by itself
+sigil-glass --endpoint URL          ask this node
+sigil-glass --witness URL           cross-check against this second node
+sigil-glass --page N                start on page N (1 Overview … 6 Wallet)
+sigil-glass --install-shortcut      add SIGIL Glass to the desktop / app menu
+sigil-glass --shot FILE [--wait S]  render one picture of the window and exit
+```
+
+With no `--endpoint` it asks, in this order, the first that answers: a node on this
+machine (`127.0.0.1:18181`), sigil-top's own server (`127.0.0.1:9800`), then the public
+node (`https://sigilgraph.org`). `SIGIL_GLASS_NODE` sets it too. The choice made in the
+window is remembered in `~/.config/sigil-glass/config.json` (`%APPDATA%\sigil-glass` on
+Windows).
+
+From sigil-top's dashboard, the `X` key starts it (sigil-top looks for `sigil-glass`
+named by `SIGIL_GLASS_BIN`, beside itself, in `~/.sigil-top/bin`, then on the `PATH`).
+
+Keys in the window: `1`–`6` pages, `M` hide addresses (for sharing your screen),
+`Ctrl+K` go anywhere or do anything by typing a few letters.
+
+## What it shows that is worth knowing
+
+- **Second witness.** It asks two nodes and compares what they certify. A node's
+  `order_hash` commits to the order of all blocks, so two honest nodes show the same one
+  although they are never asked at the same height. A difference only counts when it
+  persists; two different blocks at the very same height count at once. If both nodes
+  follow the same producer, agreement shows they are in sync, not that they are
+  independent — the window says so.
+- **Supply, counted whole.** The node's `/v1/supply` is only the SIGIL held in the open.
+  What sits in the shielded pool comes on top, and the 21M cap is on the two together
+  (`sigil-state/src/shielded.rs`). The window shows the total and the split.
+- **Heartbeat.** Every block's own arrival time, from the node's event stream
+  (`/v1/events`), not a number averaged over a poll.
+- **What is true, and what is not yet.** One signer, one producer, one node asked: the
+  limits are on the first page, in plain words.
+
+## Build
+
+It is its own Cargo workspace on purpose: Slint brings a few hundred crates, and they
+must not land in SIGIL's `Cargo.lock`.
+
+```
+cd apps/sigil-glass
+CARGO_TARGET_DIR=/home/storage/sigil-glass-target <full path>/fluxc build --release
+CARGO_TARGET_DIR=/home/storage/sigil-glass-target <full path>/fluxc build --release --target x86_64-pc-windows-gnu
+<full path>/fluxc test
+```
+
+Two renderers are compiled in: OpenGL (femtovg), which draws the glows, and Slint's
+software renderer as the fallback. `SLINT_BACKEND=winit-software` forces the fallback.
+
+To look at it on a machine without a screen:
+
+```
+xvfb-run -a -s "-screen 0 1400x900x24" env LIBGL_ALWAYS_SOFTWARE=1 \
+  sigil-glass --endpoint http://127.0.0.1:18181 --page 1 --shot /tmp/overview.png
+```
+
+## Tests
+
+`tests/fixtures/*.json` are the live g3 node's answers of 2026-11-27, byte for byte; the
+tests parse them and check everything the window derives from them (numbers, the layout
+of the chain, the heartbeat, the comparison of two nodes).
+
+## Fonts
+
+`ui/fonts` holds Lato (SIL Open Font License 1.1) and DejaVu Sans Mono (Bitstream Vera
+licence, with the DejaVu changes in the public domain). Both licences allow embedding
+and redistribution; their texts are in `ui/fonts/LICENSES.md`. SIGIL's own typeface is
+JetBrains Mono; it was not on the build machine, so it is not used here yet.

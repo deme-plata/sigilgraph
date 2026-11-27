@@ -72,7 +72,7 @@ DASHBOARD
       --feed URL                    live block feed the dashboard syncs from
   -h, --help                        this text
 
-  In the TUI: [M]ine  [F]ull  [V]erify  [Y]resync  [U]pdate  [L]ogin  [T]stats  [Q]uit
+  In the TUI: [M]ine  [X] glass (the native window)  [F]ull  [V]erify  [Y]resync  [U]pdate  [L]ogin  [T]stats  [Q]uit
 
 CHAIN — download and verify
   full-sync                         download AND verify genesis→tip, then exit 0 once the

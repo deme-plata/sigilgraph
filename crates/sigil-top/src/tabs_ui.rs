@@ -768,6 +768,7 @@ pub(crate) fn render_footer(app: &App, width: u16) -> Paragraph<'static> {
     kb.extend(keys("[V]", "erify", C_GREEN));
     kb.extend(keys("[Y]", "esync", C_CYAN));
     kb.extend(keys("[W]", "allet", C_CYAN));
+    kb.extend(keys("[X]", " glass", C_VBRIGHT));
     kb.extend(keys("[T]", "stats", C_CYAN));
     kb.extend(keys("[B]", "activity", C_CYAN));
     kb.extend(keys("[U]", "pdate", C_VBRIGHT));

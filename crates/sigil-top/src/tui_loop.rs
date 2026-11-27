@@ -439,6 +439,7 @@ pub(crate) fn run_tui(cfg: Config) -> std::io::Result<()> {
             // v0.10.5: drain any completed async refresh (never blocks).
             app.poll_refresh();
             if let Some(ui) = app.payout_ui.as_mut() { ui.poll(Instant::now()); }
+            crate::glass_launch::tick(&mut app);
             // v0.27 CRASH-PROOF: a panic inside rendering (bad slice, unwrap on odd data, etc.)
             // used to unwind out of run_tui and EXIT the app ("crashes after 20s"). Catch it —
             // the panic hook logs [PANIC] with file:line — re-init the terminal and keep running;
@@ -461,6 +462,8 @@ pub(crate) fn run_tui(cfg: Config) -> std::io::Result<()> {
                     frame_panicked = true;
                     log_line("[render] frame panicked — caught".into());
                 }
+                // [X]: the SIGIL Glass launch animation plays over whatever the frame shows.
+                if let Some(g) = &app.glass { crate::glass_launch::draw(f, g); }
                 // v0.33 GLOBAL ASCII pass: on Windows (or SIGIL_ASCII=1) rewrite any remaining
                 // wide/emoji cell symbol to width-1 ASCII. Done on the buffer AFTER layout but
                 // BEFORE flush: ratatui already reserved 2 cells for a wide glyph, so emitting a
@@ -515,7 +518,8 @@ pub(crate) fn run_tui(cfg: Config) -> std::io::Result<()> {
             let animating = app.splash_until.map(|u| Instant::now() < u).unwrap_or(false)
                 || app.refresh_inflight
                 || app.mining
-                || app.rune_active();   // LANE-B v0.50: smooth the rune band's draw-on/fade
+                || app.rune_active()    // LANE-B v0.50: smooth the rune band's draw-on/fade
+                || app.glass.is_some(); // [X]: the launch animation
             // v0.40: 33ms full redraws are cheap on a modern terminal but heavy on the
             // legacy CP437 conhost — halve the animating cadence on Windows so the
             // console host never becomes a load source itself.
@@ -747,6 +751,7 @@ pub(crate) fn run_tui(cfg: Config) -> std::io::Result<()> {
                                 });
                                 app.update_rx = Some(rx);
                             }
+                            KeyCode::Char('x') | KeyCode::Char('X') => { crate::glass_launch::press(&mut app); }
                             KeyCode::Char('w') | KeyCode::Char('W') => {
                                 // [W] is the node-local wallet: bring up the embedded server
                                 // first, then open its compiled-in UI. Keep this URL exact so

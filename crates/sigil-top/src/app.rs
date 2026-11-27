@@ -162,6 +162,8 @@ pub(crate) struct App {
     /// The wallet the RUNNING miner credits — what the Mining tab shows, so the screen can never name a wallet
     /// other than the one being mined to.
     pub(crate) mine_active_wallet: Option<String>,
+    /// [X] the SIGIL Glass launch animation, while it plays.
+    pub(crate) glass: Option<crate::glass_launch::Launch>,
 }
 
 impl App {
@@ -265,6 +267,7 @@ impl App {
               web_ai_idx: None,
               netmap_overview: false,
               mine_active_wallet: None,
+              glass: None,
         }
     }
 

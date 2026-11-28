@@ -24,7 +24,11 @@ window is remembered in `~/.config/sigil-glass/config.json` (`%APPDATA%\sigil-gl
 Windows).
 
 From sigil-top's dashboard, the `X` key starts it (sigil-top looks for `sigil-glass`
-named by `SIGIL_GLASS_BIN`, beside itself, in `~/.sigil-top/bin`, then on the `PATH`).
+named by `SIGIL_GLASS_BIN`, beside itself, in `~/.sigil-top/bin`, then on the `PATH`). If it
+is nowhere, sigil-top fetches it once into `~/.sigil-top/bin` from the release channel:
+the signed manifest names it (`glass-linux-x64`, `glass-windows-x64`) with its BLAKE3,
+and the bytes are checked against that before they are written. A fetched copy is not
+updated afterwards; delete it and press `X` to get the current one.
 
 Keys in the window: `1`–`6` pages, `M` hide addresses (for sharing your screen),
 `Ctrl+K` go anywhere or do anything by typing a few letters.

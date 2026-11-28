@@ -65,7 +65,7 @@ pub(crate) fn maybe_auto_update(argv: &[String]) -> Option<String> {
 
 /// Download candidates, best first: the manifest's own base (rebased by filename onto `active`), then every
 /// other base, then the manifest's absolute URL. Duplicates are dropped. Pure, so the ordering is pinned.
-fn candidate_urls(manifest_url: &str, active: usize, bases: &[&str]) -> Vec<String> {
+pub(crate) fn candidate_urls(manifest_url: &str, active: usize, bases: &[&str]) -> Vec<String> {
     let name = manifest_url.rsplit('/').next().unwrap_or("");
     let mut out: Vec<String> = Vec::new();
     let mut push = |u: String| { if !u.is_empty() && !out.contains(&u) { out.push(u); } };
@@ -80,7 +80,7 @@ fn candidate_urls(manifest_url: &str, active: usize, bases: &[&str]) -> Vec<Stri
 /// The gate between "bytes arrived" and "bytes get written next to the running binary". The BLAKE3 hash MUST be
 /// present and well-formed: it used to be `if !t.blake3_hex.is_empty()`, so a manifest without one (an old or
 /// legacy-shaped signed manifest replayed by a download base) skipped verification entirely.
-fn verify_download(bytes: &[u8], t: &Target) -> Result<(), String> {
+pub(crate) fn verify_download(bytes: &[u8], t: &Target) -> Result<(), String> {
     let want = t.blake3_hex.trim();
     if want.len() != 64 || !want.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err("manifest carries no valid BLAKE3 for this build — refusing to install unverified bytes".into());

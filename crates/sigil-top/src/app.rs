@@ -164,6 +164,8 @@ pub(crate) struct App {
     pub(crate) mine_active_wallet: Option<String>,
     /// [X] the SIGIL Glass launch animation, while it plays.
     pub(crate) glass: Option<crate::glass_launch::Launch>,
+    /// [X] on an install without SIGIL Glass: the one-time fetch of it, while it runs.
+    pub(crate) glass_fetch: Option<std::sync::mpsc::Receiver<Result<std::path::PathBuf, String>>>,
 }
 
 impl App {
@@ -268,6 +270,7 @@ impl App {
               netmap_overview: false,
               mine_active_wallet: None,
               glass: None,
+              glass_fetch: None,
         }
     }
 

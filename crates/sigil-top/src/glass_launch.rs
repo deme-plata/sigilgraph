@@ -6,8 +6,11 @@
 //! (`scene`), so it is tested without a terminal; `draw` only paints what `scene` says.
 //!
 //! SIGIL Glass is a separate program, found next to `sigil-top` (see `candidates`). When
-//! it is not there, the key says so and nothing is animated: no promise of a window that
-//! will not come.
+//! it is not there, the key fetches it once from the release channel into `~/.sigil-top/bin`
+//! — named in the SIGNED manifest, checked against its BLAKE3 there before it is written,
+//! by the same code that checks a sigil-top update — and then opens it. When that cannot
+//! be done the key says why and nothing is animated: no promise of a window that will not
+//! come.
 
 use super::*;
 use std::path::{Path, PathBuf};
@@ -61,6 +64,69 @@ pub(crate) fn find_binary() -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// The manifest key of the SIGIL Glass build for this machine, if one is built for it.
+fn glass_target() -> Option<&'static str> {
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        Some("glass-linux-x64")
+    } else if cfg!(all(windows, target_arch = "x86_64")) {
+        Some("glass-windows-x64")
+    } else {
+        None
+    }
+}
+
+/// sigil-top's own folder for programs it fetched (one of the places `candidates` looks).
+fn own_bin_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(|h| PathBuf::from(h).join(".sigil-top").join("bin"))
+}
+
+/// This machine's SIGIL Glass, as the release manifest names it. Pure.
+fn pick(rel: &Release, key: Option<&str>) -> Result<Target, String> {
+    let key = key.ok_or("there is no SIGIL Glass build for this kind of machine")?;
+    let t = rel
+        .targets
+        .get(key)
+        .filter(|t| !t.url.is_empty())
+        .ok_or_else(|| format!("release v{} does not carry SIGIL Glass ({key})", rel.version))?;
+    Ok(Target { url: t.url.clone(), blake3_hex: t.blake3_hex.clone(), size_bytes: t.size_bytes })
+}
+
+/// Write the (already verified) program into `dir` under its name: to a file beside it
+/// first, then renamed over it, so a half-written program is never the one that is found.
+fn install(dir: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let dest = dir.join(program_name());
+    let part = dir.join(format!("{}.part", program_name()));
+    std::fs::write(&part, bytes).map_err(|e| format!("{}: {e}", part.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&part, std::fs::Permissions::from_mode(0o755)).map_err(|e| format!("{}: {e}", part.display()))?;
+    }
+    std::fs::rename(&part, &dest).map_err(|e| {
+        let _ = std::fs::remove_file(&part);
+        format!("{}: {e}", dest.display())
+    })?;
+    Ok(dest)
+}
+
+/// Fetch SIGIL Glass from the release channel and install it. The manifest's signature is
+/// checked by `fetch_latest`; the program's bytes are checked against the manifest's
+/// BLAKE3 by `verify_download` before anything is written. Runs on its own thread.
+fn fetch_and_install(dir: &Path) -> Result<PathBuf, String> {
+    let rel = fetch_latest().map_err(|e| format!("the release channel did not answer: {e}"))?;
+    let t = pick(&rel, glass_target())?;
+    let active = ACTIVE_BASE.load(std::sync::atomic::Ordering::Relaxed);
+    let mut last = String::from("no download attempted");
+    for url in crate::self_update::candidate_urls(&t.url, active, CHANNEL_BASES) {
+        match fetch_binary_reqwest(&url).and_then(|b| crate::self_update::verify_download(&b, &t).map(|_| b)) {
+            Ok(bytes) => return install(dir, &bytes),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
 /// Start the window as a program of its own: it outlives this terminal, and nothing it
 /// prints lands on the dashboard.
 fn spawn(bin: &Path, endpoint: &str) -> Result<(), String> {
@@ -82,7 +148,7 @@ fn spawn(bin: &Path, endpoint: &str) -> Result<(), String> {
 
 /// The [X] key.
 pub(crate) fn press(app: &mut App) {
-    if app.glass.is_some() {
+    if app.glass.is_some() || app.glass_fetch.is_some() {
         return;
     }
     if is_headless() {
@@ -93,7 +159,23 @@ pub(crate) fn press(app: &mut App) {
     match find_binary() {
         Some(bin) => app.glass = Some(Launch { started: Instant::now(), bin, endpoint: crate::top_core::money_node_url(), spawned: false }),
         None => {
-            app.toast = format!("✗ SIGIL Glass is not installed: no {} beside sigil-top (or set SIGIL_GLASS_BIN)", program_name()).into();
+            // Not on this machine yet: fetch it once, on a thread of its own; `tick` opens it when it is here.
+            let Some(dir) = own_bin_dir() else {
+                app.toast = "✗ SIGIL Glass is not installed, and there is no home folder to fetch it into (or set SIGIL_GLASS_BIN)".into();
+                app.toast_sticky = true;
+                return;
+            };
+            let (tx, rx) = std::sync::mpsc::channel();
+            let started = thread::Builder::new().name("sigil-glass-fetch".into()).spawn(move || {
+                let _ = tx.send(fetch_and_install(&dir));
+            });
+            if started.is_err() {
+                app.toast = "✗ SIGIL Glass could not be fetched — no thread to do it on".into();
+                app.toast_sticky = true;
+                return;
+            }
+            app.glass_fetch = Some(rx);
+            app.toast = "◆ fetching SIGIL Glass — once, about 25 MB, checked against the signed release…".into();
             app.toast_sticky = true;
         }
     }
@@ -102,6 +184,28 @@ pub(crate) fn press(app: &mut App) {
 /// Once per turn of the loop: start the program when the animation gets there, and end
 /// the animation when it is over.
 pub(crate) fn tick(app: &mut App) {
+    // A fetch started by [X]: when it is done, open what it brought, or say why it brought nothing.
+    if let Some(got) = app.glass_fetch.as_ref().map(|rx| rx.try_recv()) {
+        use std::sync::mpsc::TryRecvError;
+        match got {
+            Ok(Ok(bin)) => {
+                app.glass_fetch = None;
+                app.toast_sticky = false;
+                app.glass = Some(Launch { started: Instant::now(), bin, endpoint: crate::top_core::money_node_url(), spawned: false });
+            }
+            Ok(Err(e)) => {
+                app.glass_fetch = None;
+                app.toast = format!("✗ SIGIL Glass could not be fetched — {e}").into();
+                app.toast_sticky = true;
+            }
+            Err(TryRecvError::Empty) => {}
+            Err(TryRecvError::Disconnected) => {
+                app.glass_fetch = None;
+                app.toast = "✗ SIGIL Glass could not be fetched — the fetch stopped without an answer".into();
+                app.toast_sticky = true;
+            }
+        }
+    }
     let Some(g) = app.glass.as_mut() else { return };
     let t = g.progress();
     if t >= SPAWN_AT && !g.spawned {
@@ -340,6 +444,50 @@ mod tests {
             "the operator's choice, beside sigil-top, sigil-top's own folder, then PATH"
         );
         assert!(candidates(None, None, None, None).is_empty());
+    }
+
+    #[test]
+    fn glass_is_taken_from_the_manifest_for_this_machine_or_refused() {
+        let j = r#"{"version":"10.9.0","targets":{
+            "linux-x64":       {"url":"https://x/sigil-top-v10.9.0-linux-x64","blake3_hex":"aa","size_bytes":1},
+            "glass-linux-x64": {"url":"https://x/sigil-glass-v10.9.0-linux-x64","proof_url":"https://x/p","blake3_hex":"bb","size_bytes":7}}}"#;
+        let rel: Release = serde_json::from_str(j).unwrap();
+        let t = pick(&rel, Some("glass-linux-x64")).unwrap();
+        assert_eq!((t.url.as_str(), t.blake3_hex.as_str(), t.size_bytes), ("https://x/sigil-glass-v10.9.0-linux-x64", "bb", 7));
+        // A release without it, and a machine nothing is built for: said, never guessed.
+        assert!(pick(&rel, Some("glass-windows-x64")).err().unwrap().contains("does not carry SIGIL Glass"));
+        assert!(pick(&rel, None).err().unwrap().contains("no SIGIL Glass build"));
+        // sigil-top's own entry is never mistaken for it.
+        assert_ne!(t.url, rel.targets["linux-x64"].url);
+        // What is fetched passes the same gate as an update: the manifest's hash and size, or nothing is written.
+        let bytes = b"glass";
+        let named = Target { url: "u".into(), blake3_hex: blake3::hash(bytes).to_hex().to_string(), size_bytes: 5 };
+        assert!(crate::self_update::verify_download(bytes, &named).is_ok());
+        assert!(crate::self_update::verify_download(b"glasz", &named).is_err(), "other bytes");
+        assert!(crate::self_update::verify_download(b"glass!", &named).is_err(), "other size");
+        assert!(crate::self_update::verify_download(bytes, &Target { url: "u".into(), blake3_hex: String::new(), size_bytes: 5 }).is_err(), "no hash named");
+    }
+
+    #[test]
+    fn the_fetched_program_lands_whole_under_its_name() {
+        let dir = std::env::temp_dir().join(format!("sigil-glass-install-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bin = dir.join(".sigil-top").join("bin");
+        let got = install(&bin, b"abc").unwrap();
+        assert_eq!(got, bin.join(program_name()));
+        assert_eq!(std::fs::read(&got).unwrap(), b"abc");
+        assert!(!bin.join(format!("{}.part", program_name())).exists(), "nothing half-written is left");
+        // A second fetch replaces the first.
+        install(&bin, b"abcd").unwrap();
+        assert_eq!(std::fs::read(&got).unwrap(), b"abcd");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&got).unwrap().permissions().mode() & 0o111, 0o111, "it can be run");
+        }
+        // And it is where [X] looks.
+        assert_eq!(candidates(None, None, Some(dir.clone()), None), vec![got.clone()], "with `dir` as the home folder");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

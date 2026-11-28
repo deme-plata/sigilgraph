@@ -6,6 +6,8 @@
 # Steps (each fails LOUD; the sign-manifest step can never be skipped):
 #   1. bump crates/sigil-top/Cargo.toml to the new version
 #   2. build linux-x64 + windows-x64 (release, via fluxc — never raw cargo)
+#      + SIGIL Glass, the window [X] opens (scripts/release-sigil-glass.sh; SIGIL_RELEASE_GLASS=0 skips it).
+#      It is signed, published and named in the manifest by the same steps as sigil-top itself.
 #   3. sign-artifact both (require-both SQIsign-L5 + Ed25519) + verify-proof
 #   4. publish binaries + .proof + source tarball to dist-fluxapp/downloads
 #   5. write sigil-top-latest.json manifest, then scripts/sign-manifest.sh it
@@ -170,6 +172,20 @@ wait "$LPID" || { echo "✗ linux build failed:"; tail -25 "$LLOG"; exit 1; }
 wait "$WPID" || { echo "✗ windows build failed:"; tail -25 "$WLOG"; exit 1; }
 if [ "$WANT_ARM" = 1 ]; then wait "$APID" || { echo "✗ arm64 build failed:"; tail -25 "$ALOG"; exit 1; }; fi
 echo "  build wall clock: $((SECONDS-T_BUILD))s (serial baseline v7.1.9/v7.1.10: ~200s)"
+# ── SIGIL Glass (2026-11-28): the native window sigil-top opens with [X]. Built AFTER sigil-top's
+# legs, one target at a time (each is an LTO link of its own). sigil-top fetches it on the first [X]
+# from the `glass-*` keys of the signed manifest, so a release without this leg leaves [X] saying
+# "this release does not carry SIGIL Glass" — said here, and never silently.
+WANT_GLASS=0
+if [ "${SIGIL_RELEASE_GLASS:-1}" != "0" ] && [ -d apps/sigil-glass ]; then
+  WANT_GLASS=1
+  T_GLASS=$SECONDS
+  GLASS_LOG_PREFIX="$LOGP-build-glass" SIGIL_RELEASE_REPO="$(pwd)" FLUXC="$FLUXC" bash scripts/release-sigil-glass.sh build \
+    || { echo "✗ sigil-glass build failed — nothing signed or published (SIGIL_RELEASE_GLASS=0 releases without it)"; exit 1; }
+  echo "  sigil-glass wall clock: $((SECONDS-T_GLASS))s"
+else
+  echo "  ! sigil-glass leg SKIPPED ($([ -d apps/sigil-glass ] && echo SIGIL_RELEASE_GLASS=0 || echo "no apps/sigil-glass")) — manifest will have no glass-* keys"
+fi
 if [ "$BUILD_ONLY" = "1" ]; then
   echo "✓ BUILD ONLY — caches warm for $(pwd); nothing signed, published or committed"
   exit 0
@@ -209,12 +225,21 @@ S="/home/orobit/tmp/sigil-v${VER}-release"; rm -rf "$S"; mkdir -p "$S"
 cp "$LBIN" "$S/sigil-top-v${VER}-linux-x64"
 cp "$WBIN" "$S/sigil-top-v${VER}-windows-x64.exe"
 [ "$WANT_ARM" = 1 ] && cp "$ABIN" "$S/sigil-top-v${VER}-linux-arm64"
+# SIGIL Glass rides the same stage folder; its sources join the source archive the proofs name.
+GLASS_NAMES=(); GLASS_SRC=()
+if [ "$WANT_GLASS" = 1 ]; then
+  SIGIL_RELEASE_REPO="$(pwd)" bash scripts/release-sigil-glass.sh stage "$VER" "$S"
+  mapfile -t GLASS_NAMES < <(bash scripts/release-sigil-glass.sh names "$VER")
+  [ "${#GLASS_NAMES[@]}" = 2 ] || { echo "✗ expected 2 sigil-glass artifacts, got ${#GLASS_NAMES[@]}"; exit 1; }
+  GLASS_SRC=(apps/sigil-glass/src apps/sigil-glass/ui apps/sigil-glass/build.rs apps/sigil-glass/Cargo.toml apps/sigil-glass/Cargo.lock apps/sigil-glass/README.md)
+fi
 tar --sort=name --mtime='2026-01-01 00:00:00' --owner=0 --group=0 --numeric-owner \
     -czf "$S/sigil-top-v${VER}-src.tar.gz" \
     -C crates sigil-top/src sigil-top/Cargo.toml \
     -C .. gui/sigil-wallet-tron-embedded.html gui/sigil-wallet-codex.css \
     gui/enter-sigil.html gui/sigil-explorer.html gui/vite-engine-embedded.html \
-    gui/sigil-exchange.js gui/sigil-metamask.js gui/wsigil-market.js gui/sigil-send.js gui/sigil-address-book.js
+    gui/sigil-exchange.js gui/sigil-metamask.js gui/wsigil-market.js gui/sigil-send.js gui/sigil-address-book.js \
+    ${GLASS_SRC[@]+"${GLASS_SRC[@]}"}
 # BUILDER KEY 2 (2026-10-23): the proofs are signed with /root/.config/sigil/builder-key-v2.json, not
 # ~/.flux-agent-key.json (key 1: SQIsign 5da2d3b6… / Ed25519 36ae1e64…, on Epsilon during the 2026-09-23
 # compromise; other lanes' fluxc builds still use that file, so it is not overwritten). `verify-proof`
@@ -236,8 +261,11 @@ json.dump({
 }, open(sys.argv[2], "w"), ensure_ascii=False, indent=2)
 PY
 BKB3=$(b3sum --no-names "$S/sigil-builder-keys.json")
-for t in "${TARGETS[@]}"; do
-  f="$S/sigil-top-v${VER}-${t}"
+# One list of FILE NAMES is signed: sigil-top's targets, then SIGIL Glass. Same key, same checks.
+SIGN_NAMES=(); for t in "${TARGETS[@]}"; do SIGN_NAMES+=("sigil-top-v${VER}-${t}"); done
+SIGN_NAMES+=(${GLASS_NAMES[@]+"${GLASS_NAMES[@]}"})
+for t in "${SIGN_NAMES[@]}"; do
+  f="$S/$t"
   # Capture, THEN grep. `fluxc ... | grep -q` is a SIGPIPE race: grep -q exits on the
   # first match and closes the pipe while fluxc is still printing, fluxc panics with
   # "failed printing to stdout: Broken pipe", and under `set -o pipefail` the whole
@@ -282,6 +310,7 @@ cp "$S"/sigil-top-v${VER}-* "$LEGACY_DL/"
 ORG_DL="/home/orobit/sigilgraph-org-site/downloads"
 ORG_BASE="https://sigilgraph.org/downloads"
 cp "$S"/sigil-top-v${VER}-* "$ORG_DL/"
+if [ "$WANT_GLASS" = 1 ]; then for root in "$DL" "$LEGACY_DL" "$ORG_DL"; do cp "$S"/sigil-glass-v${VER}-* "$root/"; done; fi
 
 # ── STABLE-NAME LINKS (2026-08-26, rocky) ────────────────────────────────────
 # The two cp's above publish the VERSIONED artifacts, which is what the signed
@@ -319,6 +348,16 @@ for root in "$DL" "$LEGACY_DL" "$ORG_DL"; do
       || { echo "✗ stable link $dst does not match $src after copy"; exit 1; }
     echo "  ↻ stable link $(basename "$dst") -> v$VER ($(stat -c %s "$dst") B)"
   done
+  # SIGIL Glass: sigil-glass-v<VER>-<target> -> sigil-glass-<target>, same rules.
+  for n in ${GLASS_NAMES[@]+"${GLASS_NAMES[@]}"}; do
+    src="$root/$n"; dst="$root/${n/-v${VER}-/-}"
+    [ -s "$src" ] || { echo "✗ stable-link source missing or empty: $src"; exit 1; }
+    cp -f "$src" "$dst.tmp" && mv -f "$dst.tmp" "$dst"
+    [ -s "$src.proof" ] && { cp -f "$src.proof" "$dst.proof.tmp" && mv -f "$dst.proof.tmp" "$dst.proof"; }
+    [ "$(stat -c %s "$dst")" = "$(stat -c %s "$src")" ] \
+      || { echo "✗ stable link $dst does not match $src after copy"; exit 1; }
+    echo "  ↻ stable link $(basename "$dst") -> v$VER ($(stat -c %s "$dst") B)"
+  done
 done
 
 echo "▸ 5/7 write + SIGN manifest (mandatory — updater fails closed without a valid .sig)"
@@ -329,6 +368,12 @@ ARM_TARGET_JSON=""
 if [ "$WANT_ARM" = 1 ]; then
   ARM_TARGET_JSON=",
     \"linux-arm64\":     { \"url\": \"$BASE/sigil-top-v${VER}-linux-arm64\",     \"proof_url\": \"$BASE/sigil-top-v${VER}-linux-arm64.proof\",     \"blake3_hex\": \"$AB3\", \"size_bytes\": $ASZ }"
+fi
+# SIGIL Glass: `glass-linux-x64` / `glass-windows-x64`, in the same `targets` map. An older sigil-top
+# looks up only its own key and never sees these; a newer one fetches its key on the first [X].
+GLASS_TARGET_JSON=""
+if [ "$WANT_GLASS" = 1 ]; then
+  GLASS_TARGET_JSON=$(bash scripts/release-sigil-glass.sh manifest "$VER" "$S" "$BASE")
 fi
 # 2026-10-23: the note goes in JSON-ESCAPED. v10.6.6's note held "busy" in quotes, the manifest was written and
 # SIGNED as invalid JSON, and every install's update check read the channel as unreadable for ~4.5 min.
@@ -346,7 +391,7 @@ cat > "$DL/sigil-top-latest.json" <<EOF
     "linux-x64":       { "url": "$BASE/sigil-top-v${VER}-linux-x64",       "proof_url": "$BASE/sigil-top-v${VER}-linux-x64.proof",       "blake3_hex": "$LB3", "size_bytes": $LSZ },
     "linux-x64-gpu":   { "url": "$BASE/sigil-top-v${VER}-linux-x64",       "proof_url": "$BASE/sigil-top-v${VER}-linux-x64.proof",       "blake3_hex": "$LB3", "size_bytes": $LSZ },
     "windows-x64":     { "url": "$BASE/sigil-top-v${VER}-windows-x64.exe", "proof_url": "$BASE/sigil-top-v${VER}-windows-x64.exe.proof", "blake3_hex": "$WB3", "size_bytes": $WSZ },
-    "windows-x64-gpu": { "url": "$BASE/sigil-top-v${VER}-windows-x64.exe", "proof_url": "$BASE/sigil-top-v${VER}-windows-x64.exe.proof", "blake3_hex": "$WB3", "size_bytes": $WSZ }$ARM_TARGET_JSON
+    "windows-x64-gpu": { "url": "$BASE/sigil-top-v${VER}-windows-x64.exe", "proof_url": "$BASE/sigil-top-v${VER}-windows-x64.exe.proof", "blake3_hex": "$WB3", "size_bytes": $WSZ }$ARM_TARGET_JSON$GLASS_TARGET_JSON
   }
 }
 EOF
@@ -387,6 +432,15 @@ for t in "${TARGETS[@]}"; do
     [ "$got" = "$want" ] \
       || { echo "✗ LIVE stable link $base/sigil-top-${t} served ${got}B, expected ${want}B (v$VER)"; exit 1; }
     echo "    ✓ $base/sigil-top-${t} = ${got}B (v$VER)"
+  done
+done
+for n in ${GLASS_NAMES[@]+"${GLASS_NAMES[@]}"}; do
+  st="${n/-v${VER}-/-}"; want=$(stat -c %s "$DL/$n")
+  for base in "$BASE" "$ORG_BASE"; do
+    got=$(curl -sfL -o /dev/null -w '%{size_download}' --max-time 120 "$base/$st?t=$(date +%s)" || echo 0)
+    [ "$got" = "$want" ] \
+      || { echo "✗ LIVE stable link $base/$st served ${got}B, expected ${want}B (v$VER)"; exit 1; }
+    echo "    ✓ $base/$st = ${got}B (v$VER)"
   done
 done
 

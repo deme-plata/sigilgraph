@@ -732,6 +732,40 @@ component Network inherits Rectangle {
                     border-width: 1px;
                     border-color: Theme.line;
                 }
+                // links: one line from this node to each peer, and for a peer at the tip a
+                // small light running along it (blocks are passing between the two).
+                for p in Feed.peers: link := Rectangle {
+                    property <length> rr: p.orbit == 0 ? sky.r1 : p.orbit == 1 ? sky.r2 : sky.r3;
+                    property <angle> a: p.angle * 1deg + Feed.now * (p.orbit == 0 ? 7deg : p.orbit == 1 ? -4.5deg : 2.5deg);
+                    property <length> px: sky.cx + self.rr * cos(self.a);
+                    property <length> py: sky.cy + self.rr * sin(self.a);
+                    property <bool> tip: p.progress > 0.999;
+                    // 0 at the peer, 1 at this node; each peer starts somewhere else along its line
+                    property <float> run: Math.mod(Feed.now * 0.45 + p.angle / 360, 1);
+                    width: 100%;
+                    height: 100%;
+                    Path {
+                        width: 100%;
+                        height: 100%;
+                        viewbox-width: sky.width / 1px;
+                        viewbox-height: sky.height / 1px;
+                        stroke: link.tip ? Theme.good : Theme.warn;
+                        stroke-width: 1px;
+                        fill: transparent;
+                        opacity: (link.tip ? 0.30 : 0.16) * (0.35 + 0.65 * p.fresh);
+                        MoveTo { x: sky.cx / 1px; y: sky.cy / 1px; }
+                        LineTo { x: link.px / 1px; y: link.py / 1px; }
+                    }
+                    if link.tip: Rectangle {
+                        x: link.px + (sky.cx - link.px) * link.run - 2px;
+                        y: link.py + (sky.cy - link.py) * link.run - 2px;
+                        width: 4px;
+                        height: 4px;
+                        border-radius: 2px;
+                        background: Theme.good;
+                        opacity: sin(link.run * 180deg) * p.fresh;
+                    }
+                }
                 // this node
                 Rectangle {
                     x: sky.cx - 15px;

@@ -1079,6 +1079,8 @@ component Wallet inherits Rectangle {
                     addr := LineEdit {
                         placeholder-text: "a 64-character SIGIL address";
                         text <=> Feed.watch-address;
+                        // hidden addresses means this one too: it is remembered, so it is here every time the window opens
+                        input-type: Feed.mask ? InputType.password : InputType.text;
                         horizontal-stretch: 1;
                         accepted => { Feed.watch(self.text); }
                     }
@@ -1091,7 +1093,10 @@ component Wallet inherits Rectangle {
                     Text { text: "SIGIL, in the open"; color: Theme.dim; font-size: 14px; vertical-alignment: bottom; }
                 }
                 Text {
-                    text: Feed.watch-state == 0 ? "Paste an address to see what it holds in the open. What it holds shielded cannot be seen — by anyone." : Feed.watch-note;
+                    text: Feed.watch-state == 0 ? "Paste an address to see what it holds in the open. What it holds shielded cannot be seen — by anyone."
+                        // the answer names the address, so with addresses hidden it is said without it
+                        : Feed.mask && Feed.watch-state == 2 ? "Held in the open by the address above. Anything it holds shielded is not in this number, and cannot be."
+                        : Feed.watch-note;
                     color: Feed.watch-state == 3 ? Theme.bad : Theme.dim;
                     font-size: 12.5px;
                     wrap: word-wrap;

@@ -141,6 +141,9 @@ fn show(ui: &App, f: feed::Frame, last_sealed: &std::cell::Cell<u64>, clock: Ins
     d.set_shielded_pct(f.shielded_pct.into());
     d.set_shield_keys(f.shield_keys.into());
     d.set_notes_total(f.notes_total.into());
+    d.set_notes_unspent(f.notes_unspent.into());
+    d.set_spent_share(f.spent_share);
+    d.set_crowd_unit(f.crowd_unit.into());
     d.set_nullifiers(f.nullifiers.into());
     d.set_locked(f.locked.into());
     d.set_epochs(model(f.epochs.into_iter().map(|e| EpochRow { epoch: e.epoch, notes: e.notes.into(), fill: e.fill, anchor: e.anchor.into(), open: e.open }).collect()));

@@ -71,6 +71,9 @@ export global Feed {
     in property <string> shielded-pct: "—";
     in property <string> shield-keys: "—";
     in property <string> notes-total: "—";
+    in property <string> notes-unspent: "—";
+    in property <float> spent-share;
+    in property <string> crowd-unit: "—";
     in property <string> nullifiers: "—";
     in property <string> locked: "—";
     in property <[EpochRow]> epochs;
@@ -772,6 +775,40 @@ component Privacy inherits Rectangle {
                     spacing: 7px;
                     alignment: start;
                     for t in ["Who owns a note, or who it was sent to.", "How much any note is worth.", "Which earlier note a spend used up.", "Your balance — not this window, not the node you ask."]: Text { text: "–  " + t; color: Theme.dim; font-size: 12.5px; wrap: word-wrap; }
+                }
+            }
+        }
+        // The crowd: every note ever made as a field of dots (300 of them, feed::CROWD_DOTS).
+        // As many are dim as were spent — but WHICH are dim is made up, because that is
+        // exactly what cannot be known. The golden ratio spreads them evenly without a pattern.
+        Card {
+            title: "THE CROWD";
+            aside: "one dot ≈ " + Feed.crowd-unit + (Feed.crowd-unit == "1" ? " note" : " notes");
+            VerticalLayout {
+                spacing: 10px;
+                crowd := Rectangle {
+                    property <length> pitch: self.width / 60;
+                    height: self.pitch * 5;
+                    for i in 300: Rectangle {
+                        property <bool> spent: Math.mod(i * 0.6180339887, 1) < Feed.spent-share;
+                        property <length> size: min(9px, crowd.pitch - 5px);
+                        x: Math.mod(i, 60) * crowd.pitch + (crowd.pitch - self.size) / 2;
+                        y: Math.floor(i / 60) * crowd.pitch + (crowd.pitch - self.size) / 2;
+                        width: self.size;
+                        height: self.size;
+                        border-radius: self.size / 2;
+                        // spent: a hollow ring; unspent: filled, breathing a little
+                        background: self.spent ? transparent : Theme.bright;
+                        border-width: self.spent ? 1px : 0px;
+                        border-color: Theme.faint;
+                        opacity: self.spent ? 0.7 : 0.78 + 0.22 * sin(Feed.now * 40deg + i * 47deg);
+                    }
+                }
+                Text {
+                    text: Feed.notes-total + " notes were ever made and " + Feed.nullifiers + " spends were seen, so about " + Feed.notes-unspent + " are still unspent (filled). Which ones, nobody can tell: the hollow dots are placed at random, on purpose.";
+                    color: Theme.dim;
+                    font-size: 12.5px;
+                    wrap: word-wrap;
                 }
             }
         }

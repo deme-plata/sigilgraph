@@ -73,6 +73,9 @@ pub struct Latest {
     pub spine_hash: String,
 }
 
+/// How many dots the Privacy page draws for all notes ever made (ui/app.slint draws the same number).
+pub const CROWD_DOTS: u64 = 300;
+
 pub fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
@@ -164,6 +167,10 @@ pub struct Frame {
     pub shielded_pct: String,
     pub shield_keys: String,
     pub notes_total: String,
+    /// Notes made minus spends seen, the share of notes spent (0..1), and how many notes one dot of the crowd stands for.
+    pub notes_unspent: String,
+    pub spent_share: f32,
+    pub crowd_unit: String,
     pub nullifiers: String,
     pub locked: String,
     pub epochs: Vec<EpochRow>,
@@ -356,6 +363,11 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
         }
         f.notes_total = view::int(total);
         f.epochs = epochs;
+        // The crowd: every note ever made, and how many of them a spend has used up. One
+        // spend uses one note, so the rest are still unspent — which ones, nobody can tell.
+        f.notes_unspent = view::int(total.saturating_sub(s.nullifiers));
+        f.spent_share = if total > 0 { (s.nullifiers as f32 / total as f32).clamp(0.0, 1.0) } else { 0.0 };
+        f.crowd_unit = view::int(total.div_ceil(CROWD_DOTS).max(1));
     }
 
     if let Some(t) = &mem.topology {

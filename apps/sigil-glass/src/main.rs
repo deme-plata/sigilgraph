@@ -134,7 +134,7 @@ fn show(ui: &App, f: feed::Frame, last_sealed: &std::cell::Cell<u64>, clock: Ins
     d.set_miners(model(
         f.miners
             .into_iter()
-            .map(|m| MinerRow { wallet: m.wallet.into(), rig: m.rig.into(), rate: m.rate.into(), unit: m.unit.into(), share: m.share, kind: m.kind.into(), shielded: m.shielded, seen: m.seen.into() })
+            .map(|m| MinerRow { wallet: m.wallet.into(), full: m.full.into(), rig: m.rig.into(), rate: m.rate.into(), unit: m.unit.into(), share: m.share, kind: m.kind.into(), shielded: m.shielded, seen: m.seen.into() })
             .collect(),
     ));
     d.set_shielded(f.shielded);

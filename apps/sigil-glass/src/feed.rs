@@ -93,6 +93,8 @@ pub struct PeerRow {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MinerRow {
     pub wallet: String,
+    /// The whole address, for looking it up; `wallet` is its short form for a row.
+    pub full: String,
     pub rig: String,
     pub rate: String,
     pub unit: String,
@@ -301,6 +303,7 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
             let (rate, unit) = view::hps(m.hash_rate);
             MinerRow {
                 wallet: view::short(&m.wallet, 8, 6),
+                full: m.wallet.clone(),
                 rig: m.rig.clone(),
                 rate,
                 unit: unit.into(),

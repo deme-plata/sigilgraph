@@ -9,7 +9,7 @@ import "fonts/DejaVuSansMono.ttf";
 import "fonts/DejaVuSansMono-Bold.ttf";
 
 export struct PeerRow { id: string, place: string, seen: string, fresh: float, height: string, behind: string, progress: float, angle: float, orbit: int }
-export struct MinerRow { wallet: string, rig: string, rate: string, unit: string, share: float, kind: string, shielded: bool, seen: string }
+export struct MinerRow { wallet: string, full: string, rig: string, rate: string, unit: string, share: float, kind: string, shielded: bool, seen: string }
 export struct EpochRow { epoch: int, notes: string, fill: float, anchor: string, open: bool }
 export struct CellRow { col: int, lane: int, height: string, hash: string, producer: string, blue: bool, merges: int, hue: float, sealed: bool }
 export struct RootRow { name: string, value: string, empty: bool }
@@ -1078,7 +1078,53 @@ component Wallet inherits Rectangle {
                 }
             }
         }
-        Rectangle { vertical-stretch: 1; }
+        // Addresses to try the watcher on: the ones mining right now. One click looks one up.
+        Card {
+            title: "ADDRESSES MINING RIGHT NOW";
+            aside: "pick one to look at it above";
+            vertical-stretch: 1;
+            min-height: 110px;
+            VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: Feed.miners.length == 0 ? "Nobody is mining to this node right now." : "A miner paid to a shielded address shows little or nothing in the open — that is the point of shielding, not a fault.";
+                    color: Theme.dim;
+                    font-size: 12.5px;
+                    wrap: word-wrap;
+                }
+                ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 4px;
+                        alignment: start;
+                        for m in Feed.miners: Rectangle {
+                            height: 44px;
+                            border-radius: 8px;
+                            background: m.full == Feed.watch-address && Feed.watch-state != 0 ? Theme.accent.with-alpha(0.18) : Theme.panel-2;
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 6px;
+                                spacing: 12px;
+                                Text { text: Feed.hide(m.rig); color: Theme.text; font-size: 13px; font-weight: 700; vertical-alignment: center; width: 200px; overflow: elide; }
+                                Text { text: Feed.hide(m.full); color: Theme.dim; font-family: Theme.mono; font-size: 12px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                Text { text: m.shielded ? "shielded" : "transparent"; color: m.shielded ? Theme.bright : Theme.warn; font-size: 12px; vertical-alignment: center; width: 80px; }
+                                Text { text: m.rate + " " + m.unit; color: Theme.dim; font-family: Theme.mono; font-size: 12px; vertical-alignment: center; horizontal-alignment: right; width: 96px; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Btn {
+                                        text: "Look";
+                                        clicked => {
+                                            Feed.watch-address = m.full;
+                                            Feed.watch(m.full);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

@@ -424,7 +424,16 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
                 }
             })
             .collect();
-        f.synced_peers = f.peers.iter().filter(|p| p.progress > 0.999).count() as i32;
+        // Two peers whose names put them at the same place on a ring would be drawn on top
+        // of each other; move those apart (more degrees on the inner ring, which is smaller).
+        for (orbit, gap) in [(0, 18.0), (1, 14.0), (2, 11.0)] {
+            let on: Vec<usize> = (0..f.peers.len()).filter(|&i| f.peers[i].orbit == orbit).collect();
+            let places: Vec<f32> = on.iter().map(|&i| f.peers[i].angle).collect();
+            for (k, a) in view::spread(&places, gap).into_iter().enumerate() {
+                f.peers[on[k]].angle = a;
+            }
+        }
+        f.synced_peers =f.peers.iter().filter(|p| p.progress > 0.999).count() as i32;
     }
 
     // The second witness.

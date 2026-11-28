@@ -61,6 +61,82 @@ pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Places on one ring (degrees), moved apart just enough that no two are closer than
+/// `min_gap`. A peer's place comes from its name, so two can land on top of each other;
+/// this nudges only those, and leaves every other one where it was. When the ring is too
+/// full for the gap, they are spaced evenly instead. Same input, same answer.
+pub fn spread(angles: &[f32], min_gap: f32) -> Vec<f32> {
+    let n = angles.len();
+    if n < 2 {
+        return angles.to_vec();
+    }
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| angles[a].total_cmp(&angles[b]).then(a.cmp(&b)));
+    let mut a: Vec<f32> = order.iter().map(|&i| angles[i]).collect();
+    if n as f32 * min_gap >= 360.0 {
+        let (start, step) = (a[0], 360.0 / n as f32);
+        for (k, v) in a.iter_mut().enumerate() {
+            *v = start + step * k as f32;
+        }
+    } else {
+        for _ in 0..400 {
+            let mut moved = false;
+            for k in 0..n {
+                let j = (k + 1) % n;
+                let gap = if j == 0 { a[0] + 360.0 - a[k] } else { a[j] - a[k] };
+                if gap < min_gap - 0.01 {
+                    let push = (min_gap - gap) / 2.0;
+                    a[k] -= push;
+                    a[j] += push;
+                    moved = true;
+                }
+            }
+            if !moved {
+                break;
+            }
+        }
+    }
+    let mut out = vec![0.0; n];
+    for (k, &i) in order.iter().enumerate() {
+        out[i] = a[k].rem_euclid(360.0);
+    }
+    out
+}
+
+#[cfg(test)]
+mod spread_tests {
+    use super::spread;
+
+    fn least_gap(a: &[f32]) -> f32 {
+        let mut s = a.to_vec();
+        s.sort_by(|x, y| x.total_cmp(y));
+        let mut least = s[0] + 360.0 - s[s.len() - 1];
+        for w in s.windows(2) {
+            least = least.min(w[1] - w[0]);
+        }
+        least
+    }
+
+    #[test]
+    fn close_ones_are_moved_apart_and_far_ones_are_left() {
+        let out = spread(&[10.0, 200.0, 13.0], 18.0);
+        assert!(least_gap(&out) >= 17.9, "{out:?}");
+        assert_eq!(out[1], 200.0);
+        // moved by the same amount each way, and still in the same order
+        assert!((out[0] - 2.5).abs() < 0.1 && (out[2] - 20.5).abs() < 0.1, "{out:?}");
+    }
+
+    #[test]
+    fn works_across_zero_and_in_a_crowd() {
+        assert!(least_gap(&spread(&[359.0, 1.0], 18.0)) >= 17.9);
+        assert!(least_gap(&spread(&[5.0, 6.0, 7.0, 8.0, 20.0, 21.0, 300.0], 18.0)) >= 17.8);
+        // too many for the gap: evenly round the ring
+        let full = spread(&[0.0; 30], 18.0);
+        assert!((least_gap(&full) - 12.0).abs() < 0.1, "{full:?}");
+        assert_eq!(spread(&[42.0], 18.0), vec![42.0]);
+    }
+}
+
 /// "4c022768f29f…c09791d1": enough of a hash to tell two apart at a glance.
 pub fn short(s: &str, head: usize, tail: usize) -> String {
     if s.chars().count() <= head + tail + 1 {

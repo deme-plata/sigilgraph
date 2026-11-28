@@ -593,8 +593,12 @@ component Chain inherits Rectangle {
                     Tile { label: "MERGES"; value: root.shown.merges; horizontal-stretch: 1; }
                     Tile { label: "STATE"; value: root.shown.sealed ? "sealed" : "not yet sealed"; tint: root.shown.sealed ? Theme.gold : Theme.dim; horizontal-stretch: 1; }
                 }
-                Copyable { label: "HASH"; shown: root.shown.hash; full: root.shown.hash; }
-                Copyable { label: "PRODUCER"; shown: Feed.hide(root.shown.producer); full: root.shown.producer; }
+                // close together: they are two lines about one block, and the room goes to the table below
+                VerticalLayout {
+                    spacing: 0px;
+                    Copyable { label: "HASH"; shown: root.shown.hash; full: root.shown.hash; height: 32px; }
+                    Copyable { label: "PRODUCER"; shown: Feed.hide(root.shown.producer); full: root.shown.producer; height: 32px; }
+                }
             }
         }
         HorizontalLayout {
@@ -612,8 +616,11 @@ component Chain inherits Rectangle {
                         Tile { label: "HOW"; value: Feed.gate; horizontal-stretch: 1; }
                         Tile { label: "SIGNERS"; value: Feed.votes + " of " + Feed.committee; horizontal-stretch: 1; }
                     }
-                    Copyable { label: "ORDER"; shown: Feed.order-hash; full: Feed.order-hash; }
-                    Copyable { label: "SPINE BLOCK"; shown: Feed.spine-hash; full: Feed.spine-hash; }
+                    VerticalLayout {
+                        spacing: 0px;
+                        Copyable { label: "ORDER"; shown: Feed.order-hash; full: Feed.order-hash; height: 32px; }
+                        Copyable { label: "SPINE BLOCK"; shown: Feed.spine-hash; full: Feed.spine-hash; height: 32px; }
+                    }
                 }
             }
             Card {
@@ -627,7 +634,7 @@ component Chain inherits Rectangle {
                         label: r.name;
                         shown: r.empty ? "empty — nothing in it yet" : r.value;
                         full: r.value;
-                        height: 36px;
+                        height: 30px;
                     }
                 }
             }

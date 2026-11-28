@@ -1192,16 +1192,41 @@ component Wallet inherits Rectangle {
 
 // A page arriving: it fades in and settles a few pixels upward, once, when it is made.
 // Short on purpose — it should be felt, not waited for.
+//
+// It also gives the page room: `need` is the least height the page can be drawn in. In a
+// window lower than that the page keeps that height and scrolls, instead of being
+// squeezed until its lower cards are cut off and drawn under the status line.
 component Arrive inherits Rectangle {
+    in property <length> need;
     property <float> t: 0;
     opacity: self.t;
     animate t { duration: 200ms; easing: ease-out; }
     init => { self.t = 1; }
-    Rectangle {
-        y: (1 - root.t) * 12px;
-        width: 100%;
-        height: 100%;
-        @children
+    // The scrolling area reaches `rim` past the page on every side: a lit card's glow is
+    // drawn outside the card and would be cut at the page's edge, and the scrollbar then
+    // sits in the window's margin instead of on top of the cards.
+    property <length> rim: 18px;
+    property <bool> over: root.need > root.height + 48px;
+    view := ScrollView {
+        x: -root.rim;
+        y: -root.rim;
+        width: root.width + 2 * root.rim;
+        height: root.height + 2 * root.rim;
+        viewport-width: self.visible-width;
+        // `need` is an overestimate where a page has wrapped text (it is measured as if the
+        // page were at its narrowest), by a few lines at most. So a page scrolls only when
+        // it is clearly too tall; within the tolerance it is laid out in the room there is,
+        // as it always was.
+        viewport-height: root.over ? root.need + 2 * root.rim : self.visible-height;
+        vertical-scrollbar-policy: root.over ? ScrollBarPolicy.always-on : ScrollBarPolicy.always-off;
+        horizontal-scrollbar-policy: ScrollBarPolicy.always-off;
+        Rectangle {
+            x: root.rim;
+            y: root.rim + (1 - root.t) * 12px;
+            width: root.width;
+            height: view.viewport-height - 2 * root.rim;
+            @children
+        }
     }
 }
 
@@ -1407,12 +1432,12 @@ export component App inherits Window {
                 }
                 Rectangle {
                     vertical-stretch: 1;
-                    if root.page == 0: Arrive { Overview { } }
-                    if root.page == 1: Arrive { Chain { } }
-                    if root.page == 2: Arrive { Privacy { } }
-                    if root.page == 3: Arrive { Network { } }
-                    if root.page == 4: Arrive { Mining { } }
-                    if root.page == 5: Arrive { Wallet { } }
+                    if root.page == 0: Arrive { need: p0.min-height; p0 := Overview { } }
+                    if root.page == 1: Arrive { need: p1.min-height; p1 := Chain { } }
+                    if root.page == 2: Arrive { need: p2.min-height; p2 := Privacy { } }
+                    if root.page == 3: Arrive { need: p3.min-height; p3 := Network { } }
+                    if root.page == 4: Arrive { need: p4.min-height; p4 := Mining { } }
+                    if root.page == 5: Arrive { need: p5.min-height; p5 := Wallet { } }
                     // The node does not answer: say so over the page, where it cannot be missed,
                     // instead of leaving a screen of dashes with one red line at the bottom.
                     // Not over the Wallet page — that is where another node is chosen.

@@ -221,6 +221,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(p) = arg(&args, "--page").and_then(|p| p.parse::<i32>().ok()) {
         ui.set_page((p - 1).clamp(0, 5));
     }
+    // --size WxH: open at this size (in the window's own units), e.g. --size 1120x720.
+    if let Some((w, h)) = arg(&args, "--size").and_then(|s| {
+        let (w, h) = s.split_once(['x', 'X'])?;
+        Some((w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?))
+    }) {
+        ui.window().set_size(slint::LogicalSize::new(w, h));
+    }
     // --keys: start with the list of keys shown (the same list `?` opens).
     if args.iter().any(|a| a == "--keys") {
         ui.set_help(true);

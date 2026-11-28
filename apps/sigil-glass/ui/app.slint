@@ -1399,6 +1399,41 @@ export component App inherits Window {
                     if root.page == 3: Arrive { Network { } }
                     if root.page == 4: Arrive { Mining { } }
                     if root.page == 5: Arrive { Wallet { } }
+                    // The node does not answer: say so over the page, where it cannot be missed,
+                    // instead of leaving a screen of dashes with one red line at the bottom.
+                    // Not over the Wallet page — that is where another node is chosen.
+                    if !Feed.online && Feed.problem != "" && root.page != 5: Rectangle {
+                        background: Theme.bg.with-alpha(0.80);
+                        TouchArea { }
+                        VerticalLayout {
+                            alignment: center;
+                            HorizontalLayout {
+                                alignment: center;
+                                Card {
+                                    title: "NO ANSWER FROM THE NODE";
+                                    aside: Feed.endpoint;
+                                    lit: true;
+                                    width: 560px;
+                                    VerticalLayout {
+                                        spacing: 12px;
+                                        Text { text: Feed.problem; color: Theme.text; font-size: 16px; wrap: word-wrap; }
+                                        Text {
+                                            text: "What is behind this message is the last answer received, or nothing at all. The window keeps asking, and comes back by itself when the node answers.";
+                                            color: Theme.dim;
+                                            font-size: 12.5px;
+                                            wrap: word-wrap;
+                                        }
+                                        HorizontalLayout {
+                                            spacing: 10px;
+                                            alignment: start;
+                                            Btn { text: "Choose another node"; primary: true; clicked => { root.page = 5; } }
+                                            if Feed.endpoint != "sigilgraph.org": Btn { text: "Use the public node"; clicked => { Feed.set-endpoint("https://sigilgraph.org"); } }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 // one honest sentence, always there
                 HorizontalLayout {

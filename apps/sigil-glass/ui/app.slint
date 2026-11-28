@@ -57,6 +57,8 @@ export global Feed {
     in property <string> hashrate: "—";
     in property <string> hashrate-unit;
     in property <[float]> hash-bars;
+    in property <[string]> hash-notes;
+    in property <[string]> hash-axis;
     in property <string> hash-low;
     in property <string> hash-high;
     in property <int> live-miners;
@@ -225,16 +227,30 @@ component Bars inherits Rectangle {
     in property <color> tint: Theme.accent;
     in property <int> hot: 0;
     in property <length> gap: 2px;
+    // With `pointable`, the bar under the pointer lights up and `hovered` names it (-1: none).
+    in property <bool> pointable: false;
+    out property <int> hovered: -1;
     HorizontalLayout {
         spacing: root.gap;
         alignment: stretch;
         for v[i] in root.values: Rectangle {
             horizontal-stretch: 1;
+            // the whole column answers, so a low bar is as easy to point at as a high one
+            if root.pointable && i == root.hovered: Rectangle { background: Theme.text.with-alpha(0.06); border-radius: 2px; }
             Rectangle {
                 y: parent.height - self.height;
                 height: max(2px, parent.height * v);
                 border-radius: 1.5px;
-                background: i >= root.values.length - root.hot ? Theme.gold : root.tint.with-alpha(0.35 + 0.65 * v);
+                background: root.pointable && i == root.hovered ? Theme.text : i >= root.values.length - root.hot ? Theme.gold : root.tint.with-alpha(0.35 + 0.65 * v);
+            }
+            if root.pointable: TouchArea {
+                changed has-hover => {
+                    if (self.has-hover) {
+                        root.hovered = i;
+                    } else if (root.hovered == i) {
+                        root.hovered = -1;
+                    }
+                }
             }
         }
     }
@@ -909,16 +925,36 @@ component Mining inherits Rectangle {
             title: "NETWORK HASHRATE · LAST 24 HOURS";
             aside: Feed.hash-low + " – " + Feed.hash-high;
             lit: true;
-            height: 240px;
+            height: 264px;
             VerticalLayout {
                 spacing: 10px;
                 HorizontalLayout {
                     spacing: 8px;
-                    alignment: start;
-                    Num { text: Feed.hashrate; font-size: 46px; vertical-alignment: bottom; }
-                    Text { text: Feed.hashrate-unit; color: Theme.dim; font-size: 16px; vertical-alignment: bottom; }
+                    Num { text: Feed.hashrate; font-size: 46px; vertical-alignment: bottom; horizontal-stretch: 0; }
+                    Text { text: Feed.hashrate-unit; color: Theme.dim; font-size: 16px; vertical-alignment: bottom; horizontal-stretch: 0; }
+                    Rectangle { horizontal-stretch: 1; }
+                    // what the bar under the pointer says
+                    Text {
+                        horizontal-stretch: 0;
+                        vertical-alignment: bottom;
+                        horizontal-alignment: right;
+                        text: chart.hovered >= 0 && chart.hovered < Feed.hash-notes.length ? Feed.hash-notes[chart.hovered] : "point at a bar to read it";
+                        color: chart.hovered >= 0 ? Theme.text : Theme.faint;
+                        font-size: chart.hovered >= 0 ? 15px : 11px;
+                    }
                 }
-                Bars { values: Feed.hash-bars; tint: Theme.bright; gap: 2px; vertical-stretch: 1; }
+                chart := Bars { values: Feed.hash-bars; tint: Theme.bright; gap: 2px; vertical-stretch: 1; pointable: true; }
+                // the time axis: five marks from the oldest bar to the newest
+                HorizontalLayout {
+                    height: 14px;
+                    for t[k] in Feed.hash-axis: Text {
+                        horizontal-stretch: k == 0 || k == Feed.hash-axis.length - 1 ? 1 : 2;
+                        horizontal-alignment: k == 0 ? left : k == Feed.hash-axis.length - 1 ? right : center;
+                        text: t;
+                        color: Theme.faint;
+                        font-size: 10px;
+                    }
+                }
             }
         }
         HorizontalLayout {

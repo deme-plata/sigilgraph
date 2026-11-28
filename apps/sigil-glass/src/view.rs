@@ -202,6 +202,27 @@ pub fn bars(values: &[f64], n: usize) -> (Vec<f32>, f64, f64) {
     (means.iter().map(|v| ((v - floor) / span).clamp(0.04, 1.0) as f32).collect(), lo, hi)
 }
 
+/// What each bar of [`bars`] stands for, in words: its mean value with its unit, and how
+/// long before `now` its newest reading was taken ("now", "40 min", "3 h"). `points` are
+/// (unix time, value), oldest first; the time may be in seconds or milliseconds. The bars
+/// are cut exactly as `bars` cuts them, so note `i` belongs to bar `i`.
+pub fn bar_notes(points: &[(u64, f64)], n: usize, now: u64) -> Vec<(String, String)> {
+    if points.is_empty() || n == 0 {
+        return Vec::new();
+    }
+    let n = n.min(points.len());
+    (0..n)
+        .map(|i| {
+            let (a, b) = (i * points.len() / n, ((i + 1) * points.len() / n).max(i * points.len() / n + 1));
+            let mean = points[a..b].iter().map(|p| p.1).sum::<f64>() / (b - a) as f64;
+            let at = points[b - 1].0;
+            let at = if at > 100_000_000_000 { at / 1000 } else { at };
+            let (v, unit) = hps(mean);
+            (format!("{v} {unit}"), ago(now.saturating_sub(at)))
+        })
+        .collect()
+}
+
 /// A block as the chain view draws it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cell {
@@ -444,6 +465,16 @@ mod tests {
         assert!(b.iter().any(|&v| v == 1.0), "the highest bar is full height");
         assert!(lo > 1e7 && hi > lo && hi < 1e10, "{lo} {hi}");
         assert!(b.iter().copied().fold(1.0f32, f32::min) > 0.15, "the lowest bar is not on the floor: the floor sits under it");
+        // Each bar can be read: its value, and how long ago. Cut exactly like the bars.
+        let now = 1_800_000_000;
+        let pts: Vec<(u64, f64)> = (0..8u64).map(|i| (now - (7 - i) * 3600, 1.0e6 * (i + 1) as f64)).collect();
+        let notes = bar_notes(&pts, 4, now);
+        assert_eq!(notes.len(), bars(&pts.iter().map(|p| p.1).collect::<Vec<_>>(), 4).0.len());
+        assert_eq!(notes[0], (format!("{} {}", hps(1.5e6).0, hps(1.5e6).1), "6 h".to_string()), "mean of the first two, read at the newer one");
+        assert_eq!(notes[3].1, "now");
+        let ms: Vec<(u64, f64)> = pts.iter().map(|p| (p.0 * 1000, p.1)).collect();
+        assert_eq!(bar_notes(&ms, 4, now), notes, "times in milliseconds read the same");
+        assert!(bar_notes(&[], 4, now).is_empty());
         assert_eq!(bars(&[], 10).0.len(), 0);
         assert_eq!(bars(&[5.0, 5.0, 5.0], 8).0, vec![1.0, 1.0, 1.0], "a flat series is flat, and never more bars than values");
     }

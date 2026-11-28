@@ -147,6 +147,10 @@ pub struct Frame {
     pub hashrate: String,
     pub hashrate_unit: String,
     pub hash_bars: Vec<f32>,
+    /// One per bar: "150 MH/s · 3 h ago".
+    pub hash_notes: Vec<String>,
+    /// Five marks for the time axis, oldest to newest.
+    pub hash_axis: Vec<String>,
     pub hash_low: String,
     pub hash_high: String,
     pub live_miners: i32,
@@ -310,6 +314,14 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     let values: Vec<f64> = mem.history.iter().map(|p| p.hashrate).collect();
     let (bars, lo, hi) = view::bars(&values, 96);
     f.hash_bars = bars;
+    let points: Vec<(u64, f64)> = mem.history.iter().map(|p| (p.timestamp, p.hashrate)).collect();
+    let notes = view::bar_notes(&points, 96, now_ms() / 1000);
+    // Five marks under the chart, from its oldest bar to its newest.
+    if let Some(last) = notes.len().checked_sub(1) {
+        // The newest bar is still filling: on an axis that is "now", whatever its last reading's age.
+        f.hash_axis = (0..5).map(|k| (k, notes[last * k / 4].1.clone())).map(|(k, t)| if k == 4 || t == "now" { "now".to_string() } else { format!("{t} ago") }).collect();
+    }
+    f.hash_notes = notes.into_iter().map(|(v, t)| if t == "now" { format!("{v} · now") } else { format!("{v} · {t} ago") }).collect();
     if !values.is_empty() {
         let (l, lu) = view::hps(lo);
         let (h, hu) = view::hps(hi);

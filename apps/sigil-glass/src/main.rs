@@ -123,6 +123,8 @@ fn show(ui: &App, f: feed::Frame, last_sealed: &std::cell::Cell<u64>, clock: Ins
     d.set_hashrate(f.hashrate.into());
     d.set_hashrate_unit(f.hashrate_unit.into());
     d.set_hash_bars(model(f.hash_bars));
+    d.set_hash_notes(model(f.hash_notes.into_iter().map(SharedString::from).collect()));
+    d.set_hash_axis(model(f.hash_axis.into_iter().map(SharedString::from).collect()));
     d.set_hash_low(f.hash_low.into());
     d.set_hash_high(f.hash_high.into());
     d.set_live_miners(f.live_miners);

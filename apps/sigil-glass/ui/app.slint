@@ -590,7 +590,61 @@ component Chain inherits Rectangle {
                 }
             }
         }
-        Rectangle { vertical-stretch: 1; }
+        // The same blocks as the spine, newest first, as a table. A row picks its block above.
+        Card {
+            title: "RECENT BLOCKS";
+            aside: "newest first · click one to look at it";
+            vertical-stretch: 1;
+            min-height: 150px;
+            VerticalLayout {
+                spacing: 4px;
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 12px;
+                    Rectangle { width: 8px; }
+                    Text { text: "HEIGHT"; color: Theme.faint; font-size: 10px; letter-spacing: 1.2px; width: 110px; }
+                    Text { text: "KIND"; color: Theme.faint; font-size: 10px; letter-spacing: 1.2px; width: 56px; }
+                    Text { text: "MERGES"; color: Theme.faint; font-size: 10px; letter-spacing: 1.2px; width: 60px; }
+                    Text { text: "HASH"; color: Theme.faint; font-size: 10px; letter-spacing: 1.2px; horizontal-stretch: 1; }
+                    Text { text: "PRODUCER"; color: Theme.faint; font-size: 10px; letter-spacing: 1.2px; width: 260px; }
+                    Text { text: "STATE"; color: Theme.faint; font-size: 10px; letter-spacing: 1.2px; width: 96px; horizontal-alignment: right; }
+                }
+                ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 3px;
+                        alignment: start;
+                        for c[i] in Feed.cells: Rectangle {
+                            // newest first: row i shows the cell counted from the end
+                            property <int> at: Feed.cells.length - 1 - i;
+                            property <CellRow> b: Feed.cells[self.at];
+                            height: 30px;
+                            border-radius: 7px;
+                            background: self.at == root.picked ? Theme.accent.with-alpha(0.22) : row-touch.has-hover ? Theme.panel-2.brighter(0.25) : Theme.panel-2;
+                            border-width: self.at == root.picked ? 1px : 0px;
+                            border-color: Theme.accent;
+                            row-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.picked = parent.at == root.picked ? -1 : parent.at; }
+                            }
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                spacing: 12px;
+                                VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 2px; background: b.sealed ? hsv(265 + 40 * b.hue, 0.62, 0.9) : Theme.line; } }
+                                Text { text: b.height; color: Theme.text; font-family: Theme.mono; font-size: 12px; vertical-alignment: center; width: 110px; }
+                                Text { text: b.blue ? "blue" : "red"; color: b.blue ? Theme.bright : Theme.bad; font-size: 12px; vertical-alignment: center; width: 56px; }
+                                Text { text: b.merges; color: b.merges > 0 ? Theme.text : Theme.faint; font-family: Theme.mono; font-size: 12px; vertical-alignment: center; width: 60px; }
+                                Text { text: b.hash; color: Theme.dim; font-family: Theme.mono; font-size: 12px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                Text { text: Feed.hide(b.producer); color: Theme.dim; font-family: Theme.mono; font-size: 12px; vertical-alignment: center; overflow: elide; width: 260px; }
+                                Text { text: b.sealed ? "sealed" : "not yet"; color: b.sealed ? Theme.gold : Theme.faint; font-size: 12px; vertical-alignment: center; horizontal-alignment: right; width: 96px; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

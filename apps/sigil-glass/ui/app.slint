@@ -851,7 +851,8 @@ component Network inherits Rectangle {
         spacing: 16px;
         Card {
             title: "THE MESH";
-            aside: Feed.mesh;
+            // the node's own word for its mesh, said as such: the counts beside it are what this window saw
+            aside: Feed.mesh == "" ? "" : "the node says: " + Feed.mesh;
             lit: true;
             width: 420px;
             sky := Rectangle {

@@ -45,6 +45,9 @@ export global Feed {
     in property <[RootRow]> roots;
     // supply
     in property <string> supply: "—";
+    in property <string> since-blocks: "—";
+    in property <string> since-minted: "—";
+    in property <string> since-time: "a moment";
     in property <string> cap: "21,000,000";
     in property <float> minted;
     in property <string> minted-pct: "—";
@@ -524,6 +527,26 @@ component Overview inherits Rectangle {
                     HorizontalLayout { alignment: start; WitnessBadge { } }
                     Text { text: Feed.witness-detail; color: Theme.dim; font-size: 12.5px; wrap: word-wrap; }
                 }
+            }
+        }
+        // What happened while you watched: counted from the first answer this window got.
+        Rectangle {
+            height: 44px;
+            vertical-stretch: 0;
+            border-radius: 10px;
+            background: Theme.panel-2;
+            HorizontalLayout {
+                padding-left: 18px;
+                padding-right: 18px;
+                spacing: 8px;
+                Kicker { text: "SINCE YOU OPENED THIS WINDOW"; vertical-alignment: center; horizontal-stretch: 0; }
+                Text { text: "·  " + Feed.since-time; color: Theme.faint; font-size: 12px; vertical-alignment: center; horizontal-stretch: 0; }
+                Rectangle { horizontal-stretch: 1; }
+                Num { text: Feed.since-blocks; font-size: 15px; vertical-alignment: center; horizontal-stretch: 0; }
+                Text { text: "blocks arrived"; color: Theme.dim; font-size: 12.5px; vertical-alignment: center; horizontal-stretch: 0; }
+                Rectangle { width: 22px; }
+                Num { text: Feed.since-minted; font-size: 15px; color: Theme.gold; vertical-alignment: center; horizontal-stretch: 0; }
+                Text { text: "SIGIL minted"; color: Theme.dim; font-size: 12.5px; vertical-alignment: center; horizontal-stretch: 0; }
             }
         }
         Rectangle { vertical-stretch: 1; }

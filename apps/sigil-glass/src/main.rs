@@ -119,7 +119,12 @@ fn show(ui: &App, f: feed::Frame, last_sealed: &std::cell::Cell<u64>, clock: Ins
         d.set_supply_shielded(f.supply_shielded.into());
         d.set_pool_share(f.pool_share);
         d.set_pool_share_pct(f.pool_share_pct.into());
+        d.set_since_minted(f.since_minted.into());
     }
+    if !f.since_blocks.is_empty() {
+        d.set_since_blocks(f.since_blocks.into());
+    }
+    d.set_since_time(f.since_time.into());
     d.set_hashrate(f.hashrate.into());
     d.set_hashrate_unit(f.hashrate_unit.into());
     d.set_hash_bars(model(f.hash_bars));

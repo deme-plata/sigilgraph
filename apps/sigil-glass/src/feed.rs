@@ -142,6 +142,10 @@ pub struct Frame {
     /// (name, value, empty)
     pub roots: Vec<(String, String, bool)>,
     pub supply: String,
+    /// Since this window opened: blocks that arrived, SIGIL minted, and how long that is.
+    pub since_blocks: String,
+    pub since_minted: String,
+    pub since_time: String,
     pub cap: String,
     pub minted: f32,
     pub minted_pct: String,
@@ -199,6 +203,9 @@ struct Memory {
     history: Vec<api::HashPoint>,
     slow_at: Option<Instant>,
     history_at: Option<Instant>,
+    /// The first height and the first total supply (glyphs) this window saw, to count from.
+    first_tip: Option<u64>,
+    first_total: Option<f64>,
 }
 
 fn is_remote(base: &str) -> bool {
@@ -250,6 +257,15 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     let tip = integrity.height.or(integrity.applied_height).unwrap_or(0).max(miners.height.saturating_sub(1)).max(cert.height);
     let rate = mem.rate.push(started.elapsed().as_secs_f64(), tip);
     let gap = tip.saturating_sub(cert.height);
+    // Since this window opened: how long, and how far the chain has come in that time.
+    if tip > 0 {
+        let first = *mem.first_tip.get_or_insert(tip);
+        f.since_blocks = view::int(tip.saturating_sub(first));
+    }
+    f.since_time = match started.elapsed().as_secs() {
+        0..=1 => "a moment".into(),
+        s => view::ago(s),
+    };
     f.height = view::int(tip);
     f.sealed_height = view::int(cert.height);
     f.sealed_n = cert.height;
@@ -287,6 +303,8 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     if let (Some(s), Some(pool)) = (&mem.supply, &mem.shielded) {
         let (total, of_cap, hidden) = view::issued(s.native_supply, pool.value_locked, s.max_supply);
         f.supply = view::sigil(total, 0);
+        let first = *mem.first_total.get_or_insert(total);
+        f.since_minted = view::sigil((total - first).max(0.0), 2);
         f.cap = view::sigil(s.max_supply, 0);
         f.minted = of_cap as f32;
         f.minted_pct = view::pct(of_cap * 100.0);

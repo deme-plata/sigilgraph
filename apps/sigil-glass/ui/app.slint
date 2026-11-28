@@ -1190,6 +1190,21 @@ component Wallet inherits Rectangle {
 
 // ── the shell ───────────────────────────────────────────────────────────────
 
+// A page arriving: it fades in and settles a few pixels upward, once, when it is made.
+// Short on purpose — it should be felt, not waited for.
+component Arrive inherits Rectangle {
+    property <float> t: 0;
+    opacity: self.t;
+    animate t { duration: 200ms; easing: ease-out; }
+    init => { self.t = 1; }
+    Rectangle {
+        y: (1 - root.t) * 12px;
+        width: 100%;
+        height: 100%;
+        @children
+    }
+}
+
 component NavItem inherits Rectangle {
     in property <string> label;
     in property <string> icon;
@@ -1378,12 +1393,12 @@ export component App inherits Window {
                 }
                 Rectangle {
                     vertical-stretch: 1;
-                    if root.page == 0: Overview { }
-                    if root.page == 1: Chain { }
-                    if root.page == 2: Privacy { }
-                    if root.page == 3: Network { }
-                    if root.page == 4: Mining { }
-                    if root.page == 5: Wallet { }
+                    if root.page == 0: Arrive { Overview { } }
+                    if root.page == 1: Arrive { Chain { } }
+                    if root.page == 2: Arrive { Privacy { } }
+                    if root.page == 3: Arrive { Network { } }
+                    if root.page == 4: Arrive { Mining { } }
+                    if root.page == 5: Arrive { Wallet { } }
                 }
                 // one honest sentence, always there
                 HorizontalLayout {

@@ -69,6 +69,7 @@ fn show(ui: &App, f: feed::Frame, last_sealed: &std::cell::Cell<u64>, clock: Ins
     d.set_endpoint(f.endpoint.into());
     d.set_remote(f.remote);
     d.set_problem(f.problem.into());
+    d.set_since_time(f.since_time.into());
     if !f.online {
         return; // keep the last good numbers on screen; the sentence says what is wrong
     }
@@ -124,7 +125,6 @@ fn show(ui: &App, f: feed::Frame, last_sealed: &std::cell::Cell<u64>, clock: Ins
     if !f.since_blocks.is_empty() {
         d.set_since_blocks(f.since_blocks.into());
     }
-    d.set_since_time(f.since_time.into());
     d.set_hashrate(f.hashrate.into());
     d.set_hashrate_unit(f.hashrate_unit.into());
     d.set_hash_bars(model(f.hash_bars));
@@ -220,6 +220,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(p) = arg(&args, "--page").and_then(|p| p.parse::<i32>().ok()) {
         ui.set_page((p - 1).clamp(0, 5));
+    }
+    // --keys: start with the list of keys shown (the same list `?` opens).
+    if args.iter().any(|a| a == "--keys") {
+        ui.set_help(true);
     }
 
     let toast = {

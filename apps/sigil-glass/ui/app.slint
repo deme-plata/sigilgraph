@@ -1254,6 +1254,16 @@ export component App inherits Window {
 
     in-out property <int> page: 0;
     in-out property <bool> palette: false;
+    // the list of keys, opened with `?`
+    in-out property <bool> help: false;
+    property <[{key: string, what: string}]> key-list: [
+        { key: "1 – 6", what: "go to a page: Overview, Chain, Privacy, Network, Mining, Wallet" },
+        { key: "←  →", what: "the page before, the page after" },
+        { key: "Ctrl K", what: "go anywhere or do anything by typing a few letters" },
+        { key: "M", what: "hide addresses and names (for sharing your screen), and show them again" },
+        { key: "?", what: "this list" },
+        { key: "Esc", what: "close this list, or the Ctrl K box" },
+    ];
     property <[string]> titles: ["Overview", "Chain", "Privacy", "Network", "Mining", "Wallet"];
 
     // Put `s` on the clipboard (called from Rust, which has no clipboard of its own).
@@ -1285,6 +1295,10 @@ export component App inherits Window {
             }
             if (e.text == Key.Escape && root.palette) { root.palette = false; return accept; }
             if (root.palette) { return reject; }
+            if (e.text == Key.Escape && root.help) { root.help = false; return accept; }
+            if (e.text == "?") { root.help = !root.help; return accept; }
+            if (e.text == Key.RightArrow) { root.page = Math.mod(root.page + 1, 6); return accept; }
+            if (e.text == Key.LeftArrow) { root.page = Math.mod(root.page + 5, 6); return accept; }
             if (e.text == "1") { root.page = 0; return accept; }
             if (e.text == "2") { root.page = 1; return accept; }
             if (e.text == "3") { root.page = 2; return accept; }
@@ -1463,6 +1477,43 @@ export component App inherits Window {
     }
 
     // Ctrl+K: go anywhere, do anything, by typing a few letters
+    // the list of keys
+    if root.help: Rectangle {
+        background: #000000a0;
+        TouchArea { clicked => { root.help = false; keys.focus(); } }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                alignment: center;
+                Card {
+                    title: "KEYS";
+                    aside: "Esc or a click closes this";
+                    lit: true;
+                    width: 600px;
+                    VerticalLayout {
+                        spacing: 6px;
+                        for k in root.key-list: HorizontalLayout {
+                            spacing: 14px;
+                            height: 32px;
+                            VerticalLayout {
+                                alignment: center;
+                                width: 86px;
+                                Rectangle {
+                                    height: 24px;
+                                    border-radius: 6px;
+                                    background: Theme.panel-2;
+                                    border-width: 1px;
+                                    border-color: Theme.line;
+                                    Text { text: k.key; color: Theme.text; font-family: Theme.mono; font-size: 12px; horizontal-alignment: center; vertical-alignment: center; }
+                                }
+                            }
+                            Text { text: k.what; color: Theme.dim; font-size: 12.5px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        }
+                    }
+                }
+            }
+        }
+    }
     if root.palette: Rectangle {
         background: #000000a0;
         TouchArea { clicked => { root.palette = false; keys.focus(); } }

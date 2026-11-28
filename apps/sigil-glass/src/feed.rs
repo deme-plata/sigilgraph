@@ -228,6 +228,11 @@ pub fn find_node(wanted: &str) -> String {
 /// One round: ask, remember, and say what to show. `started` is when the window opened.
 fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Instant, shared: &Shared) -> Frame {
     let mut f = Frame { endpoint: node.host(), remote: is_remote(&node.base), cap: "21,000,000".into(), ..Default::default() };
+    // How long the window has been open — counted whether or not the node answers.
+    f.since_time = match started.elapsed().as_secs() {
+        0..=1 => "a moment".into(),
+        s => view::ago(s),
+    };
     let cert = node.certificate();
     let integrity = node.integrity();
     let miners = node.miners();
@@ -257,15 +262,11 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     let tip = integrity.height.or(integrity.applied_height).unwrap_or(0).max(miners.height.saturating_sub(1)).max(cert.height);
     let rate = mem.rate.push(started.elapsed().as_secs_f64(), tip);
     let gap = tip.saturating_sub(cert.height);
-    // Since this window opened: how long, and how far the chain has come in that time.
+    // Since this window opened: how far the chain has come in that time.
     if tip > 0 {
         let first = *mem.first_tip.get_or_insert(tip);
         f.since_blocks = view::int(tip.saturating_sub(first));
     }
-    f.since_time = match started.elapsed().as_secs() {
-        0..=1 => "a moment".into(),
-        s => view::ago(s),
-    };
     f.height = view::int(tip);
     f.sealed_height = view::int(cert.height);
     f.sealed_n = cert.height;

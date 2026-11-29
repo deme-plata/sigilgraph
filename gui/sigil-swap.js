@@ -354,6 +354,9 @@
     action();
   }
   async function balances() {
+    // A wallet 'change' (e.g. MetaMask connected from the bridge) can arrive before the swap ever loaded its
+    // network list; S.net was null and this threw "Cannot read properties of null (reading 'key')" (since 11-19).
+    if (!S.net) { action(); return; }
     var st = MM.getState(), acct = st.account, sell = S.sell, key = S.net.key;
     S.bal = null; S.native = null; ['exGas', 'exBalQ', 'exBalW'].forEach(function (i) { $(i).textContent = '—'; });
     if (!acct || !ready()) { $('exBalance').textContent = acct ? 'Balance —' : 'Connect to see balance'; action(); return; }
@@ -520,6 +523,8 @@
   if (S.inline) { boot(); if (MM.resume) MM.resume().catch(function () {}); }
 
   // ── bridge modal wrapper: kept from exchange-v1 unchanged except the market token it names ──
+  // bridgeStudio-20261130: the bridge view gets the studio layout too (notice | form | wallets + bridge facts).
+  // Display only: existing nodes are moved, not rebuilt; the page's bridge code finds them by id.
   var bridgeBusy = false;
   var bridge = $('xchain-modal'), box = bridge && bridge.querySelector('.xc-box');
   if (box) {
@@ -535,14 +540,65 @@
     $('xcAmt').setAttribute('aria-label', 'Bridge amount'); $('xcDest').setAttribute('aria-label', 'Destination wallet address'); $('xcMsg').setAttribute('role', 'status'); $('xcMsg').setAttribute('aria-live', 'polite');
     bridge.querySelector('.xc-x').setAttribute('aria-label', 'Close bridge');
     bridge.querySelectorAll('.xc-half').forEach(function (e) { e.setAttribute('role', 'button'); e.tabIndex = 0; e.onkeydown = function (k) { if (k.key === 'Enter' || k.key === ' ') { k.preventDefault(); e.click(); } }; });
+    var xSub = $('xcSub'); if (xSub) xSub.textContent = 'Move native SIGIL to Polygon as a wrapped token and back, 1:1.';
+    var xcs = el('div', 'xcs-body'), xMain = el('div', 'xcs-main'), xSide = el('aside', 'xcs-side');
+    xSide.setAttribute('aria-label', 'Your wallets and the bridge');
+    var amtBlock = $('xcAmt').closest('.xc-bd > div'), destBlock = $('xcDest').closest('.xc-bd > div');
+    var xSteps = el('ol', 'ex-progress xcs-steps'); xSteps.id = 'xcSteps'; xSteps.setAttribute('aria-label', 'How this transfer works');
+    [$('xcRail'), bridge.querySelector('.xc-flow'), amtBlock, destBlock, xSteps, $('xcGo'), $('xcMsg')].forEach(function (n) { if (n) xMain.appendChild(n); });
+    xSide.innerHTML = '<div class="ex-eyebrow">Your SIGIL wallet</div><div class="ex-acct" id="xcsAddr">—</div>' +
+      '<div class="ex-rows">' + row('Public', 'xcsPub') + row('Private', 'xcsPriv') + '</div>' +
+      '<div class="ex-eyebrow">Polygon wallet</div><div id="xcsMMSlot"></div>' +
+      '<div class="ex-eyebrow">The bridge</div>' +
+      '<div class="ex-rows">' + row('Status', 'xcsState') + row('Rate', 'xcsRate') + row('Per transfer', 'xcsLimits') + row('Token', 'xcsToken') + '</div>';
+    var mmBox = bridge.querySelector('.xc-mm'), slot = xSide.querySelector('#xcsMMSlot'); if (mmBox && slot) slot.replaceWith(mmBox);
+    xSide.appendChild(route); xSide.appendChild(note);
+    var statusLink = el('div', 'ex-foot'); statusLink.innerHTML = '<a href="/bridge/index.html" target="_blank" rel="noopener noreferrer">Bridge status page ↗</a>'; xSide.appendChild(statusLink);
+    if ($('xcNote')) xcs.appendChild($('xcNote'));
+    xcs.appendChild(xMain); xcs.appendChild(xSide); $('xcForm').appendChild(xcs);
+    var lastV7 = null;
+    function glyphs(x) { try { return x == null ? null : BigInt(x); } catch (_) { return null; } }
+    function symB() { var t = MM.TOKEN && MM.TOKEN.address, mk = S.net && S.net.wsigil; return (lastV7 && lastV7.symbol) || (mk && t && lc(mk.address) === lc(t) ? mk.symbol : 'wSIGIL'); }
+    function paintBridgeWallet() {
+      var a = String(window.MINE_ADDR || window.ADDR || '').toLowerCase(), ok = /^[0-9a-f]{64}$/.test(a), ad = $('xcsAddr');
+      if (ad) { ad.textContent = ok ? a.slice(0, 8) + '…' + a.slice(-6) : 'No wallet open'; ad.title = ok ? a : ''; ad.className = 'ex-acct' + (ok ? ' is-on' : ''); }
+      var pub = glyphs(window.SIGIL_RAW), priv = glyphs(window.__sigilShieldRaw);
+      if ($('xcsPub')) $('xcsPub').textContent = pub == null ? '—' : fmt(pub, 10, 4) + '\u00a0SIGIL';
+      if ($('xcsPriv')) $('xcsPriv').textContent = priv == null ? 'not counted yet' : fmt(priv, 10, 4) + '\u00a0SIGIL';
+    }
+    function paintSteps() {
+      var back = bridge.dataset.dir === 'to_sigil', sym = symB();
+      var list = back ? ['Confirm the burn', 'Burn on Polygon (MetaMask)', 'SIGIL paid to you privately']
+        : (lastV7 ? ['Review in the Send window', 'Private payment to the vault', sym + ' minted on Polygon'] : ['Sign the lock', 'Lock settles on SIGIL', sym + ' minted on Polygon']);
+      xSteps.innerHTML = list.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('');
+    }
+    function paintBridgeFacts() {
+      function paintToken() {
+        var t = MM.TOKEN && MM.TOKEN.address, sym = symB();
+        $('xcsRate').textContent = '1 SIGIL = 1 ' + sym;
+        $('xcsToken').innerHTML = t ? '<a href="https://polygonscan.com/token/' + esc(t) + '" target="_blank" rel="noopener noreferrer">' + esc(sym + ' ' + short(lc(t))) + ' ↗</a>' : '—';
+      }
+      paintToken();
+      var st = $('xcsState'); st.textContent = 'Checking…'; st.className = '';
+      $('xcsLimits').textContent = '—'; paintSteps();
+      if (typeof window.sigilBridgeV7 !== 'function') { st.textContent = 'Unknown'; return; }
+      window.sigilBridgeV7().then(function (v) {
+        lastV7 = v; paintSteps(); paintToken();
+        if (!v) { st.textContent = 'Not open'; st.className = 'xcs-bad'; st.title = 'The bridge program publishes no fresh status.'; return; }
+        st.textContent = v.active ? 'Open' : 'Not open'; st.className = v.active ? 'xcs-ok' : 'xcs-bad'; st.title = (v.why_not || []).join(' · ');
+        var L = v.limits || {}, lo = glyphs(L.min), hi = glyphs(L.per_transfer);
+        if (lo != null && hi != null) $('xcsLimits').textContent = fmt(lo, 10, 4) + ' – ' + fmt(hi, 10, 4) + '\u00a0SIGIL';
+      }).catch(function () { st.textContent = 'Unknown'; });
+    }
+    try { window.addEventListener('sigil-private-balance', function () { if (bridge.style.display === 'flex') paintBridgeWallet(); }); } catch (_) {}
     var summary = function () {
       var back = bridge.dataset.dir === 'to_sigil', t = MM.TOKEN.address, mk = S.net && S.net.wsigil;
       route.textContent = (back ? 'Polygon → native SIGIL' : 'Native SIGIL → Polygon') + ' · 1:1 wrapping · bridge token ' + t + '.' +
         (mk ? (lc(mk.address) === lc(t) ? ' The market on ' + S.net.label + ' trades this same token (' + (mk.symbol || 'wSIGIL') + ').'
           : ' The market trades ' + (mk.symbol || 'wSIGIL') + ' (' + mk.address + ') on ' + S.net.label + '; these can be different contracts.') : '');
     };
-    window.xcSetDir = function (d) { if (bridgeBusy) return; originalDir(d); summary(); };
-    window.openXChain = function (d) { if (S.busy || bridgeBusy) return; close(); S.returnFocus = document.activeElement; originalBridge(d); document.body.style.overflow = 'hidden'; summary(); $('xcAmt').focus(); };
+    window.xcSetDir = function (d) { if (bridgeBusy) return; originalDir(d); summary(); paintBridgeWallet(); paintBridgeFacts(); };
+    window.openXChain = function (d) { if (S.busy || bridgeBusy) return; close(); S.returnFocus = document.activeElement; originalBridge(d); document.body.style.overflow = 'hidden'; summary(); paintBridgeWallet(); paintBridgeFacts(); boot(); $('xcAmt').focus(); };
     window.closeXChain = function () { if (bridgeBusy) return; originalClose(); document.body.style.overflow = ''; if (S.returnFocus && S.returnFocus.focus) S.returnFocus.focus(); };
     window.openBridge = function () { window.openXChain('to_polygon'); }; window.openBridgeFrom = window.openBridge;
     window.xcGo = async function () {

@@ -178,6 +178,8 @@
 #xchain-modal .xc-msg{font:12px/1.7 var(--ex-font)!important}
 
 @media(max-width:760px){
+  /* the two-column rule above must not reach phones: the bridge box goes back to one column (missed 11-30 00:12, fixed 00:5x) */
+  #xchain-modal .xc-box{grid-template-columns:minmax(0,1fr)!important}
   #exchange-modal .ex-dialog{display:flex!important;flex-direction:column}
   #exchange-modal .ex-aside{flex:none}
   #exchange-modal:not(.ex-inline) .ex-main{flex:1 1 auto;min-height:0;max-height:none}
@@ -194,3 +196,46 @@
   #exchange-modal .ex-foot{padding:12px 16px 16px}
 }
 @media(prefers-reduced-motion:reduce){#exchange-modal .ex-flip:hover,#exchange-modal .ex-close:hover{transform:none}}
+
+/* ── bridgeStudio-20261130: the Bridge view in the same studio layout (notice | form | wallets + bridge) ── */
+#xchain-modal .xc-box #xcForm{padding:0!important;gap:0!important}
+.xcs-body{display:grid;grid-template-columns:minmax(0,1fr) var(--ex-side,300px);grid-template-areas:"notice notice" "main side";grid-template-rows:auto 1fr;flex:1 0 auto;min-width:0}
+#xchain-modal .xcs-body>#xcNote{grid-area:notice;margin:18px 22px 0;padding:11px 13px!important;font:12px/1.65 var(--ex-font)!important;color:#f1d6a2!important;background:#2a1f0e!important;border:1px solid rgba(210,154,58,.27)!important;border-radius:12px!important}
+#xchain-modal .xcs-body>#xcNote a{color:#c9bfff!important}
+.xcs-main{grid-area:main;display:flex;flex-direction:column;gap:16px;padding:18px 26px 22px;min-width:0}
+.xcs-side{grid-area:side;padding:16px 20px 22px;min-width:0;margin-top:18px;border-left:1px solid var(--ex-line);background:rgba(255,255,255,.012)}
+#xchain-modal .xcs-side .ex-row,#xchain-modal .xcs-side .ex-row{display:flex;justify-content:space-between;gap:14px;padding:9px 0;border-bottom:1px solid rgba(255,255,255,.055);font:12px/1.6 var(--ex-font);color:#93a3a9;align-items:center}
+#xchain-modal .xcs-side .ex-row strong{font-weight:500;color:#e3e9e6;text-align:right;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#xchain-modal .xcs-side .ex-row a{color:#c9bfff}
+#xchain-modal .xcs-side .xcs-ok{color:#8fe6c9}
+#xchain-modal .xcs-side .xcs-bad{color:#ffa5b2}
+#xchain-modal .xcs-side .xc-mm{margin:2px 0 0;padding:12px!important;background:rgba(4,8,7,.5)!important;border:1px solid rgba(var(--ex-acc-rgb),.16)!important;border-radius:14px!important}
+#xchain-modal .xcs-side .ex-risk{margin-top:16px;font:12px/1.65 var(--ex-font);overflow-wrap:anywhere}
+#xchain-modal .xcs-side .ex-foot{margin-top:12px;font:11.5px/1.7 var(--ex-font);color:#78898d}
+#xchain-modal .xcs-side .ex-foot a{color:#c9bfff}
+#xchain-modal #xcMMTxt{font:600 12.5px var(--ex-font)!important;color:#e3e9e6!important}
+#xchain-modal #xcMMSub{font:11.5px var(--ex-font)!important;color:#93a3a9!important}
+#xchain-modal .xc-lbl+span{font:11.5px/1.5 var(--ex-font)!important;color:#93a3a9!important;margin-left:12px;text-align:right}
+#xchain-modal #xcAvail{color:#e4defe!important;font-weight:600}
+#xchain-modal #xcAmt+button,#xchain-modal #xcDest+button{background:rgba(var(--ex-acc-rgb),.1)!important;border:1px solid rgba(var(--ex-acc-rgb),.35)!important;color:#e4defe!important;border-radius:12px!important;font:700 12px var(--ex-font)!important}
+#xchain-modal .xcs-steps{list-style:none;counter-reset:exs;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:0;margin:0}
+#xchain-modal .xcs-steps li{counter-increment:exs;display:flex;align-items:center;gap:7px;min-width:0;padding:7px 9px;border:1px solid rgba(255,255,255,.07);border-radius:10px;font:11.5px/1.35 var(--ex-font);color:#93a3a9}
+#xchain-modal .xcs-steps li::before{content:counter(exs);display:grid;place-items:center;flex:0 0 17px;width:17px;height:17px;border-radius:50%;border:1px solid currentColor;font-size:10px;line-height:1}
+#xchain-modal .xcs-main .xc-go{margin-top:0}
+#xchain-modal .xcs-main #xcMsg{min-height:18px}
+#xchain-modal .xcs-main .xc-flow{margin:-4px 0}
+/* receipt: the swap receipt's look */
+#xchain-modal #xcReceipt{padding:26px!important}
+#xchain-modal #xcRcTtl{font:650 13px var(--ex-font)!important;letter-spacing:.06em!important;color:#8fe6c9!important}
+#xchain-modal #xcRcAmt{font:600 30px var(--ex-font)!important;color:#f0f4f2!important}
+#xchain-modal #xcReceipt .xc-row{font:12.5px/1.6 var(--ex-font)!important;border-bottom-color:rgba(255,255,255,.055)!important}
+#xchain-modal #xcReceipt .xc-row .k{color:#93a3a9!important}
+#xchain-modal #xcReceipt .xc-row .v{color:#e3e9e6!important}
+#xchain-modal #xcRcNote{font:12px/1.7 var(--ex-font)!important;color:#b6c5bd!important;background:#111e22!important;border-color:rgba(112,216,181,.27)!important;border-radius:12px!important}
+@media(max-width:760px){
+  .xcs-body{grid-template-columns:minmax(0,1fr);grid-template-areas:"notice" "main" "side";grid-template-rows:auto auto auto}
+  #xchain-modal .xcs-body>#xcNote{margin:14px 16px 0}
+  .xcs-main{padding:16px}
+  .xcs-side{padding:14px 16px 18px;margin-top:0;border-left:0;border-top:1px solid var(--ex-line)}
+  #xchain-modal .xcs-steps{grid-template-columns:minmax(0,1fr)}
+}

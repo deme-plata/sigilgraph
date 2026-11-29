@@ -44,3 +44,153 @@
 .ex-route summary{font-weight:600}
 .ex-nets[hidden]{display:none!important}
 #exchange-modal .ex-token-body output{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* ── swapStudio-20261129: the exchange window (Swap + Bridge) in the Send studio's layout ──
+   Same recipe as the wallet's shared modal theme (sigil-wallet-codex.css "Unified wallet overlays"):
+   dark panel, accent hairline on top, header band with a 42 px icon tile. Accent = the theme's swap
+   violet (#9a8df5). Self-contained, so swap.html (which does not load the wallet theme) looks the same. */
+#exchange-modal,#xchain-modal{--ex-acc:#9a8df5;--ex-acc-rgb:154,141,245;--ex-line:rgba(154,141,245,.13);--ex-dim:#8d9fae;--ex-font:"Segoe UI",Inter,system-ui,sans-serif;--ex-side:300px}
+#exchange-modal:not(.ex-inline),.xc-ov#xchain-modal{padding:clamp(10px,3vw,32px)!important;background:radial-gradient(58% 54% at 50% 20%,rgba(var(--ex-acc-rgb),.09),transparent 76%),rgba(2,5,4,.84)!important;-webkit-backdrop-filter:blur(18px) saturate(130%)!important;backdrop-filter:blur(18px) saturate(130%)!important}
+.ex-dialog,#xchain-modal .xc-box{position:relative;isolation:isolate;width:min(1160px,100%)!important;max-width:1160px!important;border:1px solid rgba(var(--ex-acc-rgb),.25)!important;border-radius:24px!important;background:radial-gradient(100% 80% at 100% 0%,rgba(78,139,255,.08),transparent 60%),radial-gradient(90% 64% at 0% 0%,rgba(var(--ex-acc-rgb),.07),transparent 62%),linear-gradient(155deg,rgba(17,28,22,.99),rgba(6,11,8,.995))!important;box-shadow:0 34px 100px rgba(0,0,0,.68),0 0 0 1px rgba(255,255,255,.018),0 0 60px rgba(var(--ex-acc-rgb),.08)!important;font-family:var(--ex-font)!important;color:#e9eef2}
+.ex-dialog::before,#xchain-modal .xc-box::before{content:"";position:absolute;z-index:6;top:0;left:12%;right:12%;height:1px;pointer-events:none;background:linear-gradient(90deg,transparent,rgba(var(--ex-acc-rgb),.75),rgba(113,169,255,.42),transparent);box-shadow:0 0 24px rgba(var(--ex-acc-rgb),.25)}
+.ex-dialog{grid-template-columns:250px minmax(0,1fr)!important}
+#xchain-modal .xc-box{grid-template-columns:250px minmax(0,1fr)!important}
+@media(prefers-reduced-motion:no-preference){#exchange-modal:not(.ex-inline) .ex-dialog{animation:exPanelIn .24s cubic-bezier(.22,1,.36,1)}}
+@keyframes exPanelIn{from{opacity:0;transform:translateY(12px) scale(.985)}to{opacity:1;transform:none}}
+
+/* left: the exchange hub (Swap | Bridge) */
+.ex-aside{padding:26px 20px!important;gap:20px!important;background:linear-gradient(180deg,rgba(var(--ex-acc-rgb),.07),transparent 45%),rgba(3,7,6,.35)!important;border-right:1px solid var(--ex-line)!important}
+.ex-brand{color:var(--ex-acc)!important;font-size:11px!important;letter-spacing:1.8px!important;font-family:var(--ex-font)}
+.ex-aside h2{font:650 26px/1.18 var(--ex-font)!important;letter-spacing:-.8px!important;color:#eef3f1}
+.ex-aside p{font-size:12.5px!important;color:var(--ex-dim)!important}
+.ex-nav{font-family:var(--ex-font)!important;color:#9fb0b6!important;border-radius:13px!important;transition:background .16s ease,border-color .16s ease,color .16s ease}
+.ex-nav:hover{background:rgba(255,255,255,.03)}
+.ex-nav[aria-current=page]{background:rgba(var(--ex-acc-rgb),.12)!important;border-color:rgba(var(--ex-acc-rgb),.38)!important;color:#ece8ff!important}
+.ex-nav small{color:#7f9196!important}
+.ex-network{border-color:var(--ex-line)!important;color:var(--ex-dim)!important;background:rgba(255,255,255,.015)}
+.ex-network b{color:#e4defe!important}.ex-network a{color:#c9bfff!important}
+
+/* right: header band + two columns */
+#exchange-modal .ex-main{padding:0!important;display:flex;flex-direction:column;min-width:0;overflow-y:auto}
+#exchange-modal:not(.ex-inline) .ex-main{max-height:calc(100dvh - 66px)}
+.ex-head{position:sticky;top:0;z-index:5;flex:none;display:flex;align-items:center;gap:14px;min-height:74px;padding:16px 22px;box-sizing:border-box;border-bottom:1px solid rgba(var(--ex-acc-rgb),.14);background:linear-gradient(180deg,rgba(22,33,28,.97),rgba(12,19,16,.96));-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px)}
+#exchange-modal.ex-inline .ex-head{position:static}
+.ex-mark,#xchain-modal .xc-hd .ex-mark{display:grid;place-items:center;width:42px;height:42px;flex:0 0 42px;color:var(--ex-acc);border:1px solid rgba(var(--ex-acc-rgb),.24);border-radius:13px;background:rgba(var(--ex-acc-rgb),.075);box-shadow:inset 0 1px rgba(255,255,255,.035),0 0 24px rgba(var(--ex-acc-rgb),.08)}
+.ex-mark svg{width:22px;height:22px}
+.ex-headtext{flex:1;min-width:0}
+.ex-head h1{margin:0;font:650 23px/1.25 var(--ex-font);letter-spacing:-.4px;color:#f2f5f3}
+.ex-sub{font:12.5px/1.5 var(--ex-font);color:var(--ex-dim);margin-top:3px}
+#exchange-modal .ex-close,#xchain-modal .xc-x{display:grid!important;place-items:center;width:36px!important;height:36px!important;flex:0 0 36px;padding:0!important;color:#8ca198!important;border:1px solid rgba(var(--ex-acc-rgb),.18)!important;border-radius:11px!important;background:rgba(255,255,255,.025)!important;cursor:pointer;transition:color .16s ease,border-color .16s ease,background .16s ease,transform .16s ease}
+#exchange-modal .ex-close:hover,#xchain-modal .xc-x:hover{color:#eef8f4!important;border-color:rgba(var(--ex-acc-rgb),.42)!important;background:rgba(var(--ex-acc-rgb),.09)!important;transform:rotate(3deg)}
+#exchange-modal .ex-close svg,#xchain-modal .xc-x svg{width:16px;height:16px}
+
+.ex-body{display:grid;grid-template-columns:minmax(0,1fr) var(--ex-side);grid-template-areas:"notice notice" "form side";grid-template-rows:auto 1fr;flex:1 0 auto}
+.ex-form{grid-area:form;padding:18px 26px 22px;min-width:0}
+#exchange-modal .ex-banner{grid-area:notice;margin:18px 22px 0!important;font-size:12px;line-height:1.65}
+.ex-side{grid-area:side;padding:16px 20px 22px;min-width:0;margin-top:18px;border-left:1px solid var(--ex-line);background:rgba(255,255,255,.012)}
+
+/* form */
+.ex-pillrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:16px}
+.ex-pill{display:inline-flex;align-items:center;gap:8px;border:1px solid rgba(var(--ex-acc-rgb),.28);color:#d9d3ff;border-radius:30px;padding:6px 12px;font:11.5px/1.3 var(--ex-font)}
+.ex-pill::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ex-acc);flex:none}
+.ex-pill.is-real{border-color:rgba(244,184,96,.38);color:#f3dcae}
+.ex-pill.is-real::before{background:#f4b860;box-shadow:0 0 8px rgba(244,184,96,.6)}
+.ex-pill.is-test::before{background:#73e5c2;box-shadow:0 0 8px rgba(115,229,194,.6)}
+#exchange-modal .ex-nets{margin:0}
+#exchange-modal .ex-segment{background:rgba(4,8,7,.72);border:1px solid rgba(var(--ex-acc-rgb),.12);border-radius:13px;margin-bottom:14px}
+#exchange-modal .ex-segment button{font:600 13px var(--ex-font);color:#93a3a9;border-radius:9px;transition:background .16s ease,color .16s ease}
+#exchange-modal .ex-segment button[aria-pressed=true]{background:rgba(var(--ex-acc-rgb),.16);color:#ece8ff;box-shadow:inset 0 0 0 1px rgba(var(--ex-acc-rgb),.35)}
+#exchange-modal .ex-token{padding:16px 18px;border:1px solid rgba(var(--ex-acc-rgb),.16);border-radius:16px;background:radial-gradient(80% 120% at 100% 0%,rgba(78,139,255,.07),transparent 65%),linear-gradient(155deg,rgba(18,27,23,.86),rgba(8,14,10,.92));box-shadow:inset 0 1px rgba(255,255,255,.025);transition:border-color .16s ease,box-shadow .16s ease}
+#exchange-modal .ex-token:focus-within{border-color:rgba(var(--ex-acc-rgb),.55);box-shadow:0 0 0 3px rgba(var(--ex-acc-rgb),.09),0 0 24px rgba(var(--ex-acc-rgb),.07)}
+#exchange-modal .ex-token-out{background:rgba(4,8,7,.5)}
+#exchange-modal .ex-token-head{font:12px var(--ex-font);color:#93a3a9}
+#exchange-modal .ex-token-head label{color:#cbd4cf;font-weight:600}
+#exchange-modal .ex-token-body{margin-top:10px}
+#exchange-modal .ex-token-body input,#exchange-modal .ex-token-body output{font:500 30px/1.25 var(--ex-font);letter-spacing:-.6px;font-variant-numeric:tabular-nums;color:#f0f4f2}
+#exchange-modal .ex-token-body input:focus-visible{outline:none!important}
+#exchange-modal .ex-symbol{background:rgba(var(--ex-acc-rgb),.12);border:1px solid rgba(var(--ex-acc-rgb),.3);color:#e4defe;font:600 13px var(--ex-font);padding:8px 13px}
+#exchange-modal .ex-percents{margin-top:12px}
+#exchange-modal .ex-percents button{border:1px solid rgba(var(--ex-acc-rgb),.2);background:rgba(var(--ex-acc-rgb),.06);color:#cfc8f7;border-radius:8px;padding:5px 11px;font:600 11px var(--ex-font)}
+#exchange-modal .ex-flip{display:grid;place-items:center;width:38px;height:38px;margin:-9px auto;padding:0;border:4px solid #0c1411;border-radius:12px;color:#ddd6ff;background:linear-gradient(145deg,rgba(154,141,245,.24),rgba(16,163,127,.12));box-shadow:0 8px 22px rgba(0,0,0,.22);transition:transform .2s ease}
+#exchange-modal .ex-flip:hover{transform:rotate(180deg)}
+#exchange-modal .ex-flip svg{width:16px;height:16px}
+#exchange-modal .ex-quote{margin-top:14px}
+#exchange-modal .ex-row{padding:9px 0;border-bottom:1px solid rgba(255,255,255,.055);font:12.5px/1.6 var(--ex-font);color:#93a3a9;align-items:center}
+#exchange-modal .ex-row strong{font-weight:500;color:#e3e9e6;font-variant-numeric:tabular-nums}
+#exchange-modal .ex-row.ex-settings{margin:0}
+#exchange-modal .ex-row.ex-settings label{color:#93a3a9}
+#exchange-modal .ex-settings select{background:rgba(4,8,7,.8);color:#e4defe;border:1px solid rgba(var(--ex-acc-rgb),.25);border-radius:9px;padding:6px 8px;font:12px var(--ex-font)}
+/* while the review card is open it repeats the quote, so the rows fold away (no :has() support = rows stay) */
+#exchange-modal .ex-form:has(#exReview:not([hidden])) .ex-quote{display:none}
+#exchange-modal .ex-review{margin-top:16px;padding:18px;border:1px solid rgba(var(--ex-acc-rgb),.45);border-radius:16px;background:rgba(var(--ex-acc-rgb),.055)}
+#exchange-modal .ex-review h3{margin:0;font:600 18px/1.3 var(--ex-font);color:#ece6ff}
+#exchange-modal .ex-review .ex-sub{margin:2px 0 8px}
+#exchange-modal .ex-review p{font:12px/1.75 var(--ex-font);color:#9fb0b6;margin:12px 0}
+#exchange-modal .ex-review p strong{color:#f3dcae;font-weight:600}
+.ex-btn{border:1px solid rgba(var(--ex-acc-rgb),.28);border-radius:10px;background:rgba(255,255,255,.03);color:#d6d0f5;padding:8px 13px;font:600 12px var(--ex-font);cursor:pointer}
+.ex-btn:hover{background:rgba(var(--ex-acc-rgb),.09)}
+#exchange-modal .ex-action,#xchain-modal .xc-go{min-height:50px;margin-top:16px;color:#120e26!important;border:1px solid rgba(var(--ex-acc-rgb),.25)!important;border-radius:13px!important;background:linear-gradient(135deg,#e2dcff 0%,#a99df7 46%,#71a9ff 118%)!important;box-shadow:0 12px 28px rgba(var(--ex-acc-rgb),.18),inset 0 1px rgba(255,255,255,.3)!important;font:760 13px var(--ex-font)!important;letter-spacing:.05em!important;transition:transform .16s ease,box-shadow .16s ease,filter .16s ease}
+#exchange-modal .ex-action:not(:disabled):hover,#xchain-modal .xc-go:not(:disabled):hover{transform:translateY(-1px);filter:saturate(1.08) brightness(1.04);box-shadow:0 16px 36px rgba(var(--ex-acc-rgb),.26),inset 0 1px rgba(255,255,255,.34)!important}
+#exchange-modal .ex-action:disabled,#xchain-modal .xc-go:disabled{opacity:.46!important;filter:grayscale(.35)}
+#exchange-modal .ex-progress{list-style:none;counter-reset:exs;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;padding:0;margin:12px 0 0}
+#exchange-modal .ex-progress li{counter-increment:exs;display:flex;align-items:center;gap:7px;min-width:0;padding:7px 9px;border:1px solid rgba(255,255,255,.07);border-radius:10px;font:11.5px var(--ex-font);color:#7f9196;white-space:nowrap;overflow:hidden}
+#exchange-modal .ex-progress li::before{content:counter(exs);display:grid;place-items:center;flex:0 0 17px;width:17px;height:17px;border-radius:50%;border:1px solid currentColor;font-size:10px;line-height:1}
+#exchange-modal .ex-progress li.on{color:#ece8ff;border-color:rgba(var(--ex-acc-rgb),.5);background:rgba(var(--ex-acc-rgb),.1)}
+#exchange-modal .ex-progress li.done{color:#8fe6c9;border-color:rgba(63,208,166,.28)}
+#exchange-modal .ex-progress li.done::before{content:"✓"}
+#exchange-modal .ex-message{font:12px/1.7 var(--ex-font);margin-top:10px;min-height:20px}
+#exchange-modal .ex-receipt{font-family:var(--ex-font)}
+
+/* side: your wallet + the pool */
+.ex-eyebrow{font:650 10px/1.5 var(--ex-font);letter-spacing:1.6px;text-transform:uppercase;color:#a89acb;margin:22px 0 8px}
+.ex-side>.ex-eyebrow:first-child{margin-top:8px}
+.ex-acct{font:600 19px/1.3 var(--ex-font);color:#d6dcd9;overflow-wrap:anywhere}
+.ex-acct.is-on{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:16px;color:#e6e1fc}
+.ex-acct.is-on::before{content:"";display:inline-block;width:7px;height:7px;margin-right:9px;vertical-align:middle;border-radius:50%;background:#73e5c2;box-shadow:0 0 8px rgba(115,229,194,.8)}
+.ex-side .ex-sub{margin:4px 0 6px}
+.ex-side .ex-rows{margin-top:4px}
+#exchange-modal .ex-side .ex-row{font-size:12px}
+#exchange-modal .ex-side .ex-route{margin-top:14px;background:rgba(4,8,7,.5);border-color:rgba(var(--ex-acc-rgb),.14)}
+#exchange-modal .ex-side .ex-risk{margin-top:12px}
+#exchange-modal .ex-foot{flex:none;margin:0;padding:14px 26px 20px;border-top:1px solid var(--ex-line);color:#78898d}
+
+/* bridge view: same header band */
+#xchain-modal .xc-hd{min-height:74px;box-sizing:border-box;padding:16px 22px!important;gap:14px!important;border-bottom:1px solid rgba(var(--ex-acc-rgb),.14)!important;background:linear-gradient(180deg,rgba(22,33,28,.97),rgba(12,19,16,.96))!important}
+#xchain-modal .xc-ttl{font:650 23px/1.25 var(--ex-font)!important;letter-spacing:-.4px!important;color:#f2f5f3!important;text-transform:none!important}
+#xchain-modal .xc-sub{font:12.5px/1.5 var(--ex-font)!important;color:var(--ex-dim)!important;margin-top:3px!important}
+/* bridge form: same inputs, chips and buttons as the swap form (its own CSS is cyan; inline styles untouched) */
+#xchain-modal .xc-rail{background:rgba(4,8,7,.72)!important;border:1px solid rgba(var(--ex-acc-rgb),.14)!important;border-radius:13px!important}
+#xchain-modal .xc-knob{background:rgba(var(--ex-acc-rgb),.16)!important;border:1px solid rgba(var(--ex-acc-rgb),.42)!important;border-radius:10px!important}
+#xchain-modal .xc-half .n{font:650 12.5px var(--ex-font)!important;letter-spacing:.02em!important;color:#93a3a9!important}
+#xchain-modal.xc-ov[data-dir="to_polygon"] .xc-half[data-h="0"] .n,#xchain-modal.xc-ov[data-dir="to_sigil"] .xc-half[data-h="1"] .n{color:#ece8ff!important}
+#xchain-modal .xc-half .s{font:11px var(--ex-font)!important;color:#7f9196!important}
+#xchain-modal .xc-chip{background:rgba(4,8,7,.6)!important;border-color:rgba(var(--ex-acc-rgb),.18)!important;border-radius:20px!important;font-family:var(--ex-font)!important;color:#cbd4cf}
+#xchain-modal .xc-swap{background:linear-gradient(145deg,rgba(154,141,245,.24),rgba(16,163,127,.12))!important;border-color:rgba(var(--ex-acc-rgb),.4)!important;color:#ddd6ff!important;border-radius:11px!important}
+#xchain-modal .xc-lbl{font:600 12px var(--ex-font)!important;letter-spacing:0!important;text-transform:none!important;color:#cbd4cf!important}
+#xchain-modal .xc-amt,#xchain-modal .xc-in{border:1px solid rgba(var(--ex-acc-rgb),.18)!important;border-radius:13px!important;background:linear-gradient(155deg,rgba(18,27,23,.86),rgba(8,14,10,.92))!important;color:#f0f4f2!important}
+#xchain-modal .xc-amt{font:500 28px var(--ex-font)!important;font-variant-numeric:tabular-nums}
+#xchain-modal .xc-amt:focus,#xchain-modal .xc-in:focus{outline:none!important;border-color:rgba(var(--ex-acc-rgb),.55)!important;box-shadow:0 0 0 3px rgba(var(--ex-acc-rgb),.09)!important}
+#xchain-modal .xc-pct{background:rgba(var(--ex-acc-rgb),.06)!important;border-color:rgba(var(--ex-acc-rgb),.2)!important;color:#cfc8f7!important;font:600 11px var(--ex-font)!important}
+#xchain-modal .xc-rng{background:linear-gradient(90deg,var(--ex-acc) var(--p,0%),rgba(var(--ex-acc-rgb),.16) var(--p,0%))!important}
+#xchain-modal .xc-rng::-webkit-slider-thumb{border-color:var(--ex-acc)!important;background:#0c1411!important;box-shadow:0 0 9px rgba(var(--ex-acc-rgb),.6)!important}
+#xchain-modal .xc-mm{background:rgba(4,8,7,.5)!important;border-color:rgba(var(--ex-acc-rgb),.16)!important;border-radius:14px!important;font-family:var(--ex-font)}
+#xchain-modal .xc-mmb{background:rgba(var(--ex-acc-rgb),.1)!important;border-color:rgba(var(--ex-acc-rgb),.4)!important;color:#e4defe!important;font:650 11px var(--ex-font)!important;border-radius:10px!important}
+#xchain-modal .xc-msg{font:12px/1.7 var(--ex-font)!important}
+
+@media(max-width:760px){
+  #exchange-modal .ex-dialog{display:flex!important;flex-direction:column}
+  #exchange-modal .ex-aside{flex:none}
+  #exchange-modal:not(.ex-inline) .ex-main{flex:1 1 auto;min-height:0;max-height:none}
+  .ex-body{grid-template-columns:minmax(0,1fr);grid-template-areas:"notice" "form" "side";grid-template-rows:auto auto auto;background:none}
+  #exchange-modal .ex-banner{margin:14px 16px 0!important}
+  .ex-form{padding:16px}
+  .ex-side{padding:14px 16px 18px;margin-top:0;border-left:0;border-top:1px solid var(--ex-line)}
+  .ex-head,#xchain-modal .xc-hd{min-height:0;padding:12px 16px!important;gap:12px!important}
+  .ex-head h1,#xchain-modal .xc-ttl{font-size:19px!important}
+  .ex-mark,#xchain-modal .xc-hd .ex-mark{width:36px;height:36px;flex-basis:36px;border-radius:11px}
+  .ex-mark svg{width:19px;height:19px}
+  #exchange-modal .ex-token-body input,#exchange-modal .ex-token-body output{font-size:25px}
+  #exchange-modal .ex-progress{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #exchange-modal .ex-foot{padding:12px 16px 16px}
+}
+@media(prefers-reduced-motion:reduce){#exchange-modal .ex-flip:hover,#exchange-modal .ex-close:hover{transform:none}}

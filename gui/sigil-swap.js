@@ -17,6 +17,8 @@
  * minimum is never lowered after approval, 15 % price-impact refusal, the bridge-modal wrapper.
  * No keys, no backend, no dependencies. Reads go through the connected wallet when it is on the
  * right chain, otherwise through the network's public read RPCs.
+ * swapStudio-20261129: the window uses the Send studio's layout (header tile, form | wallet + pool
+ * facts, review card). Display only: every id and the whole money path are unchanged.
  */
 (function () {
   'use strict';
@@ -82,7 +84,7 @@
   }
   function plain(n, dp) { return fmt(n, dp).replace(/,/g, ''); }
   function num(n, dp) { return Number(n) / Math.pow(10, dp); }
-  function sig(x) { if (!isFinite(x) || x === 0) return '0'; var a = Math.abs(x); return a >= 1 ? x.toLocaleString(undefined, { maximumFractionDigits: 4 }) : x.toPrecision(4).replace(/0+$/, '').replace(/\.$/, ''); }
+  function sig(x) { if (!isFinite(x) || x === 0) return '0'; var a = Math.abs(x); return a >= 1 ? x.toLocaleString('en-US', { maximumFractionDigits: 4 }) : x.toPrecision(4).replace(/0+$/, '').replace(/\.$/, ''); }
   function short(a) { return a ? a.slice(0, 6) + '…' + a.slice(-4) : ''; }
 
   // ── network config ──────────────────────────────────────────────────────
@@ -204,6 +206,14 @@
     document.head.appendChild(l);
   })();
   function row(k, id) { return '<div class="ex-row"><span>' + k + '</span><strong id="' + id + '">—</strong></div>'; }
+  function rowL(k, kid, id) { return '<div class="ex-row"><span id="' + kid + '">' + k + '</span><strong id="' + id + '">—</strong></div>'; }
+  function svg(d) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + d + '</svg>'; }
+  var ICON = {
+    swap: svg('<path d="M7 4 3 8l4 4"/><path d="M3 8h13a4 4 0 0 1 4 4"/><path d="m17 20 4-4-4-4"/><path d="M21 16H8a4 4 0 0 1-4-4"/>'),
+    bridge: svg('<path d="M3 17h18"/><path d="M5 17v-4a7 7 0 0 1 14 0v4"/><path d="M9 17v-3"/><path d="M15 17v-3"/><path d="M3 9h3M18 9h3"/>'),
+    flip: svg('<path d="M12 4v16"/><path d="m6 14 6 6 6-6"/>'),
+    close: svg('<path d="M6 6l12 12M18 6 6 18"/>')
+  };
   var hasBridge = !!$('xchain-modal');
   function aside(active) {
     var a = el('aside', 'ex-aside');
@@ -219,27 +229,37 @@
   var inlineHost = $('sigil-swap-inline');
   var m = el('div'); m.id = 'exchange-modal';
   if (inlineHost) { S.inline = true; m.className = 'ex-inline'; } else m.style.cssText = 'display:none;position:fixed;inset:0;z-index:10008;align-items:center;justify-content:center';
-  m.innerHTML = '<div class="ex-dialog" role="' + (S.inline ? 'region' : 'dialog') + '"' + (S.inline ? '' : ' aria-modal="true"') + ' aria-labelledby="exTitle"><main class="ex-main">' +
-    '<div class="ex-top"><h1 id="exTitle">Swap wSIGIL</h1>' + (S.inline ? '' : '<button class="ex-close" id="exClose" aria-label="Close swap">×</button>') + '</div>' +
-    '<div class="ex-nets" id="exNets" role="group" aria-label="Network"></div>' +
-    '<div class="ex-banner" id="exBanner" hidden></div>' +
-    '<div class="ex-segment"><button id="exBuy" aria-pressed="true">Buy wSIGIL</button><button id="exSell" aria-pressed="false">Sell wSIGIL</button></div>' +
+  m.innerHTML = '<div class="ex-dialog" role="' + (S.inline ? 'region' : 'dialog') + '"' + (S.inline ? '' : ' aria-modal="true"') + ' aria-labelledby="exTitle" aria-describedby="exSub"><main class="ex-main">' +
+    '<div class="ex-head"><div class="ex-mark">' + ICON.swap + '</div><div class="ex-headtext"><h1 id="exTitle">Swap wSIGIL</h1><div class="ex-sub" id="exSub">Buy or sell wrapped SIGIL for USDC. One reviewed flow.</div></div>' +
+    (S.inline ? '' : '<button class="ex-close" id="exClose" aria-label="Close swap">' + ICON.close + '</button>') + '</div>' +
+    '<div class="ex-body">' +
+    '<section class="ex-form" aria-label="Trade">' +
+    '<div class="ex-pillrow"><span class="ex-pill" id="exPill">Loading network…</span><div class="ex-nets" id="exNets" role="group" aria-label="Network"></div></div>' +
+    '<div class="ex-segment" role="group" aria-label="Direction"><button id="exBuy" aria-pressed="true">Buy wSIGIL</button><button id="exSell" aria-pressed="false">Sell wSIGIL</button></div>' +
     '<div class="ex-token"><div class="ex-token-head"><label for="exAmount">You pay</label><span id="exBalance">Connect to see balance</span></div>' +
     '<div class="ex-token-body"><input id="exAmount" inputmode="decimal" autocomplete="off" placeholder="0.00" aria-describedby="exMessage"><span class="ex-symbol" id="exIn">USDC</span></div>' +
     '<div class="ex-percents"><button data-pct="25">25%</button><button data-pct="50">50%</button><button data-pct="100">Max</button></div></div>' +
-    '<button class="ex-flip" id="exFlip" aria-label="Reverse swap direction">↓</button>' +
-    '<div class="ex-token"><div class="ex-token-head"><span>You receive · estimate</span><span id="exOutNet">—</span></div>' +
-    '<div class="ex-token-body"><output id="exOutput">—</output><span class="ex-symbol" id="exOut">wSIGIL</span></div></div>' +
-    '<div class="ex-settings"><span>Slippage tolerance</span><select id="exSlippage" aria-label="Slippage tolerance"><option value="50">0.5%</option><option value="100" selected>1.0%</option><option value="200">2.0%</option></select></div>' +
-    '<div class="ex-rows">' + row('Price', 'exPrice') + row('Minimum received', 'exMin') + row('Price impact', 'exImpact') + row('Pool liquidity · estimated', 'exLiquidity') + row('Liquidity provider fee', 'exFee') + row('Your POL for gas', 'exGas') + '</div>' +
-    '<details class="ex-route" id="exRoute"><summary id="exRouteSum">Checking the route on chain…</summary><ul id="exRouteList"></ul></details>' +
-    '<div class="ex-risk" id="exRisk">Reading the pool…</div>' +
+    '<button class="ex-flip" id="exFlip" aria-label="Reverse swap direction">' + ICON.flip + '</button>' +
+    '<div class="ex-token ex-token-out"><div class="ex-token-head"><span>You receive · estimate</span><span id="exOutNet">—</span></div>' +
+    '<div class="ex-token-body"><output id="exOutput" aria-live="polite">—</output><span class="ex-symbol" id="exOut">wSIGIL</span></div></div>' +
+    '<div class="ex-rows ex-quote">' + row('Minimum received', 'exMin') + row('Price impact', 'exImpact') + row('Liquidity provider fee', 'exFee') +
+    '<div class="ex-row ex-settings"><label for="exSlippage">Slippage tolerance</label><select id="exSlippage"><option value="50">0.5%</option><option value="100" selected>1.0%</option><option value="200">2.0%</option></select></div></div>' +
     '<div class="ex-review" id="exReview" hidden></div>' +
     '<button class="ex-action" id="exGo" disabled>Loading…</button>' +
-    '<div class="ex-progress" aria-label="Transaction steps"><span id="exStep1">1 · Review</span><span id="exStep2">2 · Approve</span><span id="exStep3">3 · Swap</span><span id="exStep4">4 · Confirm</span></div>' +
+    '<ol class="ex-progress" aria-label="Transaction steps"><li id="exStep1">Review</li><li id="exStep2">Approve</li><li id="exStep3">Swap</li><li id="exStep4">Confirm</li></ol>' +
     '<div class="ex-message" id="exMessage" role="status" aria-live="polite"></div>' +
     '<div id="exReceipt" class="ex-receipt" hidden></div>' +
+    '</section>' +
+    '<div class="ex-banner" id="exBanner" hidden></div>' +
+    '<aside class="ex-side" id="exSide" aria-label="Your wallet and the pool">' +
+    '<div class="ex-eyebrow">Your wallet</div><div class="ex-acct" id="exAcct">Not connected</div><div class="ex-sub" id="exAcctSub">Connect a browser wallet to see balances.</div>' +
+    '<div class="ex-rows">' + rowL('USDC', 'exBalQLabel', 'exBalQ') + rowL('wSIGIL', 'exBalWLabel', 'exBalW') + rowL('For gas', 'exGasLabel', 'exGas') + '</div>' +
+    '<div class="ex-eyebrow">The pool</div>' +
+    '<div class="ex-rows">' + row('Price', 'exPrice') + row('Liquidity (est.)', 'exLiquidity') + row('Reserves', 'exReserves') + '</div>' +
+    '<details class="ex-route" id="exRoute"><summary id="exRouteSum">Checking the route on chain…</summary><ul id="exRouteList"></ul></details>' +
+    '<div class="ex-risk" id="exRisk">Reading the pool…</div>' +
     '<div class="ex-faucets" id="exFaucets" hidden></div>' +
+    '</aside></div>' +
     '<div class="ex-foot" id="exFoot"></div>' +
     '</main></div>';
   m.firstChild.prepend(aside('swap'));
@@ -249,7 +269,13 @@
   if (nativeHeading && nativeHeading.children.length === 2) { nativeHeading.firstElementChild.textContent = 'Native SIGIL swap'; nativeHeading.lastElementChild.textContent = 'Native network · available pools load from the node'; }
 
   function say(s, bad) { $('exMessage').textContent = s; $('exMessage').classList.toggle('ex-error', !!bad); }
-  function step(n) { for (var i = 1; i <= 4; i++) $('exStep' + i).classList.toggle('on', i === n); }
+  function step(n) { for (var i = 1; i <= 4; i++) { $('exStep' + i).classList.toggle('on', i === n); $('exStep' + i).classList.toggle('done', n > 0 && i < n); } }
+  function paintAcct() {
+    var st = MM.getState(), a = $('exAcct'), sub = $('exAcctSub'); if (!a || !S.net) return;
+    if (!st.connected || !st.account) { a.textContent = 'Not connected'; a.className = 'ex-acct'; a.removeAttribute('title'); sub.textContent = 'Connect a browser wallet such as MetaMask to see your balances and trade.'; return; }
+    a.textContent = short(lc(st.account)); a.title = st.account; a.className = 'ex-acct is-on';
+    sub.textContent = onNet() ? 'Connected on ' + S.net.label + '.' : 'Connected, but on another network. The button switches it to ' + S.net.label + '.';
+  }
 
   function paintNetwork() {
     var n = S.net;
@@ -259,12 +285,12 @@
     $('exNets').querySelectorAll('[data-net]').forEach(function (b) { b.onclick = function () { useNet(b.getAttribute('data-net')); }; });
     $('exNets').hidden = S.nets.length < 2;   // one network: no tab row
     var ban = $('exBanner'); ban.hidden = !n.notice; ban.className = 'ex-banner ' + (n.testnet ? 'is-test' : 'is-real'); ban.innerHTML = '<b>' + (n.testnet ? 'TEST MONEY' : 'REAL MONEY') + '</b> ' + esc(n.notice || '');
-    document.querySelectorAll('[data-ex-swapnet]').forEach(function (e) { e.textContent = 'wSIGIL / ' + n.quote.symbol + ' · ' + (n.short || n.label); });
-    var box = m.querySelector('[data-ex-netbox]');
-    if (box) box.innerHTML = '<b>' + esc(n.label) + ' · ' + parseInt(n.chain.chainId, 16) + '</b>Gas is paid in ' + esc(n.chain.nativeCurrency.symbol) + '.' +
+    document.querySelectorAll('[data-ex-swapnet]').forEach(function (e) { e.textContent = symW() + ' / ' + n.quote.symbol + ' · ' + (n.short || n.label); });
+    // Both asides (swap AND bridge view) carry a network box; until 2026-11-29 only the swap one was painted.
+    document.querySelectorAll('[data-ex-netbox]').forEach(function (box) { box.innerHTML = '<b>' + esc(n.label) + ' · ' + parseInt(n.chain.chainId, 16) + '</b>Gas is paid in ' + esc(n.chain.nativeCurrency.symbol) + '.' +
       (n.wsigil && n.explorer ? '<br><a href="' + esc(addrLink(n.wsigil.address)) + '" target="_blank" rel="noopener noreferrer">Inspect ' + esc(symW()) + ' ↗</a>' : '') +
       (n.pair && n.explorer ? '<br><a href="' + esc(addrLink(n.pair)) + '" target="_blank" rel="noopener noreferrer">Inspect the pool ↗</a>' : '') +
-      '<br>Bridge and market contracts can differ. Check the destination token.';
+      '<br>Bridge and market contracts can differ. Check the destination token.'; });
     $('exOutNet').textContent = n.short || n.label;
     var f = $('exFaucets');
     f.hidden = !(n.testnet && n.faucets && n.faucets.length);
@@ -277,6 +303,11 @@
     if ($('exWatch')) $('exWatch').onclick = watchAsset;
     $('exIn').textContent = syms()[0]; $('exOut').textContent = syms()[1];
     $('exBuy').textContent = 'Buy ' + symW(); $('exSell').textContent = 'Sell ' + symW();
+    $('exTitle').textContent = 'Swap ' + symW();
+    $('exSub').textContent = 'Buy or sell ' + symW() + ' for ' + symQ() + ' on ' + n.label + '. One reviewed flow.';
+    var pill = $('exPill'); pill.textContent = n.label + ' · ' + (n.testnet ? 'test money' : 'real ' + symQ()); pill.className = 'ex-pill ' + (n.testnet ? 'is-test' : 'is-real');
+    $('exBalQLabel').textContent = symQ(); $('exBalWLabel').textContent = symW(); $('exGasLabel').textContent = 'For gas';
+    paintAcct();
   }
   function paintRoute() {
     var r = S.route, sum = $('exRouteSum'), list = $('exRouteList');
@@ -293,14 +324,17 @@
   }
   function paintPool() {
     var r = S.route;
-    if (!ready()) { $('exPrice').textContent = '—'; $('exLiquidity').textContent = '—'; return; }
+    if (!ready()) { $('exPrice').textContent = '—'; $('exLiquidity').textContent = '—'; $('exReserves').textContent = '—'; return; }
     var q = Q(), w = W(), p = num(r.rQ, q.decimals) / num(r.rW, w.decimals);
     $('exPrice').textContent = '1 ' + symW() + ' = ' + sig(p) + ' ' + symQ();
     $('exLiquidity').textContent = '≈ ' + sig(2 * num(r.rQ, q.decimals)) + ' ' + symQ() + (S.net.testnet ? ' (test)' : '');
+    $('exReserves').textContent = fmt(r.rQ, q.decimals, 4) + ' ' + symQ() + ' · ' + fmt(r.rW, w.decimals, 2) + ' ' + symW();
+    if (!S.quote) $('exFee').textContent = '0.30%';
   }
   function action() {
     var b = $('exGo'), st = MM.getState(), q = S.quote;
     function set(t, dis) { b.textContent = t; b.disabled = !!dis; }
+    paintAcct();
     if (S.busy) return;
     if (!S.net) return set('Loading…', true);
     if (!S.route || S.routeFor !== S.net.key) return set('Checking route…', true);
@@ -321,14 +355,17 @@
   }
   async function balances() {
     var st = MM.getState(), acct = st.account, sell = S.sell, key = S.net.key;
-    S.bal = null; S.native = null; $('exGas').textContent = '—';
+    S.bal = null; S.native = null; ['exGas', 'exBalQ', 'exBalW'].forEach(function (i) { $(i).textContent = '—'; });
     if (!acct || !ready()) { $('exBalance').textContent = acct ? 'Balance —' : 'Connect to see balance'; action(); return; }
     $('exBalance').textContent = 'Reading balance…';
     try {
-      var r = await Promise.all([call(sell ? W().address : Q().address, SEL.balanceOf + a32(acct)), rpc('eth_getBalance', [acct, 'latest'])]);
+      // Both tokens are read for the side panel; S.bal stays the PAY token's balance (the only one the swap uses).
+      var r = await Promise.all([call(Q().address, SEL.balanceOf + a32(acct)), call(W().address, SEL.balanceOf + a32(acct)), rpc('eth_getBalance', [acct, 'latest'])]);
       if (MM.getState().account !== acct || S.sell !== sell || S.net.key !== key) return;
-      S.bal = BigInt(r[0] || '0x0'); S.native = BigInt(r[1] || '0x0');
+      var bq = BigInt(r[0] || '0x0'), bw = BigInt(r[1] || '0x0');
+      S.bal = sell ? bw : bq; S.native = BigInt(r[2] || '0x0');
       $('exBalance').textContent = 'Balance ' + fmt(S.bal, dps()[0], 8);
+      $('exBalQ').textContent = fmt(bq, Q().decimals, 6); $('exBalW').textContent = fmt(bw, W().decimals, 6);
       $('exGas').textContent = fmt(S.native, 18, 6) + ' ' + S.net.chain.nativeCurrency.symbol + (S.native === 0n ? ' · needed for gas' : '');
     } catch (_) { $('exBalance').textContent = 'Balance unavailable'; }
     action();
@@ -375,15 +412,16 @@
   }
   function showReview() {
     var q = S.quote, n = S.net;
-    $('exReview').innerHTML = '<div class="ex-review-h">Review · ' + esc(n.label) + (n.testnet ? ' · test money' : ' · real money') + '</div>' +
+    $('exReview').innerHTML = '<h3>Review your swap</h3><div class="ex-sub">' + esc(n.label) + (n.testnet ? ' · test money' : ' · real money') + '</div>' +
       '<div class="ex-row"><span>You pay</span><strong>' + esc(fmt(q.amt, q.dp[0])) + ' ' + esc(q.sym[0]) + '</strong></div>' +
       '<div class="ex-row"><span>You receive at least</span><strong>' + esc(fmt(q.min, q.dp[1])) + ' ' + esc(q.sym[1]) + '</strong></div>' +
       '<div class="ex-row"><span>Price impact · slippage</span><strong>' + q.impact.toFixed(2) + '% · ' + (q.slip / 100) + '%</strong></div>' +
       '<div class="ex-row"><span>Pool</span><strong>' + esc(short(lc(n.pair))) + '</strong></div>' +
-      '<p>Your wallet asks up to twice: first to approve exactly ' + esc(fmt(q.amt, q.dp[0])) + ' ' + esc(q.sym[0]) + ' (skipped if already approved), then to swap. ' + esc(n.chain.nativeCurrency.symbol) + ' gas is additional.</p>' +
-      '<button class="ex-link" id="exReviewCancel">Cancel</button>';
+      '<p>' + (n.testnet ? 'Test money: these tokens have no value, but every step is a real transaction.' : '<strong>Real money on ' + esc(n.label) + '.</strong> A confirmed swap cannot be undone.') + ' Your wallet asks up to twice: first to approve exactly ' + esc(fmt(q.amt, q.dp[0])) + ' ' + esc(q.sym[0]) + ' (skipped if already approved), then to swap. ' + esc(n.chain.nativeCurrency.symbol) + ' gas is additional.</p>' +
+      '<button class="ex-btn" id="exReviewCancel">Edit swap</button>';
     $('exReview').hidden = false; S.reviewing = true; step(1);
-    $('exReviewCancel').onclick = function () { if (S.busy) return; S.reviewing = false; $('exReview').hidden = true; step(0); say('Review cancelled. No swap requested.'); action(); };
+    try { $('exGo').scrollIntoView({ block: 'nearest' }); } catch (_) {}
+    $('exReviewCancel').onclick = function () { if (S.busy) return; S.reviewing = false; $('exReview').hidden = true; step(0); say('Review cancelled. No swap requested.'); action(); $('exAmount').focus(); };
     say('Check the review, then confirm. The quote expires 30 seconds after it was fetched.');
     action();
   }
@@ -487,6 +525,10 @@
   if (box) {
     var originalBridge = window.openXChain, originalClose = window.closeXChain, originalGo = window.xcGo, originalDir = window.xcSetDir;
     box.prepend(aside('bridge')); box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-label', 'Bridge SIGIL and Polygon');
+    var hd = bridge.querySelector('.xc-hd');
+    if (hd && hd.firstElementChild && !hd.querySelector('.ex-mark')) { var tile = hd.firstElementChild; tile.removeAttribute('style'); tile.className = 'ex-mark'; tile.innerHTML = ICON.bridge; }
+    var xclose = bridge.querySelector('.xc-x'); if (xclose) xclose.innerHTML = ICON.close;
+    var xttl = hd && hd.querySelector('.xc-ttl'); if (xttl) xttl.textContent = 'Bridge SIGIL';
     var direct = bridge.querySelector('[id="uniGo"]'); if (direct) { var oldPanel = direct.parentElement; oldPanel.hidden = true; oldPanel.style.display = 'none'; }
     var note = el('div', 'ex-foot', 'Bridge wraps native SIGIL at 1:1. It does not exchange SIGIL for USDC. A submitted lock still requires settlement and a relayer mint.'); $('xcForm').prepend(note);
     var route = el('div', 'ex-risk'); route.id = 'exBridgeSummary'; $('xcForm').insertBefore(route, $('xcGo'));
@@ -496,7 +538,8 @@
     var summary = function () {
       var back = bridge.dataset.dir === 'to_sigil', t = MM.TOKEN.address, mk = S.net && S.net.wsigil;
       route.textContent = (back ? 'Polygon → native SIGIL' : 'Native SIGIL → Polygon') + ' · 1:1 wrapping · bridge token ' + t + '.' +
-        (mk ? ' The market trades ' + (mk.symbol || 'wSIGIL') + ' (' + mk.address + ') on ' + S.net.label + '; these can be different contracts.' : '');
+        (mk ? (lc(mk.address) === lc(t) ? ' The market on ' + S.net.label + ' trades this same token (' + (mk.symbol || 'wSIGIL') + ').'
+          : ' The market trades ' + (mk.symbol || 'wSIGIL') + ' (' + mk.address + ') on ' + S.net.label + '; these can be different contracts.') : '');
     };
     window.xcSetDir = function (d) { if (bridgeBusy) return; originalDir(d); summary(); };
     window.openXChain = function (d) { if (S.busy || bridgeBusy) return; close(); S.returnFocus = document.activeElement; originalBridge(d); document.body.style.overflow = 'hidden'; summary(); $('xcAmt').focus(); };

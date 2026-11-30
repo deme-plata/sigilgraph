@@ -231,7 +231,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("SIGIL Glass {} — a window onto a SIGIL node\n\n  sigil-glass [--endpoint URL] [--witness URL] [--page 1-6]\n  sigil-glass --install-shortcut\n  sigil-glass --shot FILE [--wait SECONDS]", env!("CARGO_PKG_VERSION"));
+        println!("SIGIL Glass {} — a window onto a SIGIL node\n\n  sigil-glass [--endpoint URL] [--witness URL] [--page 1-6] [--size WxH]\n  sigil-glass --install-shortcut\n  sigil-glass --shot FILE [--wait SECONDS]", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
 

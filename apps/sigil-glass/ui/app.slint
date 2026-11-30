@@ -1763,6 +1763,19 @@ export component App inherits Window {
         // a click anywhere dismisses the arrival at once
         TouchArea { clicked => { root.arrival-done = true; } }
 
+        // a gathering glow at the heart — swells as the dust winds in, giving the
+        // stream a luminous centre to pour into before the flash bursts
+        Rectangle {
+            property <float> gp: clamp((arr.t - 0.03) / 0.42, 0, 1);
+            width: arr.span * (0.04 + 0.30 * self.gp);
+            height: self.width;
+            x: arr.cx - self.width / 2;
+            y: arr.cy - self.height / 2;
+            border-radius: self.width / 2;
+            background: @radial-gradient(circle, #d8b4fe 0%, #8b5cf655 42%, #8b5cf600 72%);
+            opacity: self.gp * clamp((0.52 - arr.t) * 9, 0, 1) * 0.85;
+        }
+
         // the dust winding IN — from beyond the edges, spiralling to the centre, gone as it lands
         for i in 104: Rectangle {
             property <float> k: Math.mod(i * 0.61803399, 1);

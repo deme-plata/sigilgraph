@@ -53,6 +53,7 @@ const COMMANDS: &[(i32, &str, &str)] = &[
     (22, "Add a desktop shortcut", ""),
     (30, "Ask the node on this machine", "127.0.0.1:18181"),
     (31, "Ask the public node", "sigilgraph.org"),
+    (40, "Show the keys & clicks", "?"),
 ];
 
 fn commands(query: &str) -> Vec<Command> {
@@ -483,6 +484,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 22 => add_shortcut(),
                 30 => point_at(Some(feed::OWN_NODE.into()), None),
                 31 => point_at(Some(feed::PUBLIC_NODE.into()), None),
+                40 => ui.set_help(true),
                 _ => {}
             }
         });
@@ -529,6 +531,7 @@ mod tests {
         assert_eq!(labels("copy hash"), ["Copy the order hash", "Copy the sealed block's hash"]);
         assert_eq!(labels("sigilgraph"), ["Ask the public node"], "found by its hint too");
         assert_eq!(labels("HIDE"), ["Hide or show addresses"]);
+        assert_eq!(labels("clicks"), ["Show the keys & clicks"]);
         assert!(labels("zzz").is_empty());
         let mut ids: Vec<i32> = COMMANDS.iter().map(|c| c.0).collect();
         ids.dedup();

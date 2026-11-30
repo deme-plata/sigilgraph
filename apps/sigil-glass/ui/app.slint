@@ -200,7 +200,8 @@ component Card inherits Rectangle {
     in property <bool> lit;
     vertical-stretch: 0;
     border-radius: 14px;
-    background: Theme.panel;
+    // a faint sheen down the card, as light catches a pane of glass — brightest at the top edge
+    background: @linear-gradient(180deg, #211a33 0%, Theme.panel 40%, #130f1c 100%);
     border-width: 1px;
     border-color: lit ? Theme.accent.with-alpha(0.6) : Theme.line;
     drop-shadow-blur: lit ? 30px : 0px;

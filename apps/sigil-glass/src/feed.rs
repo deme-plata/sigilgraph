@@ -343,20 +343,28 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     let from_integrity = integrity.height.or(integrity.applied_height).unwrap_or(0);
     let from_miners = miners.height.saturating_sub(1);
     let tip = from_integrity.max(from_miners).max(cert.height);
-    let rate = mem.rate.push(started.elapsed().as_secs_f64(), tip);
+    // When the height that became the tip was read, if it is of this round.
+    let tip_at = if tip == from_integrity && integrity_fresh {
+        Some(integrity_at)
+    } else if tip == from_miners && miners_fresh {
+        Some(miners_at)
+    } else if cert_fresh {
+        Some(cert_at)
+    } else {
+        None
+    };
+    // The pace is blocks over time, and the time is when the height was read — not when
+    // this round was done with its other questions, which against a slow node is many
+    // seconds later and made a chain at 8 blocks a second read as 4.
+    let rate = mem.rate.push(tip_at.unwrap_or_else(Instant::now).saturating_duration_since(started).as_secs_f64(), tip);
     // After one look there is no pace yet; it is shown as not measured, never as 0.
     let rate = mem.rate.measured().then_some(rate);
-    // How long after the seal the height that became the tip was read — when both are of
-    // this round. Against a node taking seconds over each answer that is tens of blocks,
-    // which would all be counted as the seal being behind.
-    let lag = if !cert_fresh {
-        0.0
-    } else if tip == from_integrity && integrity_fresh {
-        integrity_at.duration_since(cert_at).as_secs_f64()
-    } else if tip == from_miners && miners_fresh {
-        miners_at.duration_since(cert_at).as_secs_f64()
-    } else {
-        0.0
+    // How long after the seal the tip was read — when both are of this round. Against a
+    // node taking seconds over each answer that is tens of blocks, which would all be
+    // counted as the seal being behind.
+    let lag = match tip_at {
+        Some(t) if cert_fresh => t.saturating_duration_since(cert_at).as_secs_f64(),
+        _ => 0.0,
     };
     let gap = view::seal_gap(tip, cert.height, lag, rate);
     // Since this window opened: how far the chain has come in that time.

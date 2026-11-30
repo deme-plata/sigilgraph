@@ -77,6 +77,15 @@ fn serve_loop(
         match listener.accept() {
             Ok((mut stream, _)) => {
                 last_accept = std::time::Instant::now();
+                // The listener is non-blocking (so `stop` can end this loop). On Windows a
+                // connection inherits that from the listener it was accepted on; on Linux it
+                // does not. Left as it was, the handler's first read failed at once there
+                // whenever the request was not in yet, was taken for "the client went away",
+                // and the connection was closed without an answer. Measured on Windows
+                // 2026-11-30 against /v1/health: request sent at once after connecting, 7 of
+                // 20 answered; sent 300 ms after connecting, 1 of 20. (The read timeout set in
+                // read_http_request only means anything on a blocking connection.)
+                let _ = stream.set_nonblocking(false);
                 let dir = dir.clone();
                 let api = local_api.clone();
                 thread::spawn(move || handle_conn(&mut stream, &dir, api.as_deref()));

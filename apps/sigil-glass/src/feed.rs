@@ -133,6 +133,8 @@ pub struct Frame {
     pub peers_known: bool,
     /// The node's first answer: only the quick questions have been asked so far.
     pub first: bool,
+    /// Whether the node said who is mining. False: the figures are unknown, not 0.
+    pub miners_known: bool,
     pub gap: String,
     pub pace: String,
     pub sentence: String,
@@ -438,6 +440,7 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     f.shielded = (miners.shielded_hps_pct / 100.0).clamp(0.0, 1.0) as f32;
     f.shielded_pct = view::pct(miners.shielded_hps_pct);
     f.shield_keys = view::int(miners.registered_shield_keys);
+    f.miners_known = miners_known;
     if !miners_known {
         // not answered is not "nobody is mining"
         f.hashrate = "—".into();

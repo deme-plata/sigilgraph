@@ -85,6 +85,7 @@ fn show(ui: &App, f: feed::Frame, last_sealed: &std::cell::Cell<u64>, clock: Ins
     d.set_seal_known(f.seal_known);
     d.set_peers_known(f.peers_known);
     d.set_first_answer(f.first);
+    d.set_miners_known(f.miners_known);
     d.set_committee(f.committee);
     d.set_quorum(f.quorum);
     d.set_votes(f.votes);

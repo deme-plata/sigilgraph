@@ -27,6 +27,8 @@ pub struct Config {
     /// The size the window was last left at, in its own units (0 = never set, use the default).
     pub win_w: f32,
     pub win_h: f32,
+    /// The page the window was last on (0 = Overview); it reopens there next time.
+    pub page: i32,
     /// The reader's own names for miners, by `view::label_key`. Theirs alone: kept here,
     /// shown here, sent nowhere. A miner goes on reporting its own name to its node.
     pub names: std::collections::BTreeMap<String, String>,
@@ -831,7 +833,7 @@ mod tests {
     #[test]
     fn settings_survive_being_written_and_read() {
         let names = [("60ab/rig-1".to_string(), "attic rig".to_string())].into_iter().collect();
-        let c = Config { endpoint: "http://127.0.0.1:18181".into(), witness: PUBLIC_NODE.into(), watch: "ab".repeat(32), mask: true, win_w: 1280.0, win_h: 800.0, names };
+        let c = Config { endpoint: "http://127.0.0.1:18181".into(), witness: PUBLIC_NODE.into(), watch: "ab".repeat(32), mask: true, win_w: 1280.0, win_h: 800.0, page: 4, names };
         let back: Config = serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap();
         assert_eq!(back, c);
         // settings written before miners could be named have no "names": they still load, with none

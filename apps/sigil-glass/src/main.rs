@@ -253,6 +253,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if arg(&args, "--size").is_none() && cfg.win_w >= 600.0 && cfg.win_h >= 400.0 {
             ui.window().set_size(slint::LogicalSize::new(cfg.win_w, cfg.win_h));
         }
+        // Open on the page the window was last on (unless a page is given on the line).
+        if arg(&args, "--page").is_none() && cfg.page >= 0 && cfg.page <= 5 {
+            ui.set_page(cfg.page);
+        }
         d.set_watch_address(cfg.watch.clone().into());
         d.set_commands(model(commands("")));
         *shared.cfg.lock().unwrap() = cfg;
@@ -338,6 +342,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let mut cfg = shared.cfg.lock().unwrap();
                     cfg.win_w = sz.width as f32 / scale;
                     cfg.win_h = sz.height as f32 / scale;
+                    // remember the page too, so it reopens where it was left
+                    cfg.page = ui.get_page();
                 }
             }
             if n % 8 == 0 {

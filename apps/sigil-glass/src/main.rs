@@ -178,6 +178,33 @@ fn show(ui: &App, f: feed::Frame, last_sealed: &std::cell::Cell<u64>, clock: Ins
     }
 }
 
+/// Take the picture `--shot` asked for, and end the program. Now and then a picture comes
+/// out as one flat colour — seen on Windows, about 1 in 16, with the window minimised and
+/// nothing reported: the window was not drawn when it was read. Such a picture is not
+/// written as if it were one; the window is drawn again and the picture retaken, up to
+/// `left` times, and if it is still flat it is written with a note saying so.
+fn shoot(weak: slint::Weak<App>, out: String, left: u32) {
+    let Some(ui) = weak.upgrade() else {
+        let _ = slint::quit_event_loop();
+        return;
+    };
+    match ui.window().take_snapshot() {
+        Ok(b) if left > 0 && view::flat(b.as_bytes()) => {
+            eprintln!("the picture came out blank; drawing again");
+            ui.window().request_redraw();
+            slint::Timer::single_shot(Duration::from_millis(400), move || shoot(weak, out, left - 1));
+            return;
+        }
+        Ok(b) => match save_png(&b, &out) {
+            Ok(()) if view::flat(b.as_bytes()) => eprintln!("picture written to {out} — blank: the window would not draw"),
+            Ok(()) => eprintln!("picture written to {out}"),
+            Err(e) => eprintln!("no picture: {e}"),
+        },
+        Err(e) => eprintln!("no picture: {e}"),
+    }
+    let _ = slint::quit_event_loop();
+}
+
 fn save_png(buf: &slint::SharedPixelBuffer<slint::Rgba8Pixel>, path: &str) -> Result<(), String> {
     let file = std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| e.to_string())?);
     let mut enc = png::Encoder::new(file, buf.width(), buf.height());
@@ -406,15 +433,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(out) = arg(&args, "--shot") {
         let wait = arg(&args, "--wait").and_then(|w| w.parse::<f64>().ok()).unwrap_or(6.0);
         let weak = ui.as_weak();
-        slint::Timer::single_shot(Duration::from_secs_f64(wait), move || {
-            if let Some(ui) = weak.upgrade() {
-                match ui.window().take_snapshot().map_err(|e| e.to_string()).and_then(|b| save_png(&b, &out)) {
-                    Ok(()) => eprintln!("picture written to {out}"),
-                    Err(e) => eprintln!("no picture: {e}"),
-                }
-            }
-            let _ = slint::quit_event_loop();
-        });
+        slint::Timer::single_shot(Duration::from_secs_f64(wait), move || shoot(weak, out, 3));
     }
 
     ui.invoke_focus_keys();

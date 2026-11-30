@@ -445,6 +445,22 @@ fn trim(m: &mut BTreeMap<u64, String>) {
     }
 }
 
+/// Whether a picture (4 bytes a pixel) is one flat colour throughout — a window that was
+/// not drawn, not a picture of anything.
+pub fn flat(pixels: &[u8]) -> bool {
+    pixels.len() >= 4 && pixels.chunks_exact(4).all(|p| p == &pixels[..4])
+}
+
+#[cfg(test)]
+mod flat_tests {
+    #[test]
+    fn a_flat_picture_is_told_from_a_drawn_one() {
+        assert!(super::flat(&[255, 255, 255, 255, 255, 255, 255, 255]));
+        assert!(!super::flat(&[255, 255, 255, 255, 12, 10, 20, 255]));
+        assert!(!super::flat(&[]), "no picture at all is not a flat one");
+    }
+}
+
 /// How many blocks the seal is behind the tip, when the seal was read `lag` seconds after
 /// the tip. Read close together, it is the difference. Read further apart (a slow node),
 /// the chain moved on in between by about `rate × lag` blocks: the tip is taken to be that

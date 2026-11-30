@@ -379,6 +379,18 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     f.gap = match gap {
         _ if !seal_known => "the node did not say".into(),
         None => "how far behind: not measured yet".into(),
+        // Read apart, the two heights shown differ by more than the seal is behind: say that
+        // the seal was read earlier, or "at the tip" beside two different numbers reads as a
+        // mistake.
+        Some(n) if lag >= 0.75 => format!(
+            "{} · read {:.0} s before the height",
+            match n {
+                0 => "about at the tip".to_string(),
+                1 => "about 1 block behind".to_string(),
+                n => format!("about {} blocks behind", view::int(n)),
+            },
+            lag
+        ),
         Some(0) => "at the tip".into(),
         Some(1) => "1 block behind".into(),
         Some(n) => format!("{} blocks behind", view::int(n)),

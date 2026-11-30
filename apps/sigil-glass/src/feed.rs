@@ -226,9 +226,6 @@ impl<T> Default for Kept<T> {
     }
 }
 
-/// What is said of a question whose asking broke off inside this program (it should not happen).
-const LOST: &str = "the question was lost";
-
 /// How long a node may miss every round before the window says it does not answer.
 const SILENT_AFTER: Duration = Duration::from_secs(6);
 
@@ -279,21 +276,14 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     // When this round began. A node that fails slowly can take many seconds over one round,
     // and that time must not count as silence.
     let asked = Instant::now();
-    // The four questions of every round, asked at the same time: one after another, a
-    // single answer that stalls holds up the three behind it, and a round against a slow
-    // node took the sum of its waits (up to 24 s) where it now takes the longest of them.
-    let (cert, integrity, miners, recent) = std::thread::scope(|s| {
-        let cert = s.spawn(|| node.certificate());
-        let integrity = s.spawn(|| node.integrity());
-        let miners = s.spawn(|| node.miners());
-        let recent = node.recent(48);
-        (
-            cert.join().unwrap_or_else(|_| Err(LOST.to_string())),
-            integrity.join().unwrap_or_else(|_| Err(LOST.to_string())),
-            miners.join().unwrap_or_else(|_| Err(LOST.to_string())),
-            recent,
-        )
-    });
+    // One after another, on purpose. Asked at the same time they would take the longest
+    // wait instead of the sum — but a node that serves one caller at a time stalls on all
+    // four at once: measured against sigil-top's own port, 7 rounds of 8 then failed whole,
+    // against 2 of 8 this way.
+    let cert = node.certificate();
+    let integrity = node.integrity();
+    let miners = node.miners();
+    let recent = node.recent(48);
     if let (Err(e), Err(_)) = (&cert, &integrity) {
         // One missed round is not a dead node: a node on a poor line misses rounds all the
         // time, and dimming the whole window each time says more than is known. Only when it

@@ -226,8 +226,16 @@ impl<T> Default for Kept<T> {
     }
 }
 
+/// How long a node may miss every round before the window says it does not answer.
+const SILENT_AFTER: Duration = Duration::from_secs(6);
+
 impl<T: Clone> Kept<T> {
     const FOR: Duration = Duration::from_secs(30);
+
+    /// Whether the last good answer came within `within`.
+    fn newer_than(&self, within: Duration) -> bool {
+        self.0.as_ref().is_some_and(|(_, at)| at.elapsed() < within)
+    }
 
     fn or_last<E>(&mut self, fresh: Result<T, E>) -> Option<T> {
         match fresh {
@@ -270,8 +278,13 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     let miners = node.miners();
     let recent = node.recent(48);
     if let (Err(e), Err(_)) = (&cert, &integrity) {
-        f.problem = format!("{} does not answer: {e}", node.host());
-        return f;
+        // One missed round is not a dead node: a node on a poor line misses rounds all the
+        // time, and dimming the whole window each time says more than is known. Only when it
+        // has been silent for a while is it said to not answer.
+        if !mem.cert.newer_than(SILENT_AFTER) && !mem.integrity.newer_than(SILENT_AFTER) {
+            f.problem = format!("{} does not answer: {e}", node.host());
+            return f;
+        }
     }
     f.online = true;
     let now = Instant::now();
@@ -619,6 +632,22 @@ fn events(shared: Arc<Shared>, node: Client, generation: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_last_good_answer_stands_in_for_a_missed_one_for_a_while() {
+        let mut k: Kept<u32> = Kept::default();
+        assert_eq!(k.or_last(Err::<u32, ()>(())), None, "never answered: not known");
+        assert!(!k.newer_than(SILENT_AFTER));
+        assert_eq!(k.or_last(Ok::<u32, ()>(7)), Some(7));
+        assert_eq!(k.or_last(Err::<u32, ()>(())), Some(7), "one missed round: the last answer stands");
+        assert!(k.newer_than(SILENT_AFTER));
+        // an old answer is no answer
+        if let Some(long_ago) = Instant::now().checked_sub(Duration::from_secs(31)) {
+            k.0 = Some((7, long_ago));
+            assert_eq!(k.or_last(Err::<u32, ()>(())), None);
+            assert!(!k.newer_than(SILENT_AFTER));
+        }
+    }
 
     #[test]
     fn the_node_on_this_machine_is_not_someone_elses() {

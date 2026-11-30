@@ -581,7 +581,16 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
                 let h = t.peer_heights.get(&p.peer_id).copied();
                 let (behind, progress) = match h {
                     Some(h) if tip.saturating_sub(h) <= 128 => ("at the tip".to_string(), 1.0),
-                    Some(h) => (format!("{} blocks behind", view::int(tip.saturating_sub(h))), (h as f64 / tip.max(1) as f64).clamp(0.0, 0.995) as f32),
+                    Some(h) => {
+                        let b = tip.saturating_sub(h);
+                        // a small gap reads best as blocks; past a few thousand, an exact
+                        // seven-digit count is just noise — how long behind is clearer
+                        let text = match rate {
+                            Some(r) if r > 0.1 && b >= 5_000 => format!("about {} behind", view::ago((b as f64 / r) as u64)),
+                            _ => format!("{} blocks behind", view::int(b)),
+                        };
+                        (text, (h as f64 / tip.max(1) as f64).clamp(0.0, 0.995) as f32)
+                    }
                     None => ("height not announced".to_string(), 0.5),
                 };
                 let seed = p.peer_id.bytes().fold(0u32, |a, b| a.wrapping_mul(131).wrapping_add(b as u32));

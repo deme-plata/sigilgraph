@@ -1428,6 +1428,8 @@ export component App inherits Window {
         { key: "M", what: "hide addresses and names (for sharing your screen), and show them again" },
         { key: "?", what: "this list" },
         { key: "Esc", what: "close this list, or the Ctrl K box" },
+        { key: "click", what: "an address copies it to the clipboard" },
+        { key: "click", what: "anywhere during the opening skips it" },
     ];
     property <[string]> titles: ["Overview", "Chain", "Privacy", "Network", "Mining", "Wallet"];
 
@@ -1655,7 +1657,7 @@ export component App inherits Window {
             HorizontalLayout {
                 alignment: center;
                 Card {
-                    title: "KEYS";
+                    title: "KEYS & CLICKS";
                     aside: "Esc or a click closes this";
                     lit: true;
                     width: 600px;

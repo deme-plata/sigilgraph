@@ -21,6 +21,9 @@ export global Feed {
     in property <string> endpoint: "—";
     in property <string> network: "—";
     in property <string> problem;
+    // Before the first round is back there is no answer and no failure yet: the window is
+    // asking. A slow node can take many seconds, and that is not "offline".
+    out property <bool> asking: !self.online && self.problem == "";
     in property <bool> remote;
     in property <string> version;
     // the clock every moving thing reads (seconds, about 30 times a second)
@@ -1402,8 +1405,8 @@ export component App inherits Window {
                     Rectangle { vertical-stretch: 1; }
                     VerticalLayout {
                         spacing: 6px;
-                        HorizontalLayout { alignment: center; Dot { tint: Feed.online ? Theme.good : Theme.bad; } }
-                        Text { text: Feed.online ? "live" : "offline"; color: Feed.online ? Theme.good : Theme.bad; font-size: 10.5px; horizontal-alignment: center; }
+                        HorizontalLayout { alignment: center; Dot { tint: Feed.online ? Theme.good : Feed.asking ? Theme.gold : Theme.bad; } }
+                        Text { text: Feed.online ? "live" : Feed.asking ? "asking" : "offline"; color: Feed.online ? Theme.good : Feed.asking ? Theme.gold : Theme.bad; font-size: 10.5px; horizontal-alignment: center; }
                     }
                 }
             }
@@ -1509,8 +1512,8 @@ export component App inherits Window {
                 HorizontalLayout {
                     height: 22px;
                     spacing: 10px;
-                    VerticalLayout { alignment: center; Dot { tint: Feed.online ? Theme.accent : Theme.bad; } }
-                    Text { text: Feed.online ? Feed.sentence : Feed.problem; color: Feed.online ? Theme.dim : Theme.bad; font-size: 12.5px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                    VerticalLayout { alignment: center; Dot { tint: Feed.online ? Theme.accent : Feed.asking ? Theme.gold : Theme.bad; } }
+                    Text { text: Feed.online ? Feed.sentence : Feed.asking ? "Asking the node — no answer yet. A slow node can take a little while." : Feed.problem; color: Feed.online || Feed.asking ? Theme.dim : Theme.bad; font-size: 12.5px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                 }
             }
         }

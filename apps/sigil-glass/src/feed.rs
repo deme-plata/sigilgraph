@@ -232,9 +232,9 @@ const SILENT_AFTER: Duration = Duration::from_secs(6);
 impl<T: Clone> Kept<T> {
     const FOR: Duration = Duration::from_secs(30);
 
-    /// Whether the last good answer came within `within`.
-    fn newer_than(&self, within: Duration) -> bool {
-        self.0.as_ref().is_some_and(|(_, at)| at.elapsed() < within)
+    /// Whether the last good answer came no more than `within` before `asked`.
+    fn newer_than(&self, within: Duration, asked: Instant) -> bool {
+        self.0.as_ref().is_some_and(|(_, at)| asked.saturating_duration_since(*at) < within)
     }
 
     fn or_last<E>(&mut self, fresh: Result<T, E>) -> Option<T> {
@@ -273,6 +273,9 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
         0..=1 => "a moment".into(),
         s => view::ago(s),
     };
+    // When this round began. A node that fails slowly can take many seconds over one round,
+    // and that time must not count as silence.
+    let asked = Instant::now();
     let cert = node.certificate();
     let integrity = node.integrity();
     let miners = node.miners();
@@ -281,7 +284,7 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
         // One missed round is not a dead node: a node on a poor line misses rounds all the
         // time, and dimming the whole window each time says more than is known. Only when it
         // has been silent for a while is it said to not answer.
-        if !mem.cert.newer_than(SILENT_AFTER) && !mem.integrity.newer_than(SILENT_AFTER) {
+        if !mem.cert.newer_than(SILENT_AFTER, asked) && !mem.integrity.newer_than(SILENT_AFTER, asked) {
             f.problem = format!("{} does not answer: {e}", node.host());
             return f;
         }
@@ -637,15 +640,17 @@ mod tests {
     fn the_last_good_answer_stands_in_for_a_missed_one_for_a_while() {
         let mut k: Kept<u32> = Kept::default();
         assert_eq!(k.or_last(Err::<u32, ()>(())), None, "never answered: not known");
-        assert!(!k.newer_than(SILENT_AFTER));
+        assert!(!k.newer_than(SILENT_AFTER, Instant::now()));
         assert_eq!(k.or_last(Ok::<u32, ()>(7)), Some(7));
         assert_eq!(k.or_last(Err::<u32, ()>(())), Some(7), "one missed round: the last answer stands");
-        assert!(k.newer_than(SILENT_AFTER));
+        assert!(k.newer_than(SILENT_AFTER, Instant::now()));
+        // silence is counted to when the round began, not to when its slow failures were all in
+        assert!(!k.newer_than(SILENT_AFTER, Instant::now() + Duration::from_secs(20)));
         // an old answer is no answer
         if let Some(long_ago) = Instant::now().checked_sub(Duration::from_secs(31)) {
             k.0 = Some((7, long_ago));
             assert_eq!(k.or_last(Err::<u32, ()>(())), None);
-            assert!(!k.newer_than(SILENT_AFTER));
+            assert!(!k.newer_than(SILENT_AFTER, Instant::now()));
         }
     }
 

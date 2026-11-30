@@ -1434,6 +1434,8 @@ export component App inherits Window {
     // set by a key or a click to end the arrival at once — it plays every time, so it is skippable
     in-out property <bool> arrival-done: false;
     in-out property <bool> palette: false;
+    // which command in the Ctrl K list is picked (0 = the first); moved by ↑/↓
+    property <int> psel: 0;
     // the list of keys, opened with `?`
     in-out property <bool> help: false;
     property <[{key: string, what: string}]> key-list: [
@@ -1442,8 +1444,7 @@ export component App inherits Window {
         { key: "Ctrl K", what: "go anywhere or do anything by typing a few letters" },
         { key: "M", what: "hide addresses and names (for sharing your screen), and show them again" },
         { key: "?", what: "this list" },
-        { key: "Esc", what: "close this list" },
-        { key: "click", what: "outside the Ctrl K box closes it" },
+        { key: "Esc", what: "close this list, or the Ctrl K box" },
         { key: "click", what: "an address copies it to the clipboard" },
         { key: "click", what: "anywhere during the opening skips it" },
     ];
@@ -1728,10 +1729,17 @@ export component App inherits Window {
             find := LineEdit {
                 placeholder-text: "Go to a page, copy the tip, hide addresses…";
                 height: 40px;
-                edited(t) => { Feed.palette-query(t); }
+                // the field handles the typing; Esc leaves, ↑/↓ move the pick, the rest passes through
+                key-pressed(e) => {
+                    if (e.text == Key.Escape) { root.palette = false; self.text = ""; keys.focus(); return accept; }
+                    if (e.text == Key.DownArrow) { root.psel = min(root.psel + 1, Feed.commands.length - 1); return accept; }
+                    if (e.text == Key.UpArrow) { root.psel = max(root.psel - 1, 0); return accept; }
+                    return reject;
+                }
+                edited(t) => { Feed.palette-query(t); root.psel = 0; }
                 accepted => {
                     if (Feed.commands.length > 0) {
-                        Feed.palette-run(Feed.commands[0].id);
+                        Feed.palette-run(Feed.commands[clamp(root.psel, 0, Feed.commands.length - 1)].id);
                         root.palette = false;
                         self.text = "";
                         keys.focus();
@@ -1741,7 +1749,7 @@ export component App inherits Window {
             for c[i] in Feed.commands: Rectangle {
                 height: 38px;
                 border-radius: 8px;
-                background: row.has-hover || i == 0 ? Theme.accent.with-alpha(0.18) : transparent;
+                background: row.has-hover || i == root.psel ? Theme.accent.with-alpha(0.18) : transparent;
                 HorizontalLayout {
                     padding-left: 12px;
                     padding-right: 12px;

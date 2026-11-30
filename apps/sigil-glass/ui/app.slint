@@ -518,6 +518,13 @@ component Overview inherits Rectangle {
                         Num { text: Feed.hashrate; font-size: 26px; vertical-alignment: bottom; }
                         Text { text: Feed.hashrate-unit; color: Theme.dim; font-size: 13px; vertical-alignment: bottom; }
                     }
+                    // label the sparkline and name its range, so the lone spike that flattens it is quantified
+                    Text {
+                        text: Feed.hash-low != "" ? "over 24 h · " + Feed.hash-low + " – " + Feed.hash-high : "over the last 24 hours";
+                        color: Theme.dim;
+                        font-size: 12px;
+                        overflow: elide;
+                    }
                     Bars { values: Feed.hash-bars; height: 40px; gap: 1px; tint: Theme.bright; }
                 }
             }

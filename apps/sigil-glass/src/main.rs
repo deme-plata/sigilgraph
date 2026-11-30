@@ -69,7 +69,6 @@ fn show(ui: &App, f: feed::Frame, last_sealed: &std::cell::Cell<u64>, clock: Ins
     d.set_endpoint(f.endpoint.into());
     d.set_remote(f.remote);
     d.set_problem(f.problem.into());
-    d.set_since_time(f.since_time.into());
     if !f.online {
         return; // keep the last good numbers on screen; the sentence says what is wrong
     }
@@ -85,6 +84,7 @@ fn show(ui: &App, f: feed::Frame, last_sealed: &std::cell::Cell<u64>, clock: Ins
     d.set_seal_known(f.seal_known);
     d.set_peers_known(f.peers_known);
     d.set_first_answer(f.first);
+    d.set_answer_at(f.read_at);
     d.set_miners_known(f.miners_known);
     d.set_committee(f.committee);
     d.set_quorum(f.quorum);
@@ -272,6 +272,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let d = ui.global::<Feed>();
             d.set_now(clock.elapsed().as_secs_f32());
             n += 1;
+            // How long the window has been open is counted here, by the clock — not taken
+            // from the answers, which against a slow node come half a minute apart.
+            if n % 15 == 1 {
+                d.set_since_time(match clock.elapsed().as_secs() {
+                    0..=1 => "a moment".into(),
+                    s => view::ago(s).into(),
+                });
+            }
             if n % 8 == 0 {
                 let p = shared.pulse.lock().unwrap();
                 let node_now = (feed::now_ms() as i64 - p.1).max(0) as u64;

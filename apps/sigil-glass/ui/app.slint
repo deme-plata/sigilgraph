@@ -60,6 +60,12 @@ export global Feed {
     in property <string> since-blocks: "—";
     in property <string> since-minted: "—";
     in property <string> since-time: "a moment";
+    // when the height shown was read, on the same clock as `now`
+    in property <float> answer-at;
+    // How old the picture is, in whole seconds — said only when it is old enough to matter
+    // (a node that answers promptly keeps it under three seconds).
+    out property <int> age: Math.floor(max(0, self.now - self.answer-at));
+    out property <bool> stale: self.online && self.age >= 8;
     in property <string> cap: "21,000,000";
     in property <float> minted;
     in property <string> minted-pct: "—";
@@ -1521,6 +1527,8 @@ export component App inherits Window {
                     spacing: 10px;
                     VerticalLayout { alignment: center; Dot { tint: Feed.online ? Theme.accent : Feed.asking ? Theme.gold : Theme.bad; } }
                     Text { text: Feed.online ? Feed.sentence : Feed.asking ? "Asking the node — no answer yet. A slow node can take a little while." : Feed.problem; color: Feed.online || Feed.asking ? Theme.dim : Theme.bad; font-size: 12.5px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                    // A slow node's answers are seconds old by the time they are all in.
+                    if Feed.stale: Text { text: "as the node said " + Feed.age + " s ago"; color: Theme.warn; font-size: 12px; vertical-alignment: center; horizontal-stretch: 0; }
                 }
             }
         }

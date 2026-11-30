@@ -153,7 +153,9 @@ pub struct Frame {
     /// Since this window opened: blocks that arrived, SIGIL minted, and how long that is.
     pub since_blocks: String,
     pub since_minted: String,
-    pub since_time: String,
+    /// When the height shown was read: seconds on the window's clock (0 at opening). The
+    /// window counts from it how old its picture is.
+    pub read_at: f32,
     pub cap: String,
     pub minted: f32,
     pub minted_pct: String,
@@ -279,11 +281,6 @@ pub fn find_node(wanted: &str) -> String {
 /// One round: ask, remember, and say what to show. `started` is when the window opened.
 fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Instant, shared: &Shared) -> Frame {
     let mut f = Frame { endpoint: node.host(), remote: is_remote(&node.base), cap: "21,000,000".into(), ..Default::default() };
-    // How long the window has been open — counted whether or not the node answers.
-    f.since_time = match started.elapsed().as_secs() {
-        0..=1 => "a moment".into(),
-        s => view::ago(s),
-    };
     // When this round began. A node that fails slowly can take many seconds over one round,
     // and that time must not count as silence.
     let asked = Instant::now();
@@ -359,6 +356,7 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     let rate = mem.rate.push(tip_at.unwrap_or_else(Instant::now).saturating_duration_since(started).as_secs_f64(), tip);
     // After one look there is no pace yet; it is shown as not measured, never as 0.
     let rate = mem.rate.measured().then_some(rate);
+    f.read_at = tip_at.unwrap_or(asked).saturating_duration_since(started).as_secs_f32();
     // How long after the seal the tip was read — when both are of this round. Against a
     // node taking seconds over each answer that is tens of blocks, which would all be
     // counted as the seal being behind.

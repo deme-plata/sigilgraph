@@ -258,6 +258,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ui.set_page(cfg.page);
         }
         d.set_watch_address(cfg.watch.clone().into());
+        // Ask about the watched address straight away, so its holdings show on open —
+        // not just the address sitting in the field with the "paste an address" hint.
+        if !cfg.watch.trim().is_empty() {
+            d.set_watch_state(1);
+            d.set_watch_note("Asking the node…".into());
+            *shared.watch.lock().unwrap() = Some(cfg.watch.clone());
+        }
         d.set_commands(model(commands("")));
         *shared.cfg.lock().unwrap() = cfg;
         shared.generation.store(1, Ordering::Release);

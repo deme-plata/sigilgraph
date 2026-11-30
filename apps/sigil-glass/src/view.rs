@@ -241,6 +241,14 @@ impl Pulse {
         }
     }
 
+    /// Whether any block was heard of in the stretch `beats` shows. False with a node that
+    /// does not send its blocks as they arrive: a flat line then means "not told", not
+    /// "no blocks", and the window must not draw it as a heartbeat.
+    pub fn heard(&self, now_ms: u64) -> bool {
+        let first = (now_ms / SLICE_MS).saturating_sub(BEATS as u64 - 1);
+        self.slices.back().is_some_and(|&(s, _)| s >= first)
+    }
+
     /// The last `BEATS` slices up to `now_ms`, as heights 0..1 (1 = the busiest slice shown).
     pub fn beats(&self, now_ms: u64) -> Vec<f32> {
         let last = now_ms / SLICE_MS;
@@ -535,6 +543,12 @@ mod tests {
     fn the_heartbeat_counts_blocks_per_slice() {
         let mut p = Pulse::default();
         let t0 = 1_795_796_200_000u64;
+        assert!(!p.heard(t0), "nothing heard yet");
+        p.tip(1, t0 - 60_000);
+        assert!(!p.heard(t0), "a block a minute ago is outside what is drawn");
+        p.tip(2, t0 - 1_000);
+        assert!(p.heard(t0));
+        let mut p = Pulse::default();
         for (i, dt) in [0u64, 60, 120, 600, 610, 2000].iter().enumerate() {
             p.tip(1000 + i as u64, t0 + dt);
         }

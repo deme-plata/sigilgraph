@@ -273,6 +273,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let p = shared.pulse.lock().unwrap();
                 let node_now = (feed::now_ms() as i64 - p.1).max(0) as u64;
                 d.set_beats(model(p.0.beats(node_now)));
+                d.set_beats_heard(p.0.heard(node_now));
             }
         });
     }

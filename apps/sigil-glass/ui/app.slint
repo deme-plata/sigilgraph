@@ -41,6 +41,8 @@ export global Feed {
     in property <string> order-hash;
     in property <string> spine-hash;
     in property <[float]> beats;
+    // false: the node has told of no block as it arrived, in the stretch the heartbeat shows
+    in property <bool> beats-heard: true;
     in property <[CellRow]> cells;
     in property <int> lanes: 1;
     in property <int> producers;
@@ -437,7 +439,17 @@ component Overview inherits Rectangle {
                     }
                     Rectangle { height: 10px; }
                     Kicker { text: "HEARTBEAT · BLOCKS ARRIVING, LAST 24 SECONDS"; }
-                    Bars { values: Feed.beats; hot: 2; height: 46px; tint: Theme.accent; }
+                    // Blocks are arriving (the pace says so) but the node tells of none as they
+                    // come: a flat line would read as a stopped chain. Say what is missing instead.
+                    if Feed.beats-heard || Feed.pace == "0.0" || Feed.now < 6: Bars { values: Feed.beats; hot: 2; height: 46px; tint: Theme.accent; }
+                    if !(Feed.beats-heard || Feed.pace == "0.0" || Feed.now < 6): Text {
+                        height: 46px;
+                        text: "This node does not tell of each block as it arrives, so there is no heartbeat to draw. Blocks are arriving: the pace above is measured by asking.";
+                        color: Theme.dim;
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
                 }
                 Seal { width: 170px; }
             }

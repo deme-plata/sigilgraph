@@ -64,6 +64,8 @@ export global Feed {
     in property <string> since-time: "a moment";
     // when the window first drew, on the same clock as `now` (-1: not yet); the arrival counts from it
     in property <float> arrive-at: -1;
+    // --arrive-frac: pin the arrival at this point of its span, for taking a picture of one frame (-1: off)
+    in property <float> arrive-frac: -1;
     // when the height shown was read, on the same clock as `now`
     in property <float> answer-at;
     // How old the picture is, in whole seconds — said only when it is old enough to matter
@@ -1699,64 +1701,119 @@ export component App inherits Window {
     }
 
     // ── arriving from sigil-top ────────────────────────────────────────────────
-    // [X] in the terminal ends on a pane of glass with a light across it and this window's
-    // name inside. The window opens on that same pane and that same name, and the pane
-    // grows until it IS the window: its edge runs out to the window's edge, the light
-    // crosses once more, the dust it was gathered from scatters, and what was a drawing of
-    // a window clears into the window. 1.3 s, over the page while the page is already
-    // asking — nothing waits for it.
-    if root.arrive && (Feed.arrive-at < 0 || Feed.now - Feed.arrive-at < 1.3): arr := Rectangle {
-        // 0 → 1 over the 1.3 s (0 until the window has drawn once)
-        property <float> t: Feed.arrive-at < 0 ? 0 : clamp((Feed.now - Feed.arrive-at) / 1.3, 0, 1);
-        // the pane growing: slow to leave, fast out, settling
-        property <float> grow: 1 - pow(1 - clamp((self.t - 0.14) / 0.56, 0, 1), 3);
-        // how much of the drawing is still there (the page shows through as it goes)
-        property <float> veil: 1 - clamp((self.t - 0.48) / 0.52, 0, 1);
-        background: Theme.bg.with-alpha(self.veil);
-        TouchArea { }
+    // [X] in the terminal ends on a pane of glass with this window's name inside. The window
+    // opens as a vortex: the pane's dust streams in from beyond every edge, winding inward,
+    // and gathers at the centre in a flash and a ring of light; out of that the pane forms
+    // and grows to the window's edge while the gathered dust sprays outward and thins into
+    // nothing, leaving the live page. ~1.6 s, drawn over the page while the page is already
+    // asking its node — nothing waits for it, and it lets the page take clicks once it is mostly clear.
+    if root.arrive && (Feed.arrive-at < 0 || Feed.now - Feed.arrive-at < 1.65): arr := Rectangle {
+        // 0 → 1 over ~1.6 s (0 until the window has drawn once); or pinned by --arrive-frac for a picture
+        property <float> t: Feed.arrive-frac >= 0 ? clamp(Feed.arrive-frac, 0, 1)
+            : (Feed.arrive-at < 0 ? 0 : clamp((Feed.now - Feed.arrive-at) / 1.6, 0, 1));
+        // how dark the overlay is: the page shows through more as it clears
+        property <float> veil: 1 - clamp((self.t - 0.45) / 0.35, 0, 1);
+        // the pane forming and growing to fill the window (smoothstep over 0.40 → 0.98)
+        property <float> grow-p: clamp((self.t - 0.40) / 0.58, 0, 1);
+        property <float> grow: self.grow-p * self.grow-p * (3 - 2 * self.grow-p);
+        property <length> cx: root.width / 2;
+        property <length> cy: root.height / 2;
+        property <length> span: max(root.width, root.height);
+        background: Theme.bg.with-alpha(self.veil * 0.9);
 
-        // the dust, flying out from where the pane's edge was
-        for i in 30: Rectangle {
-            property <float> k: Math.mod(i * 0.618034, 1);
-            property <angle> a: i * 137.5deg;
-            property <length> r: (0.15 + 0.50 * arr.grow * (0.5 + 0.5 * self.k)) * min(root.width, root.height);
-            width: 3px + 3px * self.k;
+        // clicks go to the page once the arrival is mostly clear
+        if arr.t < 0.7: TouchArea { }
+
+        // the dust winding IN — from beyond the edges, spiralling to the centre, gone as it lands
+        for i in 72: Rectangle {
+            property <float> k: Math.mod(i * 0.61803399, 1);
+            property <float> k2: Math.mod(i * 0.75487767, 1);
+            // each grain starts a little after the one before, and takes ~0.5 s to arrive
+            property <float> p: clamp((arr.t - self.k * 0.26) / 0.5, 0, 1);
+            property <float> pe: self.p * self.p * (3 - 2 * self.p);
+            property <length> r: (1 - self.pe) * (0.42 + 0.42 * self.k2) * arr.span;
+            property <angle> a: i * 137.5deg + (1 - self.p) * (2.0 + 1.2 * self.k2) * 1rad;
+            width: 2px + 4px * self.k;
             height: self.width;
             border-radius: self.width / 2;
-            x: root.width / 2 + cos(self.a) * self.r * 1.55 - self.width / 2;
-            y: root.height / 2 + sin(self.a) * self.r - self.height / 2;
-            background: Math.mod(i, 4) == 0 ? Theme.gold : Theme.bright;
-            opacity: arr.veil * (0.3 + 0.7 * self.k) * clamp(arr.t * 8, 0, 1);
+            // wider than tall, so the stream spreads across the window
+            x: arr.cx + cos(self.a) * self.r * 1.5 - self.width / 2;
+            y: arr.cy + sin(self.a) * self.r - self.height / 2;
+            background: Math.mod(i, 7) == 0 ? Theme.gold : (self.k2 > 0.82 ? #ffffff : Theme.bright);
+            // a bump: nothing at the edge, brightest in flight, nothing as it reaches the centre
+            opacity: clamp(self.p * 5, 0, 1) * clamp((1 - self.p) * 6, 0, 1);
         }
 
-        // the pane
+        // the flash where they gather
         Rectangle {
-            width: root.width * (0.46 + 0.54 * arr.grow);
-            height: root.height * (0.36 + 0.64 * arr.grow);
+            width: 520px;
+            height: self.width;
+            x: arr.cx - self.width / 2;
+            y: arr.cy - self.height / 2;
+            border-radius: self.width / 2;
+            background: @radial-gradient(circle, #ffffffcc 0%, Theme.bright 24%, #8b5cf600 66%);
+            opacity: clamp((arr.t - 0.40) * 14, 0, 1) * clamp((0.60 - arr.t) * 9, 0, 1);
+        }
+
+        // a ring of light running outward from the centre
+        Rectangle {
+            property <float> rp: clamp((arr.t - 0.46) / 0.42, 0, 1);
+            width: 60px + arr.span * 1.1 * self.rp;
+            height: self.width;
+            x: arr.cx - self.width / 2;
+            y: arr.cy - self.height / 2;
+            border-radius: self.width / 2;
+            border-width: 2px + 2px * (1 - self.rp);
+            border-color: Theme.bright.with-alpha((1 - self.rp) * (1 - self.rp) * 0.8);
+            background: transparent;
+        }
+
+        // the dust spraying OUT as the pane takes hold — a fountain thinning into nothing
+        for i in 48: Rectangle {
+            property <float> k: Math.mod(i * 0.61803399, 1);
+            property <float> k2: Math.mod(i * 0.38196601, 1);
+            property <float> p: clamp((arr.t - 0.48) / 0.46, 0, 1);
+            property <float> pe: 1 - pow(1 - self.p, 3);
+            property <length> r: self.pe * (0.30 + 0.34 * self.k2) * arr.span;
+            property <angle> a: i * 137.5deg + 40deg;
+            width: 2px + 4px * self.k2;
+            height: self.width;
+            border-radius: self.width / 2;
+            x: arr.cx + cos(self.a) * self.r * 1.5 - self.width / 2;
+            y: arr.cy + sin(self.a) * self.r - self.height / 2;
+            background: Math.mod(i, 6) == 0 ? Theme.gold : Theme.bright;
+            opacity: clamp((arr.t - 0.48) * 10, 0, 1) * (1 - self.p) * (0.5 + 0.5 * self.k);
+        }
+
+        // the pane, forming at the centre and growing to the window's edge
+        Rectangle {
+            width: root.width * (0.12 + 0.88 * arr.grow);
+            height: root.height * (0.1 + 0.9 * arr.grow);
             x: (root.width - self.width) / 2;
             y: (root.height - self.height) / 2;
-            border-radius: 16px * (1 - arr.grow);
+            border-radius: 20px * (1 - arr.grow);
             border-width: 1.5px;
-            border-color: Theme.bright.with-alpha(arr.veil);
-            background: Theme.panel.with-alpha(0.7 * arr.veil);
-            drop-shadow-blur: 36px;
+            border-color: Theme.bright.with-alpha(arr.veil + 0.15 * (1 - arr.grow));
+            background: Theme.panel.with-alpha(0.72 * arr.veil);
+            drop-shadow-blur: 40px;
             drop-shadow-color: Theme.accent.with-alpha(0.6 * arr.veil);
+            opacity: clamp(arr.grow-p * 4, 0, 1);
             clip: true;
-            // the light, corner to corner
+            // one more light across it
             Rectangle {
-                width: parent.width * 0.42;
+                width: parent.width * 0.4;
                 height: parent.height;
-                x: parent.width * (-0.5 + 1.6 * clamp((arr.t - 0.04) / 0.6, 0, 1));
-                background: @linear-gradient(100deg, transparent 0%, #c084fc30 45%, #ffffff3a 50%, #c084fc30 55%, transparent 100%);
+                x: parent.width * (-0.5 + 1.7 * clamp((arr.t - 0.42) / 0.5, 0, 1));
+                background: @linear-gradient(100deg, transparent 0%, #c084fc30 45%, #ffffff40 50%, #c084fc30 55%, transparent 100%);
                 opacity: arr.veil;
             }
         }
 
-        // the name, as the terminal left it
+        // the name, as the terminal left it — fading as the dust gathers
         VerticalLayout {
             alignment: center;
             spacing: 10px;
-            opacity: 1 - clamp((arr.t - 0.2) / 0.3, 0, 1);
+            opacity: clamp(arr.t * 7, 0, 1) * (1 - clamp((arr.t - 0.30) / 0.2, 0, 1));
             Text { text: "S I G I L   G L A S S"; color: Theme.text; font-size: 24px; font-weight: 300; horizontal-alignment: center; }
             Text { text: "a window onto your node"; color: Theme.dim; font-size: 13px; horizontal-alignment: center; }
         }

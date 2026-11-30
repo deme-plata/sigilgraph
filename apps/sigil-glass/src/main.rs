@@ -264,6 +264,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.iter().any(|a| a == "--from-top") {
         ui.set_arrive(true);
     }
+    // --arrive-frac F: pin the arrival at one frame (for a picture of it); implies the arrival.
+    if let Some(f) = arg(&args, "--arrive-frac").and_then(|v| v.parse::<f32>().ok()) {
+        ui.set_arrive(true);
+        ui.global::<Feed>().set_arrive_frac(f);
+    }
     // --keys: start with the list of keys shown (the same list `?` opens).
     if args.iter().any(|a| a == "--keys") {
         ui.set_help(true);

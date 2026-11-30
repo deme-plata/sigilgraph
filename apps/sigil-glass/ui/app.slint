@@ -1414,8 +1414,10 @@ export component App inherits Window {
     default-font-size: 13px;
 
     in-out property <int> page: 0;
-    // opened from sigil-top with [X]: play the arrival (see the end of this component)
+    // opened from sigil-top with [X], or on any normal open: play the arrival (see the end of this component)
     in property <bool> arrive: false;
+    // set by a key or a click to end the arrival at once — it plays every time, so it is skippable
+    in-out property <bool> arrival-done: false;
     in-out property <bool> palette: false;
     // the list of keys, opened with `?`
     in-out property <bool> help: false;
@@ -1451,6 +1453,8 @@ export component App inherits Window {
 
     keys := FocusScope {
         key-pressed(e) => {
+            // the arrival is playing: any key skips it (and does nothing else)
+            if (root.arrive && !root.arrival-done) { root.arrival-done = true; return accept; }
             if (e.modifiers.control && (e.text == "k" || e.text == "K")) {
                 root.palette = !root.palette;
                 if (root.palette) { Feed.palette-query(""); find.focus(); }
@@ -1741,7 +1745,7 @@ export component App inherits Window {
     // and grows to the window's edge while the gathered dust sprays outward and thins into
     // nothing, leaving the live page. ~1.6 s, drawn over the page while the page is already
     // asking its node — nothing waits for it, and it lets the page take clicks once it is mostly clear.
-    if root.arrive && (Feed.arrive-at < 0 || Feed.now - Feed.arrive-at < 1.65): arr := Rectangle {
+    if root.arrive && !root.arrival-done && (Feed.arrive-at < 0 || Feed.now - Feed.arrive-at < 1.65): arr := Rectangle {
         // 0 → 1 over ~1.6 s (0 until the window has drawn once); or pinned by --arrive-frac for a picture
         property <float> t: Feed.arrive-frac >= 0 ? clamp(Feed.arrive-frac, 0, 1)
             : (Feed.arrive-at < 0 ? 0 : clamp((Feed.now - Feed.arrive-at) / 1.6, 0, 1));
@@ -1756,7 +1760,8 @@ export component App inherits Window {
         background: Theme.bg.with-alpha(self.veil * 0.9);
 
         // clicks go to the page once the arrival is mostly clear
-        if arr.t < 0.7: TouchArea { }
+        // a click anywhere dismisses the arrival at once
+        TouchArea { clicked => { root.arrival-done = true; } }
 
         // the dust winding IN — from beyond the edges, spiralling to the centre, gone as it lands
         for i in 104: Rectangle {

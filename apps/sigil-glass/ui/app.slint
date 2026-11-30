@@ -43,6 +43,10 @@ export global Feed {
     in property <[float]> beats;
     // false: the node has told of no block as it arrived, in the stretch the heartbeat shows
     in property <bool> beats-heard: true;
+    // Blocks are known to be arriving (the node answers, and the pace measured by asking is
+    // above nothing) while none is told of as it comes. Only then is the heartbeat replaced
+    // by words: with no answer at all, nothing is known about blocks arriving.
+    out property <bool> beats-silent: self.online && !self.beats-heard && self.now >= 6 && self.pace != "0.0" && self.pace != "" && self.pace != "—";
     in property <[CellRow]> cells;
     in property <int> lanes: 1;
     in property <int> producers;
@@ -441,8 +445,8 @@ component Overview inherits Rectangle {
                     Kicker { text: "HEARTBEAT · BLOCKS ARRIVING, LAST 24 SECONDS"; }
                     // Blocks are arriving (the pace says so) but the node tells of none as they
                     // come: a flat line would read as a stopped chain. Say what is missing instead.
-                    if Feed.beats-heard || Feed.pace == "0.0" || Feed.now < 6: Bars { values: Feed.beats; hot: 2; height: 46px; tint: Theme.accent; }
-                    if !(Feed.beats-heard || Feed.pace == "0.0" || Feed.now < 6): Text {
+                    if !Feed.beats-silent: Bars { values: Feed.beats; hot: 2; height: 46px; tint: Theme.accent; }
+                    if Feed.beats-silent: Text {
                         height: 46px;
                         text: "This node does not tell of each block as it arrives, so there is no heartbeat to draw. Blocks are arriving: the pace above is measured by asking.";
                         color: Theme.dim;

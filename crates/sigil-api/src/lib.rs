@@ -82,6 +82,9 @@ pub mod sync_queue;
 /// Signed ACCEPTANCE receipts returned synchronously by the submit paths.
 /// Acceptance is not settlement — read that module's docs before using it.
 pub mod receipt;
+/// Where each connected peer really is (this machine / another / behind a relay), from the
+/// machine's own socket table — never from the address alone (2026-11-30).
+pub mod peer_place;
 use dagknight::DagSnapshotBridge;
 
 /// Shared braid state the API reads/writes. `state` is published by the producer
@@ -2405,6 +2408,14 @@ pub struct NetworkTopologyResponse {
     pub peer_views: std::collections::HashMap<String, flux_p2p::PeerChainView>,
     /// This node's own view, refreshed every heartbeat — what peers compare against.
     pub local_view: Option<flux_p2p::PeerChainView>,
+    /// 2026-11-30: where each connected peer really is — `same` (the connection ends in a SIGIL
+    /// node on this machine), `other`, `relay` (passes through another program here; the node is
+    /// elsewhere) or `unknown` — decided from this machine's own socket table, never from the
+    /// address alone (a relay makes a remote node look like 127.0.0.1). See `peer_place`.
+    pub peer_places: std::collections::HashMap<String, peer_place::PeerPlace>,
+    /// The counts a screen may print: connected / same_machine / other_machine / via_relay /
+    /// unknown / machines_at_least, and the method that decided them.
+    pub places: peer_place::PlaceCounts,
 }
 
 /// The certified tip as a post-quantum tip proof: `sigil-tip-proof` flavor `SqiSignBlob` —
@@ -2613,6 +2624,12 @@ pub async fn network_topology(State(st): State<AppState>) -> Json<ApiResponse<Ne
     };
     let summary = net.summary();
     let health = summary.mesh_health.unwrap_or_default();
+    let peers = net.connected_peer_infos();
+    let ends: Vec<(String, String)> = peers.iter().map(|p| (p.peer_id.clone(), p.multiaddr.clone())).collect();
+    // Reads /proc (a full owner scan is ~0.4 s, cached 60 s per socket): off the async runtime.
+    let (peer_places, places) = tokio::task::spawn_blocking(move || peer_place::places(&ends))
+        .await
+        .unwrap_or_else(|_| (Default::default(), peer_place::PlaceCounts { connected: peers.len(), method: "not decided".into(), ..Default::default() }));
     ApiResponse::ok(NetworkTopologyResponse {
         self_node_id: summary.node_id,
         listen_addr: summary.listen_addr,
@@ -2627,10 +2644,12 @@ pub async fn network_topology(State(st): State<AppState>) -> Json<ApiResponse<Ne
         fan_out: health.fan_out,
         topics: summary.topics,
         bootstrap_peers: summary.bootstrap_peers,
-        peers: net.connected_peer_infos(),
+        peers,
         peer_heights: health.peer_heights,
         peer_views: health.peer_views,
         local_view: health.local_view,
+        peer_places,
+        places,
     })
 }
 

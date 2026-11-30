@@ -7173,11 +7173,15 @@ window.copyReceive=copyReceive; window.copyMineCmd=copyMineCmd; window.sigilLogo
   function netView(T,Cf,F,src){
     if(!T) return {model:null,section:'',verdict:'<div style="color:'+C.missing+'">'+chip('missing','/v1/network/topology')+'connected nodes unknown — /v1/network/topology did not answer</div>'};
     var views=T.peer_views||{}, lv=T.local_view||{}, myH=Number(lv.height)||0, tnow=Number(lv.ts_ms)||Date.now(), remote={}, peers=[];
+    // peerPlaces-20261130: a node that publishes peer_places decided each peer's machine from its own socket table. An address is not a
+    // location: a relay makes a node abroad look like 127.0.0.1 (measured 2026-11-30: "7 nodes on one machine" on a box that runs 6).
+    var places=(T.peer_places&&typeof T.peer_places==='object')?T.peer_places:null, proven=!!(T.places&&T.places.method==='socket table');
     var ago=function(s){ return s<5400?Math.round(s/60)+' min':Math.round(s/3600)+' h'; };
     (T.peers||[]).slice().sort(function(a,b){ return a.peer_id<b.peer_id?-1:1; }).forEach(function(p){
       var ip=(String(p.multiaddr||'').match(/\/ip[46]\/([^/]+)/)||[])[1]||'?';
-      var local=/^127\./.test(ip)||ip==='::1';
-      if(!local) remote[ip]=1;   // counted, never shown: these are people's addresses
+      var byAddr=/^127\./.test(ip)||ip==='::1', pl=places?((places[p.peer_id]||{}).place||'unknown'):null;
+      var local=pl?pl==='same':byAddr, viaRelay=pl==='relay', mUnknown=!!pl&&pl!=='same'&&pl!=='relay'&&pl!=='other';
+      if(!local&&!viaRelay&&!mUnknown) remote[ip]=1;   // counted, never shown: these are people's addresses
       var vw=views[p.peer_id]||null, st='unknown', h=(vw&&vw.height!=null)?Number(vw.height):null, frac=null;
       if(vw){
         var a=vw.state_root_matches_local, b=vw.tip_matches_local;
@@ -7188,7 +7192,7 @@ window.copyReceive=copyReceive; window.copyMineCmd=copyMineCmd; window.sigilLogo
       // one mismatching sample is inconclusive (the two reads are moments apart): 'differ' needs 3 refreshes in a row
       if(st==='differ'){ streak[p.peer_id]=(streak[p.peer_id]||0)+1; if(streak[p.peer_id]<3) st='checking'; } else streak[p.peer_id]=0;
       var ageS=(vw&&vw.seen_ms)?Math.max(0,Math.round((tnow-Number(vw.seen_ms))/1000)):null;
-      peers.push({id:String(p.peer_id),local:local,state:st,label:nodeLabel(vw&&vw.node,p.peer_id),height:h,frac:frac,ageS:ageS,stale:ageS!=null&&ageS>120});
+      peers.push({id:String(p.peer_id),local:local,viaRelay:viaRelay,mUnknown:mUnknown,state:st,label:nodeLabel(vw&&vw.node,p.peer_id),height:h,frac:frac,ageS:ageS,stale:ageS!=null&&ageS>120});
     });
     var blocks=(F&&F.results)||[], prods={};
     blocks.forEach(function(b){ if(b&&b.prod!=null){ var k=String(b.prod); prods[k]=(prods[k]||0)+1; } });
@@ -7196,6 +7200,7 @@ window.copyReceive=copyReceive; window.copyMineCmd=copyMineCmd; window.sigilLogo
     var selfName=String(lv.node||T.self_node_id||'');
     var isMaker=!!prods.E&&/^sigil-g\d+-epsilon$/.test(selfName);
     var onBox=peers.filter(function(p){ return p.local; }).length, machines=1+Object.keys(remote).length;
+    var nRelay=peers.filter(function(p){ return p.viaRelay; }).length, nUnk=peers.filter(function(p){ return p.mUnknown; }).length;
     var selfLabel=(src==='your-node'?'your node · ':'')+nodeLabel(selfName,'')+(isMaker?' · block-maker':'');
     var model={self:{label:selfLabel,isMaker:isMaker},peers:peers,ghosts:Math.max(0,4-(committee||1)),
                serverLabel:(isMaker?'Epsilon server':'this machine')+' · '+(1+onBox)+' nodes on one machine'};
@@ -7223,12 +7228,12 @@ window.copyReceive=copyReceive; window.copyMineCmd=copyMineCmd; window.sigilLogo
     var rows=[row('This node (answering)',esc(selfLabel)+(myH?' · h '+fmtInt(myH):''),'live','/v1/network/topology local_view node, height',isMaker?'#fbbf24':C.val)].concat(order.map(function(p){
       var val=stTxt[p.state]+(p.height!=null?' · h '+fmtInt(p.height):'')+(p.state==='syncing'?' · '+(p.frac*100).toFixed(1)+' % of '+fmtInt(myH):'')
         +(p.stale?' · last report '+ago(p.ageS)+' ago':'');
-      return row(esc(p.label)+' <span style="color:#3d6b7d">· '+(p.local?'same machine':'own machine')+'</span>',val,p.state==='syncing'?'derived':'live',
+      return row(esc(p.label)+' <span style="color:#3d6b7d">· '+(p.local?'same machine':p.viaRelay?'via relay':p.mUnknown?'machine not decided':'own machine')+'</span>',val,p.state==='syncing'?'derived':'live',
         p.state==='syncing'?'its height in /v1/network/topology peer_views ÷ this node’s height (local_view.height)'
                            :'/v1/network/topology peer_views[…'+esc(p.id.slice(-6))+'] tip_matches_local + state_root_matches_local, vs. this node’s own block at that height',stCol[p.state]);
     }));
     rows.push(F?row('Block-makers','<span style="color:'+(makers.length>=2?C.live:'#fbbf24')+'">'+makers.length+'</span> in the last '+fmtInt(blocks.length)+' blocks ('+makers.map(function(k){ return esc(k)+'×'+prods[k]; }).join(' ')+')','live','/sigil-recent-blocks.json results[].prod'):'');
-    rows.push(row('Machines',fmtInt(machines)+' (this one + '+fmtInt(machines-1)+' other'+(machines-1===1?'':'s')+') · '+fmtInt(1+onBox)+' nodes on this one','derived','distinct peer IP addresses in /v1/network/topology (counted, never shown) + this machine'));
+    rows.push(row('Machines',(proven?'at least ':'')+fmtInt(machines)+' (this one + '+fmtInt(machines-1)+' other'+(machines-1===1?'':'s')+') · '+fmtInt(1+onBox)+' nodes on this one'+(nRelay?' · '+fmtInt(nRelay)+' via relay (machine hidden)':'')+(nUnk?' · '+fmtInt(nUnk)+' not decided':'')+(proven?'':' · by address only'),'derived',proven?'/v1/network/topology peer_places: this node’s own socket table says where each connection ends; + distinct addresses of nodes on other machines (counted, never shown)':'distinct peer IP addresses in /v1/network/topology (counted, never shown) + this machine — this node is older than peer_places, and a relay looks local by address'));
     return {model:model,verdict:verdict,section:section('Nodes &amp; data integrity · each connected node vs. this node, at its own height','#00e0c6',rows)};
   }
   function ensureMap(){

@@ -61,8 +61,14 @@ pub(crate) enum PeerState { Agree, Checking, Differ, Syncing, Unknown }
 pub(crate) struct PeerNode {
     pub id: String,
     pub label: String,
-    /// Connected over loopback = runs on the answering node's machine.
+    /// Runs on the answering node's machine. From the node's `peer_places` (its own socket table proves the
+    /// connection ends in a SIGIL node here) when it publishes them; from a node without them (≤ 10.8.2), the old
+    /// address rule (loopback = here), which a relay fools — see [`build`].
     pub local: bool,
+    /// The connection passes through a relay on the answering node's machine; the node itself is elsewhere.
+    pub via_relay: bool,
+    /// The answering node could not decide where this peer is.
+    pub machine_unknown: bool,
     pub state: PeerState,
     pub height: Option<u64>,
     /// Share of the chain a syncing node holds (0..1).
@@ -85,9 +91,14 @@ pub(crate) struct NetMap {
     pub committee: Option<u64>,
     pub gate: String,
     pub bft: Option<bool>,
-    /// This machine + distinct remote addresses.
+    /// This machine + distinct remote addresses. A lower bound: NAT and relays hide machines.
     pub machines: usize,
     pub on_box: usize,
+    pub via_relay: usize,
+    pub machine_unknown: usize,
+    /// The places came from the answering node's own socket table (`places.method == "socket table"`),
+    /// not from addresses.
+    pub proven: bool,
 }
 
 #[derive(Default)]
@@ -142,6 +153,11 @@ pub(crate) fn build(topology: &Value, cert: Option<&Value>, recent: Option<&Valu
     let my_h = lv.get("height").and_then(Value::as_u64).unwrap_or(0);
     let now_ms = lv.get("ts_ms").and_then(Value::as_u64).unwrap_or(0);
     let views = t.get("peer_views").and_then(Value::as_object);
+    // 2026-11-30: a node that publishes `peer_places` decided each peer's machine from its own socket table.
+    // The address alone is NOT a location: on the block-maker a user's node abroad arrives through the
+    // :853 relay as 127.0.0.1, and the old rule printed "7 nodes on this one" for a box that runs 6.
+    let places = t.get("peer_places").and_then(Value::as_object);
+    let proven = t.get("places").and_then(|p| p.get("method")).and_then(Value::as_str) == Some("socket table");
     let mut remote: BTreeSet<String> = BTreeSet::new();
     let mut peers: Vec<PeerNode> = Vec::new();
     let mut list: Vec<&Value> = t.get("peers").and_then(Value::as_array).map(|a| a.iter().collect()).unwrap_or_default();
@@ -154,8 +170,17 @@ pub(crate) fn build(topology: &Value, cert: Option<&Value>, recent: Option<&Valu
             (Some("ip4"), Some(ip)) | (Some("ip6"), Some(ip)) => ip.to_string(),
             _ => "?".into(),
         };
-        let local = ip.starts_with("127.") || ip == "::1";
-        if !local { remote.insert(ip); }
+        let by_address = ip.starts_with("127.") || ip == "::1";
+        let place = places.and_then(|m| m.get(&id)).and_then(|v| v.get("place")).and_then(Value::as_str);
+        let (local, via_relay, machine_unknown) = match place {
+            Some("same") => (true, false, false),
+            Some("relay") => (false, true, false),
+            Some("other") => (false, false, false),
+            Some(_) => (false, false, true),
+            None if places.is_some() => (false, false, true), // the node decided the others but not this one
+            None => (by_address, false, false),                // a node older than the rule: the address is all there is
+        };
+        if !local && !via_relay && !machine_unknown { remote.insert(ip); }
         let vw = views.and_then(|m| m.get(&id));
         let height = vw.and_then(|v| v.get("height")).and_then(Value::as_u64);
         let (mut state, mut frac) = (PeerState::Unknown, 0.0);
@@ -178,7 +203,7 @@ pub(crate) fn build(topology: &Value, cert: Option<&Value>, recent: Option<&Valu
         let age_s = vw.and_then(|v| v.get("seen_ms")).and_then(Value::as_u64)
             .filter(|_| now_ms > 0).map(|s| now_ms.saturating_sub(s) / 1000);
         let name = vw.and_then(|v| v.get("node")).and_then(Value::as_str).unwrap_or("");
-        peers.push(PeerNode { label: node_label(name, &id), id, local, state, height, frac, age_s, stale: age_s.map(|a| a > STALE_SECS).unwrap_or(false) });
+        peers.push(PeerNode { label: node_label(name, &id), id, local, via_relay, machine_unknown, state, height, frac, age_s, stale: age_s.map(|a| a > STALE_SECS).unwrap_or(false) });
     }
     let (mut makers, mut blocks, mut rig_blocks) = (0, 0, 0);
     if let Some(r) = recent {
@@ -208,6 +233,9 @@ pub(crate) fn build(topology: &Value, cert: Option<&Value>, recent: Option<&Valu
         bft: c.and_then(|c| c.get("bft")).and_then(Value::as_bool),
         machines: 1 + remote.len(),
         on_box,
+        via_relay: peers.iter().filter(|p| p.via_relay).count(),
+        machine_unknown: peers.iter().filter(|p| p.machine_unknown).count(),
+        proven,
         peers,
     }
 }
@@ -220,6 +248,18 @@ impl NetMap {
     }
     /// Independent finality signers still missing for BFT.
     pub(crate) fn missing_signers(&self) -> u64 { BFT_SIGNERS.saturating_sub(self.committee.unwrap_or(1).max(1)) }
+    /// The machines row. "at least": NAT puts several machines behind one address and a relay hides its peers'.
+    /// A node older than `peer_places` only had addresses, and a relay looks local there — so it says so.
+    pub(crate) fn machines_line(&self) -> String {
+        let others = self.machines.saturating_sub(1);
+        let mut s = format!("{}{} (this one + {} other) · {} node{} on this one",
+            if self.proven { "at least " } else { "" }, self.machines, others,
+            1 + self.on_box, if self.on_box == 0 { "" } else { "s" });
+        if self.via_relay > 0 { s.push_str(&format!(" · {} via relay (machine hidden)", self.via_relay)); }
+        if self.machine_unknown > 0 { s.push_str(&format!(" · {} not decided", self.machine_unknown)); }
+        if !self.proven { s.push_str(" · by address only"); }
+        s
+    }
 
     pub(crate) fn decentral_line(&self) -> String {
         if self.decentralized() {
@@ -441,7 +481,7 @@ fn rows(m: &NetMap) -> Vec<Line<'static>> {
         out.push(Line::from(vec![
             Span::styled(format!("{:<2} ", state_mark(p.state)), Style::default().fg(c).add_modifier(Modifier::BOLD)),
             Span::styled(format!("{:<18}", p.label), Style::default().fg(Color::White)),
-            dim(if p.local { " same machine  " } else { " own machine   " }),
+            dim(if p.local { " same machine  " } else if p.via_relay { " via relay     " } else if p.machine_unknown { " machine ?     " } else { " own machine   " }),
             Span::styled(state_text(p.state), Style::default().fg(c)),
             dim(tail),
         ]));
@@ -456,7 +496,7 @@ fn rows(m: &NetMap) -> Vec<Line<'static>> {
         match m.committee { Some(n) => format!("{n} signer{} · {} gate · BFT {}", if n == 1 { "" } else { "s" }, m.gate, if m.bft == Some(true) { "on" } else { "off" }), None => "not read".into() },
         Style::default().fg(if m.bft == Some(true) { C_GREEN } else { C_GOLD }))]));
     out.push(Line::from(vec![dim("machines      "), Span::styled(
-        format!("{} (this one + {} other) · {} nodes on this one", m.machines, m.machines - 1, 1 + m.on_box),
+        m.machines_line(),
         Style::default().fg(if m.machines >= 4 { C_GREEN } else { C_GOLD }))]));
     out
 }
@@ -568,6 +608,58 @@ mod tests {
         assert_eq!(m.missing_signers(), 3);
         assert_eq!(m.decentral_line(), "Not decentralized yet: 1 block-maker made all 3 recent blocks, 1 key signs finality (solo gate, BFT off), and 2 of the 5 connected nodes run on the answering node's machine.");
         assert_eq!(m.integrity_line(), "Data integrity: 2 of 2 comparable nodes hold exactly the answering node's state at their own height · 1 still syncing · 2 not comparable yet.");
+    }
+
+    /// The block-maker as measured 2026-11-30 through sigilgraph.org: 8 connected, five followers on loopback at
+    /// their listen ports, a user's node abroad arriving through the :853 relay as 127.0.0.1:45148, Stockholm and one
+    /// more user on public addresses (documentation ranges here). The old rule printed "7 nodes on this one";
+    /// the box runs 6 — what Viktor counted.
+    fn measured_block_maker(with_places: bool) -> Value {
+        let ports = [("n4", 9503), ("n5", 9521), ("n6", 9522), ("n7", 9523), ("n8", 9524)];
+        let mut peers: Vec<Value> = ports.iter().map(|(id, p)| json!({"peer_id": id, "multiaddr": format!("/ip4/127.0.0.1/tcp/{p}")})).collect();
+        peers.push(json!({"peer_id": "relayed", "multiaddr": "/ip4/127.0.0.1/tcp/45148"}));
+        peers.push(json!({"peer_id": "se1", "multiaddr": "/ip4/198.51.100.102/tcp/9501"}));
+        peers.push(json!({"peer_id": "userA", "multiaddr": "/ip4/203.0.113.148/tcp/18341"}));
+        let mut d = json!({
+            "self_node_id": "sigil-g0-epsilon",
+            "local_view": {"node": "sigil-g3-epsilon", "height": 28_995_700u64, "ts_ms": 2_000_000u64},
+            "peers": peers, "peer_views": {}
+        });
+        if with_places {
+            let mut pp = serde_json::Map::new();
+            for (id, _) in ports { pp.insert(id.into(), json!({"place": "same", "evidence": "the connection ends in `sigil-top` on this machine"})); }
+            pp.insert("relayed".into(), json!({"place": "relay", "evidence": "the connection passes through `socat` on this machine; the node itself is elsewhere"}));
+            pp.insert("se1".into(), json!({"place": "other", "evidence": "the far end is not on this machine"}));
+            pp.insert("userA".into(), json!({"place": "other", "evidence": "the far end is not on this machine"}));
+            d["peer_places"] = Value::Object(pp);
+            d["places"] = json!({"connected": 8, "same_machine": 5, "other_machine": 2, "via_relay": 1, "unknown": 0, "machines_at_least": 3, "method": "socket table"});
+        }
+        json!({"data": d})
+    }
+
+    #[test]
+    fn a_relay_is_not_this_machine_the_count_viktor_made_is_what_the_tab_prints() {
+        let mut streak = BTreeMap::new();
+        // a node older than the rule: the address is all there is, and the relay fools it (the bug, unchanged)
+        let old = build(&measured_block_maker(false), None, None, &mut streak);
+        assert_eq!(old.on_box, 6);
+        assert_eq!(old.machines_line(), "3 (this one + 2 other) · 7 nodes on this one · by address only");
+        // a node with peer_places: its own socket table decided
+        let new = build(&measured_block_maker(true), None, None, &mut streak);
+        assert_eq!(new.peers.len(), 8);
+        assert_eq!(new.on_box, 5);
+        assert_eq!((new.via_relay, new.machine_unknown), (1, 0));
+        assert!(new.proven);
+        assert_eq!(new.machines, 3, "this machine + 2 distinct public addresses; the relayed node's machine is not guessed");
+        assert_eq!(new.machines_line(), "at least 3 (this one + 2 other) · 6 nodes on this one · 1 via relay (machine hidden)");
+        let relayed = new.peers.iter().find(|p| p.id == "relayed").unwrap();
+        assert!(!relayed.local && relayed.via_relay);
+        assert!(new.decentral_line().ends_with("and 5 of the 8 connected nodes run on the answering node's machine."), "{}", new.decentral_line());
+        // a peer the node did not decide is "not decided", never "same machine"
+        let mut t = measured_block_maker(true);
+        t["data"]["peer_places"].as_object_mut().unwrap().remove("n8");
+        let partial = build(&t, None, None, &mut streak);
+        assert_eq!((partial.on_box, partial.machine_unknown), (4, 1));
     }
 
     #[test]

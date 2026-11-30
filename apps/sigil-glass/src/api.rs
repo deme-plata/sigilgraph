@@ -221,8 +221,10 @@ pub fn parse_event_line(line: &str) -> Option<Event> {
 /// How long the live-events answer may say nothing before it is given up.
 const EVENTS_SILENCE: Duration = Duration::from_secs(20);
 
-/// How many times a question that failed at once is asked again (after 120 ms, then 240 ms).
-const RETRIES: u32 = 2;
+/// How many times a question that failed at once is asked again (after 120 ms, 240 ms,
+/// 360 ms, 480 ms). Against a node that drops half its connections, two more tries left one
+/// question in eight unanswered; four leave about one in thirty.
+const RETRIES: u32 = 4;
 
 /// A node to ask. `base` is like `http://127.0.0.1:18181` or `https://sigilgraph.org`.
 #[derive(Clone)]
@@ -247,10 +249,12 @@ impl Client {
     }
 
     fn get(&self, path: &str) -> Result<String, String> {
-        // A node that serves one caller at a time turns the next one away at once, or drops
-        // it, whenever it is busy — a third of the time, with sigil-top's own port and two
-        // windows open. Asking again a moment later gets through. Only what fails at once is
-        // asked again: a node that is slow is not made to wait twice.
+        // Some nodes drop a connection at once, with no answer. sigil-top's own port does on
+        // Windows, about half the time: its listener is non-blocking, the connection it
+        // accepts inherits that there, and its first read fails when the request is not in
+        // yet (sent 300 ms after connecting, 1 request in 20 was answered; sent at once, 7 in
+        // 20). Asking again gets through. Only what fails at once is asked again: a node that
+        // is slow is not made to wait twice.
         let url = format!("{}{path}", self.base);
         let mut again = 0;
         let (code, body) = loop {
@@ -311,8 +315,8 @@ impl Client {
         // This answer never ends on purpose, so the limit is on silence, not on the whole of
         // it: the first word, and then each further piece, must come within this time. A
         // node that accepts the request and never says anything (sigil-top's own port does)
-        // would otherwise be held on to for ever — and such a node may serve one caller at a
-        // time, so that holding it keeps every other question out.
+        // would otherwise be held on to for ever: a connection and a thread of the node's,
+        // taken by a request that brings nothing.
         let http = reqwest::blocking::Client::builder()
             .user_agent(concat!("sigil-glass/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(4))

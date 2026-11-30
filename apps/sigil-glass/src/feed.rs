@@ -284,10 +284,10 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     // When this round began. A node that fails slowly can take many seconds over one round,
     // and that time must not count as silence.
     let asked = Instant::now();
-    // One after another, on purpose. Asked at the same time they would take the longest
-    // wait instead of the sum — but a node that serves one caller at a time stalls on all
-    // four at once: measured against sigil-top's own port, 7 rounds of 8 then failed whole,
-    // against 2 of 8 this way.
+    // One after another, on purpose: asked at the same time, 7 rounds of 8 failed whole
+    // against sigil-top's own port on Windows, against 2 of 8 this way. (Why is not settled;
+    // that port drops connections whose request is not in at once, which four at a time may
+    // make more likely.)
     // The seal is asked for last, after the blocks it is held against. Read first, every
     // block in the list was newer than it on a slow node, and the Chain page called all of
     // them "not yet sealed" beside a line saying "sealed at the tip". Read last, a block

@@ -1180,7 +1180,7 @@ component Wallet inherits Rectangle {
                 HorizontalLayout {
                     spacing: 10px;
                     Kicker { text: "CROSS-CHECK"; vertical-alignment: center; width: 90px; }
-                    wi := LineEdit { text: Feed.witness-host; placeholder-text: "a second node, for example https://sigilgraph.org"; horizontal-stretch: 1; accepted => { Feed.set-witness(self.text); } }
+                    wi := LineEdit { text: Feed.witness-host; placeholder-text: Feed.endpoint == "sigilgraph.org" ? "a second node — your own, for example http://127.0.0.1:18181" : "a second node, for example https://sigilgraph.org"; horizontal-stretch: 1; accepted => { Feed.set-witness(self.text); } }
                     Btn { text: "Use"; clicked => { Feed.set-witness(wi.text); } }
                 }
             }

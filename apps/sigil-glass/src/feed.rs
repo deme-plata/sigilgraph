@@ -288,15 +288,18 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     // wait instead of the sum — but a node that serves one caller at a time stalls on all
     // four at once: measured against sigil-top's own port, 7 rounds of 8 then failed whole,
     // against 2 of 8 this way.
-    // When each answer came is kept: the seal is read first and the height after it, and on
-    // a slow node the chain moves on in between.
-    let cert = node.certificate();
-    let cert_at = Instant::now();
+    // The seal is asked for last, after the blocks it is held against. Read first, every
+    // block in the list was newer than it on a slow node, and the Chain page called all of
+    // them "not yet sealed" beside a line saying "sealed at the tip". Read last, a block
+    // marked sealed is sealed, and one marked "not yet" was not when the seal was read.
+    // When each answer came is kept: the chain moves on between them.
+    let recent = node.recent(48);
     let integrity = node.integrity();
     let integrity_at = Instant::now();
     let miners = node.miners();
     let miners_at = Instant::now();
-    let recent = node.recent(48);
+    let cert = node.certificate();
+    let cert_at = Instant::now();
     let (cert_fresh, integrity_fresh, miners_fresh) = (cert.is_ok(), integrity.is_ok(), miners.is_ok());
     if let (Err(e), Err(_)) = (&cert, &integrity) {
         // One missed round is not a dead node: a node on a poor line misses rounds all the
@@ -357,14 +360,24 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     // After one look there is no pace yet; it is shown as not measured, never as 0.
     let rate = mem.rate.measured().then_some(rate);
     f.read_at = tip_at.unwrap_or(asked).saturating_duration_since(started).as_secs_f32();
-    // How long after the seal the tip was read — when both are of this round. Against a
-    // node taking seconds over each answer that is tens of blocks, which would all be
-    // counted as the seal being behind.
-    let lag = match tip_at {
-        Some(t) if cert_fresh => t.saturating_duration_since(cert_at).as_secs_f64(),
+    // How long after the height the seal was read — when both are of this round. Against a
+    // node taking seconds over each answer the chain moves on by tens of blocks in that
+    // time, and the two cannot be held against each other as they stand.
+    // The height here is the chain's own (not the seal's, which is the later reading and
+    // would always be "at the tip" of itself).
+    let chain = from_integrity.max(from_miners);
+    let chain_at = if chain == from_integrity && integrity_fresh {
+        Some(integrity_at)
+    } else if chain == from_miners && miners_fresh {
+        Some(miners_at)
+    } else {
+        None
+    };
+    let lag = match chain_at {
+        Some(t) if cert_fresh => cert_at.saturating_duration_since(t).as_secs_f64(),
         _ => 0.0,
     };
-    let gap = view::seal_gap(tip, cert.height, lag, rate);
+    let gap = view::seal_gap(chain.max(if chain == 0 { cert.height } else { 0 }), cert.height, lag, rate);
     // Since this window opened: how far the chain has come in that time.
     if tip > 0 {
         let first = *mem.first_tip.get_or_insert(tip);
@@ -377,11 +390,10 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     f.gap = match gap {
         _ if !seal_known => "the node did not say".into(),
         None => "how far behind: not measured yet".into(),
-        // Read apart, the two heights shown differ by more than the seal is behind: say that
-        // the seal was read earlier, or "at the tip" beside two different numbers reads as a
-        // mistake.
+        // Read apart, the two heights shown are not of the same moment: say that the seal
+        // was read later, or the distance beside the two numbers reads as a mistake.
         Some(n) if lag >= 0.75 => format!(
-            "{} · read {:.0} s before the height",
+            "{} · read {:.0} s after the height",
             match n {
                 0 => "about at the tip".to_string(),
                 1 => "about 1 block behind".to_string(),
@@ -547,7 +559,7 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
                     progress,
                     angle: (seed % 360) as f32,
                     orbit: match place {
-                        "this machine" => 0,
+                        "the node's machine" => 0,
                         "private network" => 1,
                         _ => 2,
                     },

@@ -164,7 +164,8 @@ pub fn pct(v: f64) -> String {
 pub fn place(multiaddr: &str) -> &'static str {
     let ip = multiaddr.split('/').nth(2).unwrap_or("");
     if ip == "127.0.0.1" || ip == "::1" {
-        "this machine"
+        // the node's, not the reader's: the window may be looking through a node far away
+        "the node's machine"
     } else if ip.starts_with("10.") || ip.starts_with("192.168.") || (ip.starts_with("172.") && ip.split('.').nth(1).and_then(|o| o.parse::<u8>().ok()).is_some_and(|o| (16..32).contains(&o))) {
         "private network"
     } else if ip.is_empty() {
@@ -444,18 +445,17 @@ fn trim(m: &mut BTreeMap<u64, String>) {
     }
 }
 
-/// How many blocks the seal is behind the tip, when the seal was read `lag` seconds before
+/// How many blocks the seal is behind the tip, when the seal was read `lag` seconds after
 /// the tip. Read close together, it is the difference. Read further apart (a slow node),
-/// the chain moved on in between by about `rate × lag` blocks, and those are not the seal
-/// being behind: they are taken off. Without a pace to allow for them the answer is
-/// `None` — not known yet — instead of a number that is mostly the node's slowness.
+/// the chain moved on in between by about `rate × lag` blocks: the tip is taken to be that
+/// much higher by the time the seal was read. Without a pace to allow for that the answer
+/// is `None` — not known yet — instead of a number that is mostly the node's slowness.
 pub fn seal_gap(tip: u64, sealed: u64, lag: f64, rate: Option<f64>) -> Option<u64> {
-    let apart = tip.saturating_sub(sealed);
     if lag < 0.75 {
-        return Some(apart);
+        return Some(tip.saturating_sub(sealed));
     }
-    let moved = (rate? * lag).round().max(0.0) as u64;
-    Some(apart.saturating_sub(moved))
+    let tip_then = tip as f64 + (rate? * lag).max(0.0);
+    Some((tip_then - sealed as f64).round().max(0.0) as u64)
 }
 
 // ── one honest sentence ─────────────────────────────────────────────────────
@@ -541,7 +541,7 @@ mod tests {
         assert_eq!(short("abc", 8, 6), "abc");
         assert_eq!((pct(100.0), pct(0.589), pct(6.94), pct(42.25)), ("100".into(), "0.59".into(), "6.9".into(), "42.2".into()));
         assert_eq!(hex(&[0, 255, 16]), "00ff10");
-        assert_eq!((place("/ip4/127.0.0.1/tcp/9523"), place("/ip4/10.77.0.5/tcp/9501"), place("/ip4/172.20.1.1/tcp/1"), place("/ip4/199.19.76.102/tcp/9501")), ("this machine", "private network", "private network", "internet"));
+        assert_eq!((place("/ip4/127.0.0.1/tcp/9523"), place("/ip4/10.77.0.5/tcp/9501"), place("/ip4/172.20.1.1/tcp/1"), place("/ip4/199.19.76.102/tcp/9501")), ("the node's machine", "private network", "private network", "internet"));
     }
 
     #[test]
@@ -689,14 +689,16 @@ mod tests {
         // sealed, but how far behind is not measured: the distance is left out
         assert!(sentence(None, Some((None, "solo", 1)), None, None).starts_with("the pace not measured yet, sealed by a single signer, "));
 
-        // The seal is read before the height. Read close together, the difference is the gap.
+        // The seal is read after the height. Read close together, the difference is the gap.
         assert_eq!(seal_gap(1000, 998, 0.2, None), Some(2));
         assert_eq!(seal_gap(1000, 998, 0.2, Some(8.0)), Some(2));
-        // Read 2.7 s apart at 8 blocks a second, 22 of the 24 blocks are the chain moving on meanwhile.
-        assert_eq!(seal_gap(1024, 1000, 2.7, Some(8.0)), Some(2));
-        assert_eq!(seal_gap(1010, 1000, 2.7, Some(8.0)), Some(0), "never below nothing");
+        assert_eq!(seal_gap(1000, 1003, 0.2, Some(8.0)), Some(0), "never below nothing");
+        // Read 2.7 s later at 8 blocks a second, the tip was about 22 higher by then:
+        // a seal 20 above the height read is about 2 behind the tip of its own moment.
+        assert_eq!(seal_gap(1000, 1020, 2.7, Some(8.0)), Some(2));
+        assert_eq!(seal_gap(1000, 1030, 2.7, Some(8.0)), Some(0));
         // Read far apart with no pace to allow for it: not said.
-        assert_eq!(seal_gap(1024, 1000, 2.7, None), None);
+        assert_eq!(seal_gap(1000, 1020, 2.7, None), None);
         // what the node did not answer is left unsaid, and the line says that it is
         assert_eq!(sentence(Some(7.9), None, None, None), "7.9 blocks a second, the rest the node did not answer.");
         assert_eq!(sentence(Some(7.9), None, Some(10), Some(100.0)), "7.9 blocks a second, 10 peers, 100 % of the hashrate shielded, the rest the node did not answer.");

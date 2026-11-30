@@ -430,20 +430,36 @@ fn trim(m: &mut BTreeMap<u64, String>) {
 // ── one honest sentence ─────────────────────────────────────────────────────
 
 /// What is true right now, in one line a person can read.
-pub fn sentence(rate: f64, gap: u64, peers: u64, shielded_pct: f64, gate: &str, committee: u64) -> String {
-    let pace = if rate >= 0.05 { format!("{rate:.1} blocks a second") } else { "no new blocks right now".to_string() };
-    let seal = match gap {
-        0 => "sealed at the tip".to_string(),
-        1 => "sealed one block behind".to_string(),
-        n => format!("sealed {} blocks behind", int(n)),
-    };
-    let by = if committee <= 1 || gate == "solo" { " by a single signer".to_string() } else { format!(" by {committee} signers") };
-    let peers = match peers {
-        0 => "no peers".to_string(),
-        1 => "1 peer".to_string(),
-        n => format!("{n} peers"),
-    };
-    format!("{pace}, {seal}{by}, {peers}, {} % of the hashrate shielded.", pct(shielded_pct))
+///
+/// `seal` is (blocks behind, how, signers). A part is `None` when the node did not answer
+/// it: that part is then left unsaid, and the line ends by saying so — a missing answer
+/// must never read as "no peers" or "sealed millions of blocks behind".
+pub fn sentence(rate: f64, seal: Option<(u64, &str, u64)>, peers: Option<u64>, shielded_pct: Option<f64>) -> String {
+    let mut parts = vec![if rate >= 0.05 { format!("{rate:.1} blocks a second") } else { "no new blocks right now".to_string() }];
+    let all = seal.is_some() && peers.is_some() && shielded_pct.is_some();
+    if let Some((gap, gate, committee)) = seal {
+        let seal = match gap {
+            0 => "sealed at the tip".to_string(),
+            1 => "sealed one block behind".to_string(),
+            n => format!("sealed {} blocks behind", int(n)),
+        };
+        let by = if committee <= 1 || gate == "solo" { " by a single signer".to_string() } else { format!(" by {committee} signers") };
+        parts.push(format!("{seal}{by}"));
+    }
+    if let Some(peers) = peers {
+        parts.push(match peers {
+            0 => "no peers".to_string(),
+            1 => "1 peer".to_string(),
+            n => format!("{n} peers"),
+        });
+    }
+    if let Some(p) = shielded_pct {
+        parts.push(format!("{} % of the hashrate shielded", pct(p)));
+    }
+    if !all {
+        parts.push("the rest the node did not answer".to_string());
+    }
+    format!("{}.", parts.join(", "))
 }
 
 /// What a careful person should know before trusting the numbers: the limits, plainly.
@@ -621,9 +637,12 @@ mod tests {
 
     #[test]
     fn the_sentence_and_the_limits_say_what_is_so() {
-        assert_eq!(sentence(8.44, 1, 9, 100.0, "solo", 1), "8.4 blocks a second, sealed one block behind by a single signer, 9 peers, 100 % of the hashrate shielded.");
-        assert_eq!(sentence(0.0, 0, 1, 42.25, "quorum", 3), "no new blocks right now, sealed at the tip by 3 signers, 1 peer, 42.2 % of the hashrate shielded.");
-        assert!(sentence(12.0, 511, 0, 0.0, "depth", 2).contains("sealed 511 blocks behind by 2 signers, no peers"));
+        assert_eq!(sentence(8.44, Some((1, "solo", 1)), Some(9), Some(100.0)), "8.4 blocks a second, sealed one block behind by a single signer, 9 peers, 100 % of the hashrate shielded.");
+        assert_eq!(sentence(0.0, Some((0, "quorum", 3)), Some(1), Some(42.25)), "no new blocks right now, sealed at the tip by 3 signers, 1 peer, 42.2 % of the hashrate shielded.");
+        assert!(sentence(12.0, Some((511, "depth", 2)), Some(0), Some(0.0)).contains("sealed 511 blocks behind by 2 signers, no peers"));
+        // what the node did not answer is left unsaid, and the line says that it is
+        assert_eq!(sentence(7.9, None, None, None), "7.9 blocks a second, the rest the node did not answer.");
+        assert_eq!(sentence(7.9, None, Some(10), Some(100.0)), "7.9 blocks a second, 10 peers, 100 % of the hashrate shielded, the rest the node did not answer.");
         let l = limits(1, "solo", 1, &Verdict::Alone, true);
         assert_eq!(l.len(), 5);
         assert!(l[0].contains("one key") && l[1].contains("one producer") && l[2].contains("second one") && l[3].contains("someone else's node"));

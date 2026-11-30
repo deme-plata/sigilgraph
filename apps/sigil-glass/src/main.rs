@@ -82,6 +82,7 @@ fn show(ui: &App, f: feed::Frame, last_sealed: &std::cell::Cell<u64>, clock: Ins
     d.set_pace(f.pace.into());
     d.set_sentence(f.sentence.into());
     d.set_gate(f.gate.into());
+    d.set_seal_known(f.seal_known);
     d.set_committee(f.committee);
     d.set_quorum(f.quorum);
     d.set_votes(f.votes);

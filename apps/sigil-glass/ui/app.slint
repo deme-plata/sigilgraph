@@ -36,6 +36,8 @@ export global Feed {
     in property <int> committee;
     in property <int> quorum;
     in property <int> votes;
+    // false: the node did not say where the seal is, so nothing here may claim it
+    in property <bool> seal-known: true;
     in property <string> order-hash;
     in property <string> spine-hash;
     in property <[float]> beats;
@@ -502,7 +504,7 @@ component Overview inherits Rectangle {
         HorizontalLayout {
             spacing: 16px;
             Tile { label: "PEERS"; value: Feed.peer-count; unit: Feed.synced-peers + " at the tip"; horizontal-stretch: 1; height: 74px; }
-            Tile { label: "SEALED BY"; value: Feed.votes + " of " + Feed.committee; unit: Feed.gate; tint: Theme.gold; horizontal-stretch: 1; height: 74px; }
+            Tile { label: "SEALED BY"; value: Feed.seal-known ? Feed.votes + " of " + Feed.committee : "—"; unit: Feed.seal-known ? Feed.gate : "the node did not say"; tint: Theme.gold; horizontal-stretch: 1; height: 74px; }
             Tile { label: "OF ALL SIGIL IS SHIELDED"; value: Feed.pool-share-pct + "%"; tint: Theme.bright; horizontal-stretch: 1; height: 74px; }
             Tile { label: "BLOCKS MINED BY MINERS"; value: Feed.blocks-mined; horizontal-stretch: 1; height: 74px; }
         }
@@ -591,7 +593,7 @@ component Chain inherits Rectangle {
                     Tile { label: "BLOCK"; value: root.shown.height; horizontal-stretch: 1; }
                     Tile { label: "KIND"; value: root.shown.blue ? "blue" : "red"; tint: root.shown.blue ? Theme.bright : Theme.bad; horizontal-stretch: 1; }
                     Tile { label: "MERGES"; value: root.shown.merges; horizontal-stretch: 1; }
-                    Tile { label: "STATE"; value: root.shown.sealed ? "sealed" : "not yet sealed"; tint: root.shown.sealed ? Theme.gold : Theme.dim; horizontal-stretch: 1; }
+                    Tile { label: "STATE"; value: !Feed.seal-known ? "not known" : root.shown.sealed ? "sealed" : "not yet sealed"; tint: root.shown.sealed ? Theme.gold : Theme.dim; horizontal-stretch: 1; }
                 }
                 // close together: they are two lines about one block, and the room goes to the table below
                 VerticalLayout {
@@ -614,7 +616,7 @@ component Chain inherits Rectangle {
                         spacing: 10px;
                         Tile { label: "SEALED AT"; value: Feed.sealed-height; tint: Theme.gold; horizontal-stretch: 2; }
                         Tile { label: "HOW"; value: Feed.gate; horizontal-stretch: 1; }
-                        Tile { label: "SIGNERS"; value: Feed.votes + " of " + Feed.committee; horizontal-stretch: 1; }
+                        Tile { label: "SIGNERS"; value: Feed.seal-known ? Feed.votes + " of " + Feed.committee : "—"; horizontal-stretch: 1; }
                     }
                     VerticalLayout {
                         spacing: 0px;
@@ -687,7 +689,7 @@ component Chain inherits Rectangle {
                                 Text { text: b.merges; color: b.merges > 0 ? Theme.text : Theme.faint; font-family: Theme.mono; font-size: 12px; vertical-alignment: center; width: 60px; }
                                 Text { text: b.hash; color: Theme.dim; font-family: Theme.mono; font-size: 12px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
                                 Text { text: Feed.hide(b.producer); color: Theme.dim; font-family: Theme.mono; font-size: 12px; vertical-alignment: center; overflow: elide; width: 260px; }
-                                Text { text: b.sealed ? "sealed" : "not yet"; color: b.sealed ? Theme.gold : Theme.faint; font-size: 12px; vertical-alignment: center; horizontal-alignment: right; width: 96px; }
+                                Text { text: !Feed.seal-known ? "—" : b.sealed ? "sealed" : "not yet"; color: b.sealed ? Theme.gold : Theme.faint; font-size: 12px; vertical-alignment: center; horizontal-alignment: right; width: 96px; }
                             }
                         }
                     }

@@ -127,6 +127,8 @@ pub struct Frame {
     pub height: String,
     pub sealed_height: String,
     pub sealed_n: u64,
+    /// Whether the node said where the seal is (now, or a moment ago). False: show it as unknown.
+    pub seal_known: bool,
     pub gap: String,
     pub pace: String,
     pub sentence: String,
@@ -206,6 +208,36 @@ struct Memory {
     /// The first height and the first total supply (glyphs) this window saw, to count from.
     first_tip: Option<u64>,
     first_total: Option<f64>,
+    cert: Kept<api::Certificate>,
+    integrity: Kept<api::Integrity>,
+    miners: Kept<api::Miners>,
+    recent: Kept<api::Recent>,
+}
+
+/// The last good answer to one question. A node on a poor line answers some questions and
+/// not others, differently every round; the last answer stands in for a short while, so the
+/// window does not flicker. After that the answer is unknown — and is shown as unknown,
+/// never as zero.
+struct Kept<T>(Option<(T, Instant)>);
+
+impl<T> Default for Kept<T> {
+    fn default() -> Self {
+        Kept(None)
+    }
+}
+
+impl<T: Clone> Kept<T> {
+    const FOR: Duration = Duration::from_secs(30);
+
+    fn or_last<E>(&mut self, fresh: Result<T, E>) -> Option<T> {
+        match fresh {
+            Ok(v) => {
+                self.0 = Some((v.clone(), Instant::now()));
+                Some(v)
+            }
+            Err(_) => self.0.as_ref().filter(|(_, at)| at.elapsed() < Self::FOR).map(|(v, _)| v.clone()),
+        }
+    }
 }
 
 fn is_remote(base: &str) -> bool {
@@ -256,9 +288,15 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
         }
     }
 
+    // Each question on its own: answered now, answered a moment ago, or not known.
+    let cert = mem.cert.or_last(cert);
+    let seal_known = cert.is_some();
     let cert = cert.unwrap_or_default();
-    let integrity = integrity.unwrap_or_default();
+    let integrity = mem.integrity.or_last(integrity).unwrap_or_default();
+    let miners = mem.miners.or_last(miners);
+    let miners_known = miners.is_some();
     let miners = miners.unwrap_or_default();
+    let recent = mem.recent.or_last(recent);
     let tip = integrity.height.or(integrity.applied_height).unwrap_or(0).max(miners.height.saturating_sub(1)).max(cert.height);
     let rate = mem.rate.push(started.elapsed().as_secs_f64(), tip);
     let gap = tip.saturating_sub(cert.height);
@@ -268,9 +306,11 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
         f.since_blocks = view::int(tip.saturating_sub(first));
     }
     f.height = view::int(tip);
-    f.sealed_height = view::int(cert.height);
+    f.seal_known = seal_known;
+    f.sealed_height = if seal_known { view::int(cert.height) } else { "—".into() };
     f.sealed_n = cert.height;
     f.gap = match gap {
+        _ if !seal_known => "the node did not say".into(),
         0 => "at the tip".into(),
         1 => "1 block behind".into(),
         n => format!("{} blocks behind", view::int(n)),
@@ -285,6 +325,7 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     *shared.latest.lock().unwrap() = Latest { height: tip, order_hash: cert.order_hash.clone(), spine_hash: cert.spine_block_hash.clone() };
 
     let blocks = recent.map(|r| r.blocks).unwrap_or_default();
+    let blocks_known = !blocks.is_empty();
     f.cells = view::weave(&blocks, 40);
     f.lanes = f.cells.iter().map(|c| c.lane + 1).max().unwrap_or(1) as i32;
     let mut producers: Vec<&str> = f.cells.iter().map(|c| c.producer.as_str()).collect();
@@ -360,6 +401,15 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     f.shielded = (miners.shielded_hps_pct / 100.0).clamp(0.0, 1.0) as f32;
     f.shielded_pct = view::pct(miners.shielded_hps_pct);
     f.shield_keys = view::int(miners.registered_shield_keys);
+    if !miners_known {
+        // not answered is not "nobody is mining"
+        f.hashrate = "—".into();
+        f.hashrate_unit = String::new();
+        f.shares = "—".into();
+        f.blocks_mined = "—".into();
+        f.rejects = "—".into();
+        f.shielded_pct = "—".into();
+    }
 
     if let Some(s) = &mem.shielded {
         f.network = s.network.clone();
@@ -437,7 +487,9 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     }
 
     // The second witness.
-    mem.witness.ours(&cert);
+    if seal_known {
+        mem.witness.ours(&cert);
+    }
     let verdict = match second {
         None => Verdict::Alone,
         Some(other) => {
@@ -470,8 +522,20 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
         ),
     };
 
-    f.sentence = view::sentence(rate, gap, f.peer_count as u64, miners.shielded_hps_pct, &cert.gate, cert.committee_size);
+    f.sentence = view::sentence(
+        rate,
+        seal_known.then_some((gap, cert.gate.as_str(), cert.committee_size)),
+        mem.topology.is_some().then_some(f.peer_count as u64),
+        miners_known.then_some(miners.shielded_hps_pct),
+    );
     f.limits = view::limits(cert.committee_size, &cert.gate, producers.len(), &verdict, f.remote);
+    // A limit is a claim too: not one about a seal or about blocks the node did not show.
+    if !seal_known {
+        f.limits.retain(|l| !l.starts_with("Finality is signed by one key"));
+    }
+    if !blocks_known {
+        f.limits.retain(|l| !l.starts_with("Every recent block came from one producer"));
+    }
 
     // An address the user asked about.
     if let Some(addr) = shared.watch.lock().unwrap().take() {

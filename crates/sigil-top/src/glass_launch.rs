@@ -345,13 +345,18 @@ pub(crate) fn scene(w: u16, h: u16, t: f32) -> Vec<Mark> {
         }
     }
 
-    // A light running across the pane, top-left to bottom-right.
+    // A light running across the pane, top-left to bottom-right — a bright leading band and a
+    // fainter second glint a few cells behind it, so the glass catches the light twice.
     if (0.55..0.95).contains(&t) {
         let sweep = (t - 0.55) / 0.40 * (pw as f32 + ph as f32 * 2.0);
         for y in top + 1..top + ph - 1 {
             for x in l + 1..l + pw - 1 {
+                // d is how far ahead of the light this cell is; the light has passed where d < 0
                 let d = (x - l) as f32 + (y - top) as f32 * 2.0 - sweep;
-                let ch = if (-1.0..1.0).contains(&d) { '▒' } else if (-3.0..3.0).contains(&d) { '░' } else { continue };
+                let ch = if (-1.0..1.0).contains(&d) { '▒' }       // the bright edge
+                    else if (-3.0..3.0).contains(&d) { '░' }        // its soft halo
+                    else if (-8.0..-5.0).contains(&d) { '░' }       // the trailing glint
+                    else { continue };
                 out.push(Mark { x, y, ch, tone: Tone::Shine });
             }
         }

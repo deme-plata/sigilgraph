@@ -334,6 +334,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if n == 2 {
                 d.set_arrive_at(clock.elapsed().as_secs_f32());
             }
+            // Once the arrival has played out (~1.8 s after it began), mark it done. Until now
+            // only a key or a click set this, so if nothing was touched it stayed "not done"
+            // forever and the skip logic ate the next key pressed. The frac >= 0 guard leaves a
+            // pinned debug frame (--arrive-frac) on screen.
+            if ui.get_arrive() && !ui.get_arrival_done() && d.get_arrive_frac() < 0.0 {
+                let at = d.get_arrive_at();
+                if at >= 0.0 && clock.elapsed().as_secs_f32() - at >= 1.8 {
+                    ui.set_arrival_done(true);
+                }
+            }
             // How long the window has been open is counted here, by the clock — not taken
             // from the answers, which against a slow node come half a minute apart.
             if n % 15 == 1 {

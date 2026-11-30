@@ -445,6 +445,48 @@ fn trim(m: &mut BTreeMap<u64, String>) {
     }
 }
 
+/// Which miner a name of the reader's own belongs to: the address it is paid to, and the
+/// name it reports (one address can run several machines).
+pub fn label_key(wallet: &str, rig: &str) -> String {
+    if rig.is_empty() {
+        wallet.to_string()
+    } else {
+        format!("{wallet}/{rig}")
+    }
+}
+
+/// A name as typed, made fit to keep: line breaks and other control characters become
+/// spaces, runs of spaces become one, the ends are trimmed, and it is cut at 40 characters.
+/// `None` when nothing is left — which means "no name of my own; show what the miner reports".
+pub fn clean_label(typed: &str) -> Option<String> {
+    let one_line: String = typed.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    let spaced = one_line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut: String = spaced.chars().take(40).collect();
+    let cut = cut.trim().to_string();
+    (!cut.is_empty()).then_some(cut)
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::{clean_label, label_key};
+
+    #[test]
+    fn a_name_of_ones_own_is_kept_tidy_and_an_empty_one_is_none() {
+        assert_eq!(clean_label("  the rig\tin the  attic\r\n"), Some("the rig in the attic".to_string()));
+        assert_eq!(clean_label("Søren's 5090 ⛏"), Some("Søren's 5090 ⛏".to_string()), "not only ASCII");
+        assert_eq!(clean_label("   \n "), None);
+        assert_eq!(clean_label(""), None);
+        assert_eq!(clean_label(&"x".repeat(100)).map(|s| s.chars().count()), Some(40));
+    }
+
+    #[test]
+    fn a_name_belongs_to_one_machine_of_one_address() {
+        assert_eq!(label_key("60ab", "rig-1"), "60ab/rig-1");
+        assert_ne!(label_key("60ab", "rig-1"), label_key("60ab", "rig-2"));
+        assert_eq!(label_key("60ab", ""), "60ab");
+    }
+}
+
 /// Whether a picture (4 bytes a pixel) is one flat colour throughout — a window that was
 /// not drawn, not a picture of anything.
 pub fn flat(pixels: &[u8]) -> bool {

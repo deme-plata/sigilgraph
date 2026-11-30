@@ -24,6 +24,9 @@ pub struct Config {
     pub witness: String,
     pub watch: String,
     pub mask: bool,
+    /// The reader's own names for miners, by `view::label_key`. Theirs alone: kept here,
+    /// shown here, sent nowhere. A miner goes on reporting its own name to its node.
+    pub names: std::collections::BTreeMap<String, String>,
 }
 
 impl Config {
@@ -98,7 +101,13 @@ pub struct MinerRow {
     pub wallet: String,
     /// The whole address, for looking it up; `wallet` is its short form for a row.
     pub full: String,
+    /// The name the miner reports.
     pub rig: String,
+    /// The name shown: the reader's own for this miner if they gave one, else `rig`.
+    pub name: String,
+    /// Which miner a name of the reader's belongs to (`view::label_key`).
+    pub key: String,
+    pub named: bool,
     pub rate: String,
     pub unit: String,
     pub share: f32,
@@ -453,15 +462,22 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     f.shares = view::int(miners.shares_accepted);
     f.blocks_mined = view::int(miners.blocks_accepted);
     f.rejects = view::int(miners.rejects.iter().map(|r| r.1 as u64).sum());
+    // The reader's own names for miners, as they stand now (the window may have changed them).
+    let names = shared.cfg.lock().unwrap().names.clone();
     f.miners = miners
         .miners
         .iter()
         .map(|m| {
             let (rate, unit) = view::hps(m.hash_rate);
+            let key = view::label_key(&m.wallet, &m.rig);
+            let own = names.get(&key).cloned();
             MinerRow {
                 wallet: view::short(&m.wallet, 8, 6),
                 full: m.wallet.clone(),
                 rig: m.rig.clone(),
+                named: own.is_some(),
+                name: own.unwrap_or_else(|| m.rig.clone()),
+                key,
                 rate,
                 unit: unit.into(),
                 share: if miners.net_hps > 0.0 { (m.hash_rate / miners.net_hps).clamp(0.0, 1.0) as f32 } else { 0.0 },
@@ -785,9 +801,13 @@ mod tests {
 
     #[test]
     fn settings_survive_being_written_and_read() {
-        let c = Config { endpoint: "http://127.0.0.1:18181".into(), witness: PUBLIC_NODE.into(), watch: "ab".repeat(32), mask: true };
+        let names = [("60ab/rig-1".to_string(), "attic rig".to_string())].into_iter().collect();
+        let c = Config { endpoint: "http://127.0.0.1:18181".into(), witness: PUBLIC_NODE.into(), watch: "ab".repeat(32), mask: true, names };
         let back: Config = serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap();
         assert_eq!(back, c);
+        // settings written before miners could be named have no "names": they still load, with none
+        let old: Config = serde_json::from_str(r#"{"endpoint":"x","witness":"","watch":"","mask":false}"#).unwrap();
+        assert!(old.names.is_empty() && old.endpoint == "x");
         assert_eq!(serde_json::from_str::<Config>("{}").unwrap(), Config::default(), "an old or empty file is fine");
     }
 }

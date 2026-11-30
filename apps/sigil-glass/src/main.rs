@@ -144,7 +144,7 @@ fn show(ui: &App, f: feed::Frame, last_sealed: &std::cell::Cell<u64>, clock: Ins
     d.set_miners(model(
         f.miners
             .into_iter()
-            .map(|m| MinerRow { wallet: m.wallet.into(), full: m.full.into(), rig: m.rig.into(), rate: m.rate.into(), unit: m.unit.into(), share: m.share, kind: m.kind.into(), shielded: m.shielded, seen: m.seen.into() })
+            .map(|m| MinerRow { wallet: m.wallet.into(), full: m.full.into(), rig: m.rig.into(), name: m.name.into(), key: m.key.into(), named: m.named, rate: m.rate.into(), unit: m.unit.into(), share: m.share, kind: m.kind.into(), shielded: m.shielded, seen: m.seen.into() })
             .collect(),
     ));
     d.set_shielded(f.shielded);
@@ -354,6 +354,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             cfg.watch = addr.clone();
             cfg.save();
             *shared.watch.lock().unwrap() = Some(addr);
+        });
+    }
+    // Edit on the Mining page: the reader's own name for a miner. Kept in the settings, and
+    // put on the rows that are on screen at once — the node's next answer may be a while.
+    {
+        let (weak, shared, toast) = (ui.as_weak(), shared.clone(), toast.clone());
+        d.on_rename(move |key, typed| {
+            let own = view::clean_label(&typed);
+            {
+                let mut cfg = shared.cfg.lock().unwrap();
+                match &own {
+                    Some(name) => cfg.names.insert(key.to_string(), name.clone()),
+                    None => cfg.names.remove(key.as_str()),
+                };
+                cfg.save();
+            }
+            if let Some(ui) = weak.upgrade() {
+                let rows = ui.global::<Feed>().get_miners();
+                for i in 0..rows.row_count() {
+                    if let Some(mut row) = rows.row_data(i).filter(|r| r.key == key) {
+                        row.named = own.is_some();
+                        row.name = own.clone().map(Into::into).unwrap_or_else(|| row.rig.clone());
+                        rows.set_row_data(i, row);
+                    }
+                }
+            }
+            toast(if own.is_some() { "Name kept on this computer" } else { "Back to the name the miner reports" });
         });
     }
     let point_at = {

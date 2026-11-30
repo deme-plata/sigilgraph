@@ -8,6 +8,7 @@
 //!   sigil-glass --endpoint URL          ask this node
 //!   sigil-glass --witness URL           cross-check against this second node
 //!   sigil-glass --page N                start on page N (1 Overview … 6 Wallet)
+//!   sigil-glass --from-top              arrive with the animation sigil-top's [X] ends on
 //!   sigil-glass --install-shortcut      add SIGIL Glass to the desktop / app menu
 //!   sigil-glass --shot FILE [--wait S]  render one picture of the window and exit
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -259,6 +260,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }) {
         ui.window().set_size(slint::LogicalSize::new(w, h));
     }
+    // --from-top: opened by [X] in sigil-top — arrive the way its animation left off.
+    if args.iter().any(|a| a == "--from-top") {
+        ui.set_arrive(true);
+    }
     // --keys: start with the list of keys shown (the same list `?` opens).
     if args.iter().any(|a| a == "--keys") {
         ui.set_help(true);
@@ -299,6 +304,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let d = ui.global::<Feed>();
             d.set_now(clock.elapsed().as_secs_f32());
             n += 1;
+            // The arrival (--from-top) counts from when the window is really there: the
+            // second turn of this clock, not the moment the program started, which on a
+            // slow start would have the animation over before anything was on screen.
+            if n == 2 {
+                d.set_arrive_at(clock.elapsed().as_secs_f32());
+            }
             // How long the window has been open is counted here, by the clock — not taken
             // from the answers, which against a slow node come half a minute apart.
             if n % 15 == 1 {

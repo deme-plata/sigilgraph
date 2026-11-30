@@ -218,6 +218,9 @@ pub fn parse_event_line(line: &str) -> Option<Event> {
     serde_json::from_str(line.strip_prefix("data:")?.trim()).ok()
 }
 
+/// How long the live-events answer may say nothing before it is given up.
+const EVENTS_SILENCE: Duration = Duration::from_secs(20);
+
 /// How many times a question that failed at once is asked again (after 120 ms, then 240 ms).
 const RETRIES: u32 = 2;
 
@@ -305,10 +308,15 @@ impl Client {
     /// Follow the node's live events until the connection ends or `on` says stop.
     pub fn events(&self, mut on: impl FnMut(Event) -> bool) -> Result<(), String> {
         use std::io::BufRead;
-        // No overall timeout: this answer never ends on purpose.
+        // This answer never ends on purpose, so the limit is on silence, not on the whole of
+        // it: the first word, and then each further piece, must come within this time. A
+        // node that accepts the request and never says anything (sigil-top's own port does)
+        // would otherwise be held on to for ever — and such a node may serve one caller at a
+        // time, so that holding it keeps every other question out.
         let http = reqwest::blocking::Client::builder()
             .user_agent(concat!("sigil-glass/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(Duration::from_secs(4))
+            .timeout(EVENTS_SILENCE)
             .build()
             .map_err(|e| short(&e))?;
         let r = http.get(format!("{}/v1/events", self.base)).header("accept", "text/event-stream").send().map_err(|e| short(&e))?;

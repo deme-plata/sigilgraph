@@ -614,8 +614,14 @@ pub fn run(shared: Arc<Shared>, started: Instant, show: impl Fn(Frame) + Send + 
 /// arrival time feeds the heartbeat. A stream that ends is opened again.
 fn events(shared: Arc<Shared>, node: Client, generation: u64) {
     let _ = std::thread::Builder::new().name("glass-events".into()).spawn(move || {
+        // How many attempts in a row brought nothing. A node without live events is asked
+        // less and less often (2 s, 10 s, 30 s, then every minute): each attempt holds a
+        // connection to it, and a small node has few to give.
+        let mut empty = 0u32;
         while shared.generation.load(Ordering::Acquire) == generation {
+            let mut heard = false;
             let _ = node.events(|ev| {
+                heard = true;
                 if ev.kind == "tip" && ev.ts_ms > 0 {
                     let mut p = shared.pulse.lock().unwrap();
                     // How far apart the clocks are: the smallest gap seen is the closest to the truth.
@@ -627,14 +633,36 @@ fn events(shared: Arc<Shared>, node: Client, generation: u64) {
                 }
                 shared.generation.load(Ordering::Acquire) == generation
             });
-            std::thread::sleep(Duration::from_secs(2));
+            empty = if heard { 0 } else { empty + 1 };
+            for _ in 0..events_pause(empty) {
+                if shared.generation.load(Ordering::Acquire) != generation {
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
         }
     });
+}
+
+/// Seconds to wait before opening the live events again, after `empty` attempts in a row
+/// that brought nothing (0: the last one did bring events, and merely ended).
+fn events_pause(empty: u32) -> u64 {
+    match empty {
+        0 | 1 => 2,
+        2 => 10,
+        3 => 30,
+        _ => 60,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_node_without_live_events_is_asked_less_and_less() {
+        assert_eq!([0, 1, 2, 3, 4, 50].map(events_pause), [2, 2, 10, 30, 60, 60]);
+    }
 
     #[test]
     fn the_last_good_answer_stands_in_for_a_missed_one_for_a_while() {

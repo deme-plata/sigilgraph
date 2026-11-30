@@ -66,6 +66,36 @@ fn commands(query: &str) -> Vec<Command> {
         .collect()
 }
 
+/// Would a window whose top-left is at (x, y) be usable on a desktop spanning (sx, sy, sw, sh)?
+/// Yes if its top edge is on the desktop and its left edge is far enough from the right edge that
+/// the title bar can be grabbed. This is what keeps a saved place from opening off every screen
+/// (e.g. after a monitor is unplugged), where the window could not be seen or moved.
+fn on_screen(x: i32, y: i32, (sx, sy, sw, sh): (i32, i32, i32, i32)) -> bool {
+    let grab = 90; // leave at least this much of the title bar reachable
+    sw > 0 && sh > 0 && x >= sx && x <= sx + sw - grab && y >= sy && y <= sy + sh - 40
+}
+
+/// The rectangle that spans every monitor, in physical pixels. On Windows this is the real
+/// virtual screen; elsewhere a generous span (the window manager handles placement there).
+#[cfg(windows)]
+fn desktop_bounds() -> (i32, i32, i32, i32) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetSystemMetrics(index: i32) -> i32;
+    }
+    const SM_XVIRTUALSCREEN: i32 = 76;
+    const SM_YVIRTUALSCREEN: i32 = 77;
+    const SM_CXVIRTUALSCREEN: i32 = 78;
+    const SM_CYVIRTUALSCREEN: i32 = 79;
+    unsafe {
+        (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN), GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN))
+    }
+}
+#[cfg(not(windows))]
+fn desktop_bounds() -> (i32, i32, i32, i32) {
+    (-32000, -32000, 64000, 64000)
+}
+
 /// Put one round's answers on the window.
 fn show(ui: &App, f: feed::Frame, last_sealed: &std::cell::Cell<u64>, clock: Instant) {
     let d = ui.global::<Feed>();
@@ -253,6 +283,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if arg(&args, "--size").is_none() && cfg.win_w >= 600.0 && cfg.win_h >= 400.0 {
             ui.window().set_size(slint::LogicalSize::new(cfg.win_w, cfg.win_h));
         }
+        // Open where it was last left — but only if that place still lands on a screen, so the
+        // window never opens somewhere it cannot be seen (e.g. after a monitor is unplugged).
+        if arg(&args, "--size").is_none() && cfg.win_placed && on_screen(cfg.win_x, cfg.win_y, desktop_bounds()) {
+            ui.window().set_position(slint::PhysicalPosition::new(cfg.win_x, cfg.win_y));
+        }
         // Open on the page the window was last on (unless a page is given on the line).
         if arg(&args, "--page").is_none() && cfg.page >= 0 && cfg.page <= 5 {
             ui.set_page(cfg.page);
@@ -361,6 +396,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     cfg.win_h = sz.height as f32 / scale;
                     // remember the page too, so it reopens where it was left
                     cfg.page = ui.get_page();
+                    // and where the window sits, in physical pixels, so it reopens in place
+                    let pos = w.position();
+                    cfg.win_x = pos.x;
+                    cfg.win_y = pos.y;
+                    cfg.win_placed = true;
                 }
             }
             if n % 8 == 0 {
@@ -545,6 +585,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_window_place_is_kept_only_while_it_is_reachable() {
+        // one monitor at 0,0 sized 1920x1080
+        let one = (0, 0, 1920, 1080);
+        assert!(on_screen(100, 100, one), "a normal spot is fine");
+        assert!(on_screen(0, 0, one), "the very corner is fine");
+        assert!(!on_screen(1900, 100, one), "too far right to grab the title bar");
+        assert!(!on_screen(100, 1070, one), "title bar below the screen");
+        assert!(!on_screen(-50, 100, one), "left of the screen");
+        assert!(!on_screen(100, -10, one), "above the screen");
+        // a second monitor to the left (negative x) is still a screen
+        let two = (-1920, 0, 3840, 1080);
+        assert!(on_screen(-1800, 100, two), "on the left monitor");
+        assert!(!on_screen(-5000, 100, two), "off every monitor (unplugged)");
+        // no desktop at all
+        assert!(!on_screen(0, 0, (0, 0, 0, 0)));
+    }
 
     #[test]
     fn the_palette_finds_things_by_a_few_letters() {

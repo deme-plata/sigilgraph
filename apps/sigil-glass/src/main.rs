@@ -247,6 +247,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let d = ui.global::<Feed>();
         d.set_version(env!("CARGO_PKG_VERSION").into());
         d.set_mask(cfg.mask);
+        // Open at the size the window was last left at (unless a size is given on the line).
+        if arg(&args, "--size").is_none() && cfg.win_w >= 600.0 && cfg.win_h >= 400.0 {
+            ui.window().set_size(slint::LogicalSize::new(cfg.win_w, cfg.win_h));
+        }
         d.set_watch_address(cfg.watch.clone().into());
         d.set_commands(model(commands("")));
         *shared.cfg.lock().unwrap() = cfg;
@@ -324,6 +328,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     0..=1 => "a moment".into(),
                     s => view::ago(s).into(),
                 });
+                // Remember the window's size, so it opens this big next time.
+                let w = ui.window();
+                let scale = w.scale_factor().max(0.1);
+                let sz = w.size();
+                if sz.width > 0 {
+                    let mut cfg = shared.cfg.lock().unwrap();
+                    cfg.win_w = sz.width as f32 / scale;
+                    cfg.win_h = sz.height as f32 / scale;
+                }
             }
             if n % 8 == 0 {
                 let p = shared.pulse.lock().unwrap();

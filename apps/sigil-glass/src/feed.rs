@@ -129,6 +129,8 @@ pub struct Frame {
     pub sealed_n: u64,
     /// Whether the node said where the seal is (now, or a moment ago). False: show it as unknown.
     pub seal_known: bool,
+    /// Whether the node said who its peers are. False: the counts are unknown, not 0.
+    pub peers_known: bool,
     pub gap: String,
     pub pace: String,
     pub sentence: String,
@@ -319,6 +321,8 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     let recent = mem.recent.or_last(recent);
     let tip = integrity.height.or(integrity.applied_height).unwrap_or(0).max(miners.height.saturating_sub(1)).max(cert.height);
     let rate = mem.rate.push(started.elapsed().as_secs_f64(), tip);
+    // After one look there is no pace yet; it is shown as not measured, never as 0.
+    let rate = mem.rate.measured().then_some(rate);
     let gap = tip.saturating_sub(cert.height);
     // Since this window opened: how far the chain has come in that time.
     if tip > 0 {
@@ -335,7 +339,7 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
         1 => "1 block behind".into(),
         n => format!("{} blocks behind", view::int(n)),
     };
-    f.pace = format!("{rate:.1}");
+    f.pace = rate.map(|r| format!("{r:.1}")).unwrap_or_else(|| "—".into());
     f.gate = if cert.gate.is_empty() { "—".into() } else { cert.gate.clone() };
     f.committee = cert.committee_size as i32;
     f.quorum = cert.quorum as i32;
@@ -459,6 +463,7 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
         f.crowd_unit = view::int(total.div_ceil(CROWD_DOTS).max(1));
     }
 
+    f.peers_known = mem.topology.is_some();
     if let Some(t) = &mem.topology {
         f.mesh = t.mesh_quality.clone();
         f.node_id = t.self_node_id.clone();
@@ -545,7 +550,7 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     f.sentence = view::sentence(
         rate,
         seal_known.then_some((gap, cert.gate.as_str(), cert.committee_size)),
-        mem.topology.is_some().then_some(f.peer_count as u64),
+        f.peers_known.then_some(f.peer_count as u64),
         miners_known.then_some(miners.shielded_hps_pct),
     );
     f.limits = view::limits(cert.committee_size, &cert.gate, producers.len(), &verdict, f.remote);

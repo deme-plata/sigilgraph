@@ -210,6 +210,15 @@ impl Rate {
         }
         (height - h0) as f64 / (t - t0)
     }
+
+    /// Whether there is a pace to speak of yet: two looks, at least half a second apart.
+    /// Before that the 0 that `push` returns is "not measured", not "no blocks".
+    pub fn measured(&self) -> bool {
+        match (self.seen.front(), self.seen.back()) {
+            (Some(first), Some(last)) => last.0 - first.0 >= 0.5,
+            _ => false,
+        }
+    }
 }
 
 /// The chain's heartbeat: how many blocks arrived in each of the last `BEATS` slices of
@@ -442,8 +451,13 @@ fn trim(m: &mut BTreeMap<u64, String>) {
 /// `seal` is (blocks behind, how, signers). A part is `None` when the node did not answer
 /// it: that part is then left unsaid, and the line ends by saying so — a missing answer
 /// must never read as "no peers" or "sealed millions of blocks behind".
-pub fn sentence(rate: f64, seal: Option<(u64, &str, u64)>, peers: Option<u64>, shielded_pct: Option<f64>) -> String {
-    let mut parts = vec![if rate >= 0.05 { format!("{rate:.1} blocks a second") } else { "no new blocks right now".to_string() }];
+pub fn sentence(rate: Option<f64>, seal: Option<(u64, &str, u64)>, peers: Option<u64>, shielded_pct: Option<f64>) -> String {
+    let mut parts = vec![match rate {
+        // one look at the height is not a pace: nothing is said about blocks arriving or not
+        None => "the pace not measured yet".to_string(),
+        Some(rate) if rate >= 0.05 => format!("{rate:.1} blocks a second"),
+        Some(_) => "no new blocks right now".to_string(),
+    }];
     let all = seal.is_some() && peers.is_some() && shielded_pct.is_some();
     if let Some((gap, gate, committee)) = seal {
         let seal = match gap {
@@ -529,8 +543,11 @@ mod tests {
     #[test]
     fn the_pace_follows_the_heights() {
         let mut r = Rate::default();
+        assert!(!r.measured());
         assert_eq!(r.push(0.0, 100), 0.0, "one look is not a pace");
+        assert!(!r.measured(), "and must not be shown as a pace of nothing");
         assert!((r.push(2.0, 120) - 10.0).abs() < 1e-9);
+        assert!(r.measured());
         assert!((r.push(4.0, 150) - 12.5).abs() < 1e-9);
         // Old looks fall out: after a pause the pace is that of the last 20 s.
         let now = r.push(60.0, 150);
@@ -651,12 +668,14 @@ mod tests {
 
     #[test]
     fn the_sentence_and_the_limits_say_what_is_so() {
-        assert_eq!(sentence(8.44, Some((1, "solo", 1)), Some(9), Some(100.0)), "8.4 blocks a second, sealed one block behind by a single signer, 9 peers, 100 % of the hashrate shielded.");
-        assert_eq!(sentence(0.0, Some((0, "quorum", 3)), Some(1), Some(42.25)), "no new blocks right now, sealed at the tip by 3 signers, 1 peer, 42.2 % of the hashrate shielded.");
-        assert!(sentence(12.0, Some((511, "depth", 2)), Some(0), Some(0.0)).contains("sealed 511 blocks behind by 2 signers, no peers"));
+        assert_eq!(sentence(Some(8.44), Some((1, "solo", 1)), Some(9), Some(100.0)), "8.4 blocks a second, sealed one block behind by a single signer, 9 peers, 100 % of the hashrate shielded.");
+        assert_eq!(sentence(Some(0.0), Some((0, "quorum", 3)), Some(1), Some(42.25)), "no new blocks right now, sealed at the tip by 3 signers, 1 peer, 42.2 % of the hashrate shielded.");
+        assert!(sentence(Some(12.0), Some((511, "depth", 2)), Some(0), Some(0.0)).contains("sealed 511 blocks behind by 2 signers, no peers"));
         // what the node did not answer is left unsaid, and the line says that it is
-        assert_eq!(sentence(7.9, None, None, None), "7.9 blocks a second, the rest the node did not answer.");
-        assert_eq!(sentence(7.9, None, Some(10), Some(100.0)), "7.9 blocks a second, 10 peers, 100 % of the hashrate shielded, the rest the node did not answer.");
+        assert_eq!(sentence(Some(7.9), None, None, None), "7.9 blocks a second, the rest the node did not answer.");
+        assert_eq!(sentence(Some(7.9), None, Some(10), Some(100.0)), "7.9 blocks a second, 10 peers, 100 % of the hashrate shielded, the rest the node did not answer.");
+        // the first look: no pace yet, and that is not "no new blocks"
+        assert_eq!(sentence(None, Some((0, "solo", 1)), Some(9), Some(100.0)), "the pace not measured yet, sealed at the tip by a single signer, 9 peers, 100 % of the hashrate shielded.");
         let l = limits(1, "solo", 1, &Verdict::Alone, true);
         assert_eq!(l.len(), 5);
         assert!(l[0].contains("one key") && l[1].contains("one producer") && l[2].contains("second one") && l[3].contains("someone else's node"));

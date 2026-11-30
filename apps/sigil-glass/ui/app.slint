@@ -1750,9 +1750,9 @@ export component App inherits Window {
             opacity: clamp(self.p * 5, 0, 1) * clamp((1 - self.p) * 6, 0, 1);
         }
 
-        // the flash where they gather
+        // the flash where they gather (scaled to the window, so it reads the same at any size)
         Rectangle {
-            width: 520px;
+            width: arr.span * 0.4;
             height: self.width;
             x: arr.cx - self.width / 2;
             y: arr.cy - self.height / 2;

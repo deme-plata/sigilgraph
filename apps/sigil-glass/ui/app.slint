@@ -995,6 +995,12 @@ component Network inherits Rectangle {
                     VerticalLayout {
                         spacing: 4px;
                         alignment: start;
+                        // an empty list is only "no peers" when the node actually said so
+                        if Feed.peers.length == 0: Text {
+                            text: !Feed.peers-known ? "The node has not said who its peers are." : "This node has no peers right now — it is on its own.";
+                            color: Theme.dim;
+                            font-size: 12.5px;
+                        }
                         for p in Feed.peers: Rectangle {
                             height: 44px;
                             border-radius: 8px;

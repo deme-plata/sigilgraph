@@ -1414,6 +1414,8 @@ export component App inherits Window {
     // the node is in the title, so two windows watching different nodes are told apart
     // in the taskbar and alt-tab (only changes when the node is switched — no churn)
     title: Feed.endpoint == "—" || Feed.endpoint == "" ? "SIGIL Glass" : "SIGIL Glass — " + Feed.endpoint;
+    // the sigil mark, so the taskbar, title bar and alt-tab show it instead of a blank default
+    icon: @image-url("icon.png");
     preferred-width: 1320px;
     preferred-height: 860px;
     min-width: 1120px;

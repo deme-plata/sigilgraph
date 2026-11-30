@@ -214,6 +214,11 @@ struct Memory {
     integrity: Kept<api::Integrity>,
     miners: Kept<api::Miners>,
     recent: Kept<api::Recent>,
+    /// Rounds this node has answered. The first one asks only the four quick questions,
+    /// so that there is something to show as soon as possible; the rest follows at once.
+    answered: u32,
+    /// Whether the round after the first answer has been started without the usual pause.
+    hurried: bool,
 }
 
 /// The last good answer to one question. A node on a poor line answers some questions and
@@ -296,14 +301,20 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
         }
     }
     f.online = true;
+    // The first answer is shown as it is, before the slower questions (supply, peers, the
+    // shielded pool, the hashrate's history, the second node) are asked: those are seven
+    // more, and a window that says "asking" all that while has nothing to show for the four
+    // answers it already has. What is not asked yet is shown as not known.
+    let first = mem.answered == 0;
+    mem.answered += 1;
     let now = Instant::now();
-    if mem.slow_at.is_none_or(|t| now.duration_since(t) > Duration::from_secs(12)) {
+    if !first && mem.slow_at.is_none_or(|t| now.duration_since(t) > Duration::from_secs(12)) {
         mem.slow_at = Some(now);
         mem.supply = node.supply().ok().or(mem.supply.take());
         mem.topology = node.topology().ok().or(mem.topology.take());
         mem.shielded = node.shielded().ok().or(mem.shielded.take());
     }
-    if mem.history_at.is_none_or(|t| now.duration_since(t) > Duration::from_secs(60)) {
+    if !first && mem.history_at.is_none_or(|t| now.duration_since(t) > Duration::from_secs(60)) {
         mem.history_at = Some(now);
         if let Ok(h) = node.hashrate() {
             mem.history = h;
@@ -517,6 +528,10 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     }
     let verdict = match second {
         None => Verdict::Alone,
+        Some(other) if first => {
+            f.witness_host = other.host();
+            Verdict::Waiting("the second node has not been asked yet".to_string())
+        }
         Some(other) => {
             f.witness_host = other.host();
             match other.certificate() {
@@ -607,8 +622,16 @@ pub fn run(shared: Arc<Shared>, started: Instant, show: impl Fn(Frame) + Send + 
                     events(shared.clone(), node.clone(), g);
                 }
                 show(round(&node, second.as_ref(), &mut mem, started, &shared));
-                // About 1.5 s between rounds; sooner when the user asked for something.
-                for _ in 0..15 {
+                // About 1.5 s between rounds; sooner when the user asked for something, and
+                // no pause at all after a node's first answer — that round left the slower
+                // questions out, and the next one asks them.
+                let pause = if mem.answered == 1 && !mem.hurried {
+                    mem.hurried = true;
+                    0
+                } else {
+                    15
+                };
+                for _ in 0..pause {
                     if shared.generation.load(Ordering::Acquire) != generation || shared.watch.lock().unwrap().is_some() {
                         break;
                     }

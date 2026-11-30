@@ -97,6 +97,8 @@ export global Feed {
     in property <int> synced-peers;
     // false: the node did not say who its peers are, so the counts are unknown, not 0
     in property <bool> peers-known: true;
+    // the node's first answer: what is missing has not been asked yet
+    in property <bool> first-answer;
     in property <string> mesh: "—";
     in property <string> node-id: "—";
     // the second witness: 0 nobody to ask, 1 not comparable yet, 2 they agree, 3 they differ
@@ -524,7 +526,7 @@ component Overview inherits Rectangle {
         }
         HorizontalLayout {
             spacing: 16px;
-            Tile { label: "PEERS"; value: Feed.peers-known ? Feed.peer-count + "" : "—"; unit: Feed.peers-known ? Feed.synced-peers + " at the tip" : "the node did not say"; horizontal-stretch: 1; height: 74px; }
+            Tile { label: "PEERS"; value: Feed.peers-known ? Feed.peer-count + "" : "—"; unit: Feed.peers-known ? Feed.synced-peers + " at the tip" : Feed.first-answer ? "not asked yet" : "the node did not say"; horizontal-stretch: 1; height: 74px; }
             Tile { label: "SEALED BY"; value: Feed.seal-known ? Feed.votes + " of " + Feed.committee : "—"; unit: Feed.seal-known ? Feed.gate : "the node did not say"; tint: Theme.gold; horizontal-stretch: 1; height: 74px; }
             Tile { label: "OF ALL SIGIL IS SHIELDED"; value: Feed.pool-share-pct + "%"; tint: Theme.bright; horizontal-stretch: 1; height: 74px; }
             Tile { label: "BLOCKS MINED BY MINERS"; value: Feed.blocks-mined; horizontal-stretch: 1; height: 74px; }

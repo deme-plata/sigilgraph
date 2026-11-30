@@ -131,6 +131,8 @@ pub struct Frame {
     pub seal_known: bool,
     /// Whether the node said who its peers are. False: the counts are unknown, not 0.
     pub peers_known: bool,
+    /// The node's first answer: only the quick questions have been asked so far.
+    pub first: bool,
     pub gap: String,
     pub pace: String,
     pub sentence: String,
@@ -568,6 +570,12 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
         f.peers_known.then_some(f.peer_count as u64),
         miners_known.then_some(miners.shielded_hps_pct),
     );
+    // On the first answer the rest is missing because it was not asked, not because the
+    // node kept quiet: say that, for the moment it lasts.
+    f.first = first;
+    if first {
+        f.sentence = f.sentence.replace("the rest the node did not answer", "the rest not asked yet");
+    }
     f.limits = view::limits(cert.committee_size, &cert.gate, producers.len(), &verdict, f.remote);
     // A limit is a claim too: not one about a seal or about blocks the node did not show.
     if !seal_known {

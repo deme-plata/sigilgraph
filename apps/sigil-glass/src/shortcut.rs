@@ -30,14 +30,17 @@ pub fn desktop_entry(exe: &str) -> String {
     )
 }
 
-/// The PowerShell that writes a Windows shortcut (`.lnk`) to `exe` at `lnk`.
+/// The PowerShell that writes a Windows shortcut (`.lnk`) to `exe` at `lnk`, with the
+/// sigil `.ico` at `icon` (empty for none, then the shortcut keeps the default icon).
 /// Single quotes are doubled, PowerShell's way of writing one inside a quoted string.
-pub fn windows_script(exe: &str, lnk: &str) -> String {
+pub fn windows_script(exe: &str, lnk: &str, icon: &str) -> String {
     let q = |s: &str| s.replace('\'', "''");
+    let icon_line = if icon.is_empty() { String::new() } else { format!("$s.IconLocation='{}';", q(icon)) };
     format!(
-        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');$s.TargetPath='{}';$s.Description='SIGIL Glass - a window onto a SIGIL node';$s.Save()",
+        "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('{}');$s.TargetPath='{}';{}$s.Description='SIGIL Glass - a window onto a SIGIL node';$s.Save()",
         q(lnk),
-        q(exe)
+        q(exe),
+        icon_line
     )
 }
 
@@ -47,6 +50,15 @@ pub fn install() -> Result<String, String> {
     let exe_s = exe.to_string_lossy().into_owned();
     if cfg!(windows) {
         let home = std::env::var_os("USERPROFILE").map(PathBuf::from).ok_or("no user folder")?;
+        // drop the sigil .ico next to the program and point the shortcut at it, so the
+        // shortcut shows the mark too; if it cannot be written the shortcut is still made,
+        // just with the default icon.
+        let icon_s = exe
+            .parent()
+            .map(|p| p.join("sigil-glass.ico"))
+            .filter(|p| std::fs::write(p, include_bytes!("icon.ico")).is_ok())
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default();
         let mut made = Vec::new();
         let mut places = vec![home.join("Desktop")];
         if let Some(appdata) = std::env::var_os("APPDATA") {
@@ -55,7 +67,7 @@ pub fn install() -> Result<String, String> {
         for dir in places.into_iter().filter(|d| d.is_dir()) {
             let lnk = dir.join("SIGIL Glass.lnk");
             let ok = Command::new("powershell")
-                .args(["-NoProfile", "-NonInteractive", "-Command", &windows_script(&exe_s, &lnk.to_string_lossy())])
+                .args(["-NoProfile", "-NonInteractive", "-Command", &windows_script(&exe_s, &lnk.to_string_lossy(), &icon_s)])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
@@ -91,8 +103,11 @@ mod tests {
     fn the_shortcut_points_at_this_program() {
         let e = desktop_entry("/opt/sigil/sigil-glass");
         assert!(e.starts_with("[Desktop Entry]\n") && e.contains("\nExec=\"/opt/sigil/sigil-glass\"\n") && e.contains("\nTerminal=false\n"));
-        let s = windows_script(r"C:\Users\O'Brien\sigil-glass.exe", r"C:\Users\O'Brien\Desktop\SIGIL Glass.lnk");
+        let s = windows_script(r"C:\Users\O'Brien\sigil-glass.exe", r"C:\Users\O'Brien\Desktop\SIGIL Glass.lnk", r"C:\Users\O'Brien\sigil-glass.ico");
         assert!(s.contains(r"CreateShortcut('C:\Users\O''Brien\Desktop\SIGIL Glass.lnk')"), "{s}");
         assert!(s.contains(r"$s.TargetPath='C:\Users\O''Brien\sigil-glass.exe'") && s.ends_with("$s.Save()"));
+        assert!(s.contains(r"$s.IconLocation='C:\Users\O''Brien\sigil-glass.ico'"), "{s}");
+        // no icon line when there is no icon
+        assert!(!windows_script("a", "b", "").contains("IconLocation"));
     }
 }

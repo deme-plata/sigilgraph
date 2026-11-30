@@ -268,7 +268,7 @@ pub(crate) struct Mark {
 
 const TITLE: &str = "S I G I L   G L A S S";
 const SUB: &str = "a window onto your node";
-const DUST: usize = 72;
+const DUST: usize = 90;
 
 fn ease(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
@@ -357,7 +357,9 @@ pub(crate) fn scene(w: u16, h: u16, t: f32) -> Vec<Mark> {
         }
     }
 
-    // Dust, each grain flying from somewhere on the screen to its place on the edge.
+    // Dust winding in: each grain starts somewhere on the screen and curves to its place on
+    // the edge along an arc (not a straight line), so the cloud swirls inward — the pane
+    // forming the way the window it hands off to forms, out of a vortex.
     if t < 0.62 {
         let fly = ease(t / 0.52);
         for i in 0..DUST {
@@ -366,10 +368,23 @@ pub(crate) fn scene(w: u16, h: u16, t: f32) -> Vec<Mark> {
             let (tx, ty, _) = ring[(scatter(n * 3 + 3) * (ring.len() - 1) as f32) as usize];
             // Grains leave one after the other, so the cloud streams instead of jumping.
             let own = ((fly * 1.35) - scatter(n * 7 + 5) * 0.35).clamp(0.0, 1.0);
-            let x = (sx + (tx as f32 - sx) * own).round() as u16;
-            let y = (sy + (ty as f32 - sy) * own).round() as u16;
+            let (dx, dy) = (tx as f32 - sx, ty as f32 - sy);
+            // A sideways bow that is nothing at the ends and widest mid-flight: the path arcs.
+            let bow = own * (1.0 - own) * 4.0;
+            let len = (dx * dx + dy * dy).sqrt().max(1.0);
+            let side = if scatter(n * 11 + 3) > 0.5 { 1.0 } else { -1.0 };
+            let amp = (3.0 + scatter(n * 13 + 7) * 9.0) * side;
+            // perpendicular to travel; halved vertically since a cell is about twice as tall as wide
+            let fx = (sx + dx * own - dy / len * amp * bow).round();
+            let fy = (sy + dy * own + dx / len * amp * bow * 0.5).round();
+            // At t=0 the bow is 0, so every grain sits at its on-screen start; in flight a grain
+            // the arc carries off the screen is simply not drawn there (the rounded cell is
+            // what is checked, so nothing ever lands on w or h).
+            if fx < 0.0 || fy < 0.0 || fx >= w as f32 || fy >= h as f32 {
+                continue;
+            }
             let ch = if own > 0.92 { '◆' } else if own > 0.55 { '✦' } else { '·' };
-            out.push(Mark { x: x.min(w - 1), y: y.min(h - 1), ch, tone: Tone::Dust });
+            out.push(Mark { x: fx as u16, y: fy as u16, ch, tone: Tone::Dust });
         }
     }
 

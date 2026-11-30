@@ -726,6 +726,9 @@ component Chain inherits Rectangle {
                             // newest first: row i shows the cell counted from the end
                             property <int> at: Feed.cells.length - 1 - i;
                             property <CellRow> b: Feed.cells[self.at];
+                            // this block came from the same producer as the newer one above it:
+                            // collapse the repeated hash so a change of producer is what stands out
+                            property <bool> same-producer: !Feed.mask && i > 0 && Feed.cells[self.at + 1].producer == self.b.producer;
                             height: 30px;
                             border-radius: 7px;
                             background: self.at == root.picked ? Theme.accent.with-alpha(0.22) : row-touch.has-hover ? Theme.panel-2.brighter(0.25) : Theme.panel-2;
@@ -744,7 +747,7 @@ component Chain inherits Rectangle {
                                 Text { text: b.blue ? "blue" : "red"; color: b.blue ? Theme.bright : Theme.bad; font-size: 12px; vertical-alignment: center; width: 56px; }
                                 Text { text: b.merges; color: b.merges > 0 ? Theme.text : Theme.faint; font-family: Theme.mono; font-size: 12px; vertical-alignment: center; width: 60px; }
                                 Text { text: b.hash; color: Theme.dim; font-family: Theme.mono; font-size: 12px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                                Text { text: Feed.hide(b.producer); color: Theme.dim; font-family: Theme.mono; font-size: 12px; vertical-alignment: center; overflow: elide; width: 260px; }
+                                Text { text: same-producer ? "same producer" : Feed.hide(b.producer); color: same-producer ? Theme.faint : Theme.dim; font-family: Theme.mono; font-size: 12px; vertical-alignment: center; overflow: elide; width: 260px; }
                                 Text { text: !Feed.seal-known ? "—" : b.sealed ? "sealed" : "not yet"; color: b.sealed ? Theme.gold : Theme.faint; font-size: 12px; vertical-alignment: center; horizontal-alignment: right; width: 96px; }
                             }
                         }

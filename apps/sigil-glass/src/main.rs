@@ -15,6 +15,8 @@
 
 mod api;
 mod feed;
+#[cfg(windows)]
+mod glassy;
 mod shortcut;
 mod view;
 
@@ -479,8 +481,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         slint::Timer::single_shot(Duration::from_secs_f64(wait), move || shoot(weak, out, 3));
     }
 
+    // Opening the window is worth a flourish every time, not only from the terminal: the
+    // arrival plays on any normal start. Not during a page picture (a --shot that is not
+    // --from-top / --arrive-frac), so those stay clean.
+    if arg(&args, "--shot").is_none() {
+        ui.set_arrive(true);
+    }
+
     ui.invoke_focus_keys();
-    ui.run()?;
+    ui.show()?;
+    // The window exists now: make it a pane of glass (Windows 11 acrylic; a no-op elsewhere).
+    #[cfg(windows)]
+    glassy::make_glass(ui.window());
+    slint::run_event_loop()?;
 
     // Remember how the window was left.
     let mut cfg = shared.cfg.lock().unwrap();

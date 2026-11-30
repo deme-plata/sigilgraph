@@ -12,7 +12,7 @@ license = "MIT OR Apache-2.0"
 [dependencies]
 # femtovg (OpenGL) draws the glows; the software renderer is the fallback where there is
 # no OpenGL. Both are pure Rust and cross-build to Windows with mingw.
-slint = { version = "=1.17.1", default-features = false, features = ["compat-1-2", "std", "renderer-femtovg", "renderer-software", "backend-winit"] }
+slint = { version = "=1.17.1", default-features = false, features = ["compat-1-2", "std", "renderer-femtovg", "renderer-software", "backend-winit", "raw-window-handle-06"] }
 # rustls with the bundled roots AND the system's certificate store. The system store is
 # needed where an antivirus scans HTTPS and re-signs sites with its own root (seen with
 # Avast on Windows: bundled roots alone gave "UnknownIssuer" and an empty window).
@@ -21,6 +21,11 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # --shot: one picture of the window, for looking at it on a machine without a screen.
 png = "0.17"
+
+# Windows only: the native window handle, to turn on the Windows 11 "glass" (acrylic)
+# backdrop so the desktop blurs through the window. Nothing of it is in the Linux build.
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
 
 [build-dependencies]
 slint-build = "=1.17.1"

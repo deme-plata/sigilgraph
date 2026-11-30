@@ -1404,7 +1404,11 @@ export component App inherits Window {
     preferred-height: 860px;
     min-width: 1120px;
     min-height: 720px;
-    background: Theme.bg;
+    // Translucent, so the Windows 11 acrylic set on the window (glassy.rs) blurs the desktop
+    // through the gaps between the cards and around the edges — a real pane of glass. The
+    // cards themselves stay opaque, so the data is always readable. Where the window is not
+    // translucent (older Windows, other systems) this just reads as a near-black background.
+    background: #0a0a0fbb;
     default-font-family: "Lato";
     default-font-size: 13px;
 
@@ -1754,7 +1758,7 @@ export component App inherits Window {
         if arr.t < 0.7: TouchArea { }
 
         // the dust winding IN — from beyond the edges, spiralling to the centre, gone as it lands
-        for i in 72: Rectangle {
+        for i in 104: Rectangle {
             property <float> k: Math.mod(i * 0.61803399, 1);
             property <float> k2: Math.mod(i * 0.75487767, 1);
             // each grain starts a little after the one before, and takes ~0.5 s to arrive
@@ -1797,8 +1801,37 @@ export component App inherits Window {
             background: transparent;
         }
 
+        // a brighter inner bloom at the heart of the flash
+        Rectangle {
+            width: arr.span * 0.16;
+            height: self.width;
+            x: arr.cx - self.width / 2;
+            y: arr.cy - self.height / 2;
+            border-radius: self.width / 2;
+            background: @radial-gradient(circle, #ffffff 0%, #ffffffcc 30%, #c084fc00 70%);
+            opacity: clamp((arr.t - 0.42) * 18, 0, 1) * clamp((0.58 - arr.t) * 12, 0, 1);
+        }
+
+        // two beams of light through the core — one across, one down — crossing at the flash
+        Rectangle {
+            width: arr.span * 1.3 * clamp((arr.t - 0.42) / 0.3, 0, 1);
+            height: 3px;
+            x: arr.cx - self.width / 2;
+            y: arr.cy - self.height / 2;
+            background: @linear-gradient(90deg, transparent 0%, #ffffff 50%, transparent 100%);
+            opacity: clamp((arr.t - 0.42) * 12, 0, 1) * clamp((0.64 - arr.t) * 8, 0, 1) * 0.9;
+        }
+        Rectangle {
+            height: arr.span * 1.3 * clamp((arr.t - 0.42) / 0.3, 0, 1);
+            width: 3px;
+            x: arr.cx - self.width / 2;
+            y: arr.cy - self.height / 2;
+            background: @linear-gradient(0deg, transparent 0%, #ffffff 50%, transparent 100%);
+            opacity: clamp((arr.t - 0.42) * 12, 0, 1) * clamp((0.64 - arr.t) * 8, 0, 1) * 0.9;
+        }
+
         // the dust spraying OUT as the pane takes hold — a fountain thinning into nothing
-        for i in 48: Rectangle {
+        for i in 72: Rectangle {
             property <float> k: Math.mod(i * 0.61803399, 1);
             property <float> k2: Math.mod(i * 0.38196601, 1);
             property <float> p: clamp((arr.t - 0.48) / 0.46, 0, 1);

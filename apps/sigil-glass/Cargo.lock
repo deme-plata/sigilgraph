@@ -4439,6 +4439,7 @@ name = "sigil-glass"
 version = "0.1.0"
 dependencies = [
  "png 0.17.16",
+ "raw-window-handle",
  "reqwest",
  "serde",
  "serde_json",
@@ -4569,6 +4570,7 @@ dependencies = [
  "num-traits",
  "once_cell",
  "pin-weak",
+ "raw-window-handle",
  "slint-macros",
  "unicode-segmentation",
  "vtable",

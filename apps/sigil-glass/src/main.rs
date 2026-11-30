@@ -143,6 +143,7 @@ fn show(ui: &App, f: feed::Frame, last_sealed: &std::cell::Cell<u64>, clock: Ins
     d.set_shares(f.shares.into());
     d.set_blocks_mined(f.blocks_mined.into());
     d.set_rejects(f.rejects.into());
+    d.set_reject_rate(f.reject_rate.into());
     d.set_miners(model(
         f.miners
             .into_iter()

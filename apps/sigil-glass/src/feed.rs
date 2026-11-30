@@ -188,6 +188,8 @@ pub struct Frame {
     pub shares: String,
     pub blocks_mined: String,
     pub rejects: String,
+    /// How many of all shares were refused, as a share (the signal; the raw count alone says little).
+    pub reject_rate: String,
     pub miners: Vec<MinerRow>,
     pub shielded: f32,
     pub shielded_pct: String,
@@ -462,9 +464,23 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     f.hashrate = rate_text;
     f.hashrate_unit = unit.into();
     f.live_miners = miners.live_miners as i32;
-    f.shares = view::int(miners.shares_accepted);
+    let acc_shares = miners.shares_accepted;
+    let rej_shares: u64 = miners.rejects.iter().map(|r| r.1 as u64).sum();
+    f.shares = view::int(acc_shares);
     f.blocks_mined = view::int(miners.blocks_accepted);
-    f.rejects = view::int(miners.rejects.iter().map(|r| r.1 as u64).sum());
+    f.rejects = view::int(rej_shares);
+    // the rate is what a miner actually watches — a bare count of refusals says little
+    f.reject_rate = {
+        let total = acc_shares + rej_shares;
+        if total == 0 {
+            String::new()
+        } else if rej_shares == 0 {
+            "none refused".into()
+        } else {
+            let pct = rej_shares as f64 / total as f64 * 100.0;
+            if pct < 0.1 { "under 0.1% of shares".into() } else { format!("{pct:.1}% of shares") }
+        }
+    };
     // The reader's own names for miners, as they stand now (the window may have changed them).
     let names = shared.cfg.lock().unwrap().names.clone();
     f.miners = miners
@@ -518,6 +534,7 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
         f.shares = "—".into();
         f.blocks_mined = "—".into();
         f.rejects = "—".into();
+        f.reject_rate = String::new();
         f.shielded_pct = "—".into();
     }
 

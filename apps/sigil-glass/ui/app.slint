@@ -94,6 +94,7 @@ export global Feed {
     in property <string> shares: "—";
     in property <string> blocks-mined: "—";
     in property <string> rejects: "—";
+    in property <string> reject-rate: "";
     in property <[MinerRow]> miners;
     // privacy
     in property <float> shielded;
@@ -1091,7 +1092,7 @@ component Mining inherits Rectangle {
             Tile { label: "MINERS ONLINE"; value: Feed.miners-known ? Feed.live-miners + "" : "—"; horizontal-stretch: 1; height: 78px; }
             Tile { label: "BLOCKS MINED"; value: Feed.blocks-mined; tint: Theme.gold; horizontal-stretch: 1; height: 78px; }
             Tile { label: "SHARES ACCEPTED"; value: Feed.shares; horizontal-stretch: 1; height: 78px; }
-            Tile { label: "SHARES REFUSED"; value: Feed.rejects; tint: Theme.dim; horizontal-stretch: 1; height: 78px; }
+            Tile { label: "SHARES REFUSED"; value: Feed.rejects; unit: Feed.reject-rate; tint: Theme.dim; horizontal-stretch: 1; height: 78px; }
         }
         Card {
             title: "MINERS";

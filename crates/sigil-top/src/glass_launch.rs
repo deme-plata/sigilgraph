@@ -40,8 +40,10 @@ fn program_name() -> &'static str {
 }
 
 /// Where SIGIL Glass may be, most specific first: the operator's own choice, beside this
-/// program (how a release ships it), sigil-top's own folder, then anywhere on PATH.
-fn candidates(chosen: Option<PathBuf>, this_exe: Option<PathBuf>, home: Option<PathBuf>, path: Option<std::ffi::OsString>) -> Vec<PathBuf> {
+/// program (how a release ships it), sigil-top's own folder, the place a person installs it
+/// by itself on Windows (`programs` is the per-user programs folder,
+/// `%LOCALAPPDATA%\Programs`), then anywhere on PATH.
+fn candidates(chosen: Option<PathBuf>, this_exe: Option<PathBuf>, home: Option<PathBuf>, programs: Option<PathBuf>, path: Option<std::ffi::OsString>) -> Vec<PathBuf> {
     let name = program_name();
     let mut out = Vec::new();
     out.extend(chosen);
@@ -51,6 +53,12 @@ fn candidates(chosen: Option<PathBuf>, this_exe: Option<PathBuf>, home: Option<P
     if let Some(h) = home {
         out.push(h.join(".sigil-top").join("bin").join(name));
     }
+    // 2026-11-30: a SIGIL Glass installed on its own (with its desktop and Start-menu
+    // shortcuts) sits here, and [X] did not look: it said "not installed" and went to fetch
+    // a second copy, on a machine that had one.
+    if let Some(p) = programs {
+        out.push(p.join("SIGIL Glass").join(name));
+    }
     if let Some(p) = path {
         out.extend(std::env::split_paths(&p).map(|d| d.join(name)));
     }
@@ -59,7 +67,8 @@ fn candidates(chosen: Option<PathBuf>, this_exe: Option<PathBuf>, home: Option<P
 
 pub(crate) fn find_binary() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
-    candidates(std::env::var_os("SIGIL_GLASS_BIN").map(PathBuf::from), std::env::current_exe().ok(), home, std::env::var_os("PATH"))
+    let programs = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Programs"));
+    candidates(std::env::var_os("SIGIL_GLASS_BIN").map(PathBuf::from), std::env::current_exe().ok(), home, programs, std::env::var_os("PATH"))
         .into_iter()
         .find(|p| p.is_file())
 }
@@ -430,6 +439,7 @@ mod tests {
             Some(PathBuf::from("/chosen/glass")),
             Some(PathBuf::from("/opt/sigil/sigil-top")),
             Some(PathBuf::from("/home/v")),
+            Some(PathBuf::from("/local/Programs")),
             Some(std::env::join_paths([PathBuf::from("/usr/bin"), PathBuf::from("/bin")]).unwrap()),
         );
         assert_eq!(
@@ -438,12 +448,13 @@ mod tests {
                 PathBuf::from("/chosen/glass"),
                 PathBuf::from("/opt/sigil").join(name),
                 PathBuf::from("/home/v").join(".sigil-top").join("bin").join(name),
+                PathBuf::from("/local/Programs").join("SIGIL Glass").join(name),
                 PathBuf::from("/usr/bin").join(name),
                 PathBuf::from("/bin").join(name),
             ],
-            "the operator's choice, beside sigil-top, sigil-top's own folder, then PATH"
+            "the operator's choice, beside sigil-top, sigil-top's own folder, where it is installed by itself, then PATH"
         );
-        assert!(candidates(None, None, None, None).is_empty());
+        assert!(candidates(None, None, None, None, None).is_empty());
     }
 
     #[test]
@@ -486,7 +497,7 @@ mod tests {
             assert_eq!(std::fs::metadata(&got).unwrap().permissions().mode() & 0o111, 0o111, "it can be run");
         }
         // And it is where [X] looks.
-        assert_eq!(candidates(None, None, Some(dir.clone()), None), vec![got.clone()], "with `dir` as the home folder");
+        assert_eq!(candidates(None, None, Some(dir.clone()), None, None), vec![got.clone()], "with `dir` as the home folder");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -1090,6 +1090,12 @@ component Mining inherits Rectangle {
                 VerticalLayout {
                     spacing: 4px;
                     alignment: start;
+                    // an empty list is only "nobody is mining" when the node actually said so
+                    if Feed.miners.length == 0: Text {
+                        text: !Feed.miners-known ? "The node has not said who is mining." : "No miners are reporting to this node right now.";
+                        color: Theme.dim;
+                        font-size: 12.5px;
+                    }
                     for m in Feed.miners: Rectangle {
                         height: 48px;
                         border-radius: 8px;
@@ -1249,7 +1255,7 @@ component Wallet inherits Rectangle {
             VerticalLayout {
                 spacing: 8px;
                 Text {
-                    text: Feed.miners.length == 0 ? "Nobody is mining to this node right now." : "A miner paid to a shielded address shows little or nothing in the open — that is the point of shielding, not a fault.";
+                    text: Feed.miners.length == 0 ? (!Feed.miners-known ? "The node has not said who is mining." : "Nobody is mining to this node right now.") : "A miner paid to a shielded address shows little or nothing in the open — that is the point of shielding, not a fault.";
                     color: Theme.dim;
                     font-size: 12.5px;
                     wrap: word-wrap;

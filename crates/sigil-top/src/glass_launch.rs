@@ -140,7 +140,9 @@ fn fetch_and_install(dir: &Path) -> Result<PathBuf, String> {
 /// prints lands on the dashboard.
 fn spawn(bin: &Path, endpoint: &str) -> Result<(), String> {
     let mut cmd = Command::new(bin);
-    cmd.arg("--endpoint").arg(endpoint).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    // --from-top: the window opens on the pane this animation ends on, and grows out of it
+    // (a SIGIL Glass from before that flag takes no notice of it, and simply opens).
+    cmd.arg("--endpoint").arg(endpoint).arg("--from-top").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

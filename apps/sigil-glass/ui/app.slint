@@ -1562,10 +1562,15 @@ export component App inherits Window {
                             height: 30px;
                             width: host.preferred-width + 24px;
                             border-radius: 15px;
-                            background: Theme.panel-2;
+                            // the node address, click to copy — handy for sharing which node you ask
+                            background: epc.has-hover ? Theme.line : Theme.panel-2;
                             border-width: 1px;
                             border-color: Theme.line;
-                            host := Text { text: Feed.endpoint; color: Theme.dim; font-size: 12px; }
+                            host := Text { text: Feed.endpoint; color: epc.has-hover ? Theme.text : Theme.dim; font-size: 12px; }
+                            epc := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { Feed.copy(Feed.endpoint); }
+                            }
                         }
                     }
                     VerticalLayout {

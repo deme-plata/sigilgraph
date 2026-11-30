@@ -218,6 +218,9 @@ pub fn parse_event_line(line: &str) -> Option<Event> {
     serde_json::from_str(line.strip_prefix("data:")?.trim()).ok()
 }
 
+/// How many times a question that failed at once is asked again (after 120 ms, then 240 ms).
+const RETRIES: u32 = 2;
+
 /// A node to ask. `base` is like `http://127.0.0.1:18181` or `https://sigilgraph.org`.
 #[derive(Clone)]
 pub struct Client {
@@ -241,9 +244,26 @@ impl Client {
     }
 
     fn get(&self, path: &str) -> Result<String, String> {
-        let r = self.http.get(format!("{}{path}", self.base)).send().map_err(|e| short(&e))?;
-        let code = r.status();
-        let body = r.text().map_err(|e| short(&e))?;
+        // A node that serves one caller at a time turns the next one away at once, or drops
+        // it, whenever it is busy — a third of the time, with sigil-top's own port and two
+        // windows open. Asking again a moment later gets through. Only what fails at once is
+        // asked again: a node that is slow is not made to wait twice.
+        let url = format!("{}{path}", self.base);
+        let mut again = 0;
+        let (code, body) = loop {
+            let answer = self.http.get(&url).send().and_then(|r| {
+                let code = r.status();
+                r.text().map(|body| (code, body))
+            });
+            match answer {
+                Ok(a) => break a,
+                Err(e) if again < RETRIES && !e.is_timeout() => {
+                    again += 1;
+                    std::thread::sleep(Duration::from_millis(120 * again as u64));
+                }
+                Err(e) => return Err(short(&e)),
+            }
+        };
         // A follower answers 503 for what only a producer knows; the body says why.
         if !code.is_success() && !body.trim_start().starts_with('{') {
             return Err(format!("HTTP {}", code.as_u16()));

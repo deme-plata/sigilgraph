@@ -529,8 +529,8 @@ component Overview inherits Rectangle {
         }
         HorizontalLayout {
             spacing: 16px;
-            Tile { label: "PEERS"; value: Feed.peers-known ? Feed.peer-count + "" : "—"; unit: Feed.peers-known ? Feed.synced-peers + " at the tip" : Feed.first-answer ? "not asked yet" : "the node did not say"; horizontal-stretch: 1; height: 74px; }
-            Tile { label: "SEALED BY"; value: Feed.seal-known ? Feed.votes + " of " + Feed.committee : "—"; unit: Feed.seal-known ? Feed.gate : "the node did not say"; tint: Theme.gold; horizontal-stretch: 1; height: 74px; }
+            Tile { label: "PEERS"; value: Feed.peers-known ? Feed.peer-count + "" : "—"; unit: Feed.peers-known ? Feed.synced-peers + " at the tip" : Feed.asking ? "" : Feed.first-answer ? "not asked yet" : "the node did not say"; horizontal-stretch: 1; height: 74px; }
+            Tile { label: "SEALED BY"; value: Feed.seal-known ? Feed.votes + " of " + Feed.committee : "—"; unit: Feed.seal-known ? Feed.gate : Feed.asking ? "" : "the node did not say"; tint: Theme.gold; horizontal-stretch: 1; height: 74px; }
             Tile { label: "OF ALL SIGIL IS SHIELDED"; value: Feed.pool-share-pct + "%"; tint: Theme.bright; horizontal-stretch: 1; height: 74px; }
             Tile { label: "BLOCKS MINED BY MINERS"; value: Feed.blocks-mined; horizontal-stretch: 1; height: 74px; }
         }

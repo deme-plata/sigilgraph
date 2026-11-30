@@ -291,10 +291,16 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     // wait instead of the sum — but a node that serves one caller at a time stalls on all
     // four at once: measured against sigil-top's own port, 7 rounds of 8 then failed whole,
     // against 2 of 8 this way.
+    // When each answer came is kept: the seal is read first and the height after it, and on
+    // a slow node the chain moves on in between.
     let cert = node.certificate();
+    let cert_at = Instant::now();
     let integrity = node.integrity();
+    let integrity_at = Instant::now();
     let miners = node.miners();
+    let miners_at = Instant::now();
     let recent = node.recent(48);
+    let (cert_fresh, integrity_fresh, miners_fresh) = (cert.is_ok(), integrity.is_ok(), miners.is_ok());
     if let (Err(e), Err(_)) = (&cert, &integrity) {
         // One missed round is not a dead node: a node on a poor line misses rounds all the
         // time, and dimming the whole window each time says more than is known. Only when it
@@ -334,11 +340,25 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     let miners_known = miners.is_some();
     let miners = miners.unwrap_or_default();
     let recent = mem.recent.or_last(recent);
-    let tip = integrity.height.or(integrity.applied_height).unwrap_or(0).max(miners.height.saturating_sub(1)).max(cert.height);
+    let from_integrity = integrity.height.or(integrity.applied_height).unwrap_or(0);
+    let from_miners = miners.height.saturating_sub(1);
+    let tip = from_integrity.max(from_miners).max(cert.height);
     let rate = mem.rate.push(started.elapsed().as_secs_f64(), tip);
     // After one look there is no pace yet; it is shown as not measured, never as 0.
     let rate = mem.rate.measured().then_some(rate);
-    let gap = tip.saturating_sub(cert.height);
+    // How long after the seal the height that became the tip was read — when both are of
+    // this round. Against a node taking seconds over each answer that is tens of blocks,
+    // which would all be counted as the seal being behind.
+    let lag = if !cert_fresh {
+        0.0
+    } else if tip == from_integrity && integrity_fresh {
+        integrity_at.duration_since(cert_at).as_secs_f64()
+    } else if tip == from_miners && miners_fresh {
+        miners_at.duration_since(cert_at).as_secs_f64()
+    } else {
+        0.0
+    };
+    let gap = view::seal_gap(tip, cert.height, lag, rate);
     // Since this window opened: how far the chain has come in that time.
     if tip > 0 {
         let first = *mem.first_tip.get_or_insert(tip);
@@ -350,9 +370,10 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
     f.sealed_n = cert.height;
     f.gap = match gap {
         _ if !seal_known => "the node did not say".into(),
-        0 => "at the tip".into(),
-        1 => "1 block behind".into(),
-        n => format!("{} blocks behind", view::int(n)),
+        None => "how far behind: not measured yet".into(),
+        Some(0) => "at the tip".into(),
+        Some(1) => "1 block behind".into(),
+        Some(n) => format!("{} blocks behind", view::int(n)),
     };
     f.pace = rate.map(|r| format!("{r:.1}")).unwrap_or_else(|| "—".into());
     f.gate = if cert.gate.is_empty() { "—".into() } else { cert.gate.clone() };

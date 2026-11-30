@@ -444,6 +444,20 @@ fn trim(m: &mut BTreeMap<u64, String>) {
     }
 }
 
+/// How many blocks the seal is behind the tip, when the seal was read `lag` seconds before
+/// the tip. Read close together, it is the difference. Read further apart (a slow node),
+/// the chain moved on in between by about `rate × lag` blocks, and those are not the seal
+/// being behind: they are taken off. Without a pace to allow for them the answer is
+/// `None` — not known yet — instead of a number that is mostly the node's slowness.
+pub fn seal_gap(tip: u64, sealed: u64, lag: f64, rate: Option<f64>) -> Option<u64> {
+    let apart = tip.saturating_sub(sealed);
+    if lag < 0.75 {
+        return Some(apart);
+    }
+    let moved = (rate? * lag).round().max(0.0) as u64;
+    Some(apart.saturating_sub(moved))
+}
+
 // ── one honest sentence ─────────────────────────────────────────────────────
 
 /// What is true right now, in one line a person can read.
@@ -451,7 +465,7 @@ fn trim(m: &mut BTreeMap<u64, String>) {
 /// `seal` is (blocks behind, how, signers). A part is `None` when the node did not answer
 /// it: that part is then left unsaid, and the line ends by saying so — a missing answer
 /// must never read as "no peers" or "sealed millions of blocks behind".
-pub fn sentence(rate: Option<f64>, seal: Option<(u64, &str, u64)>, peers: Option<u64>, shielded_pct: Option<f64>) -> String {
+pub fn sentence(rate: Option<f64>, seal: Option<(Option<u64>, &str, u64)>, peers: Option<u64>, shielded_pct: Option<f64>) -> String {
     let mut parts = vec![match rate {
         // one look at the height is not a pace: nothing is said about blocks arriving or not
         None => "the pace not measured yet".to_string(),
@@ -461,9 +475,10 @@ pub fn sentence(rate: Option<f64>, seal: Option<(u64, &str, u64)>, peers: Option
     let all = seal.is_some() && peers.is_some() && shielded_pct.is_some();
     if let Some((gap, gate, committee)) = seal {
         let seal = match gap {
-            0 => "sealed at the tip".to_string(),
-            1 => "sealed one block behind".to_string(),
-            n => format!("sealed {} blocks behind", int(n)),
+            None => "sealed".to_string(), // how far behind is not measured yet: not said
+            Some(0) => "sealed at the tip".to_string(),
+            Some(1) => "sealed one block behind".to_string(),
+            Some(n) => format!("sealed {} blocks behind", int(n)),
         };
         let by = if committee <= 1 || gate == "solo" { " by a single signer".to_string() } else { format!(" by {committee} signers") };
         parts.push(format!("{seal}{by}"));
@@ -668,14 +683,25 @@ mod tests {
 
     #[test]
     fn the_sentence_and_the_limits_say_what_is_so() {
-        assert_eq!(sentence(Some(8.44), Some((1, "solo", 1)), Some(9), Some(100.0)), "8.4 blocks a second, sealed one block behind by a single signer, 9 peers, 100 % of the hashrate shielded.");
-        assert_eq!(sentence(Some(0.0), Some((0, "quorum", 3)), Some(1), Some(42.25)), "no new blocks right now, sealed at the tip by 3 signers, 1 peer, 42.2 % of the hashrate shielded.");
-        assert!(sentence(Some(12.0), Some((511, "depth", 2)), Some(0), Some(0.0)).contains("sealed 511 blocks behind by 2 signers, no peers"));
+        assert_eq!(sentence(Some(8.44), Some((Some(1), "solo", 1)), Some(9), Some(100.0)), "8.4 blocks a second, sealed one block behind by a single signer, 9 peers, 100 % of the hashrate shielded.");
+        assert_eq!(sentence(Some(0.0), Some((Some(0), "quorum", 3)), Some(1), Some(42.25)), "no new blocks right now, sealed at the tip by 3 signers, 1 peer, 42.2 % of the hashrate shielded.");
+        assert!(sentence(Some(12.0), Some((Some(511), "depth", 2)), Some(0), Some(0.0)).contains("sealed 511 blocks behind by 2 signers, no peers"));
+        // sealed, but how far behind is not measured: the distance is left out
+        assert!(sentence(None, Some((None, "solo", 1)), None, None).starts_with("the pace not measured yet, sealed by a single signer, "));
+
+        // The seal is read before the height. Read close together, the difference is the gap.
+        assert_eq!(seal_gap(1000, 998, 0.2, None), Some(2));
+        assert_eq!(seal_gap(1000, 998, 0.2, Some(8.0)), Some(2));
+        // Read 2.7 s apart at 8 blocks a second, 22 of the 24 blocks are the chain moving on meanwhile.
+        assert_eq!(seal_gap(1024, 1000, 2.7, Some(8.0)), Some(2));
+        assert_eq!(seal_gap(1010, 1000, 2.7, Some(8.0)), Some(0), "never below nothing");
+        // Read far apart with no pace to allow for it: not said.
+        assert_eq!(seal_gap(1024, 1000, 2.7, None), None);
         // what the node did not answer is left unsaid, and the line says that it is
         assert_eq!(sentence(Some(7.9), None, None, None), "7.9 blocks a second, the rest the node did not answer.");
         assert_eq!(sentence(Some(7.9), None, Some(10), Some(100.0)), "7.9 blocks a second, 10 peers, 100 % of the hashrate shielded, the rest the node did not answer.");
         // the first look: no pace yet, and that is not "no new blocks"
-        assert_eq!(sentence(None, Some((0, "solo", 1)), Some(9), Some(100.0)), "the pace not measured yet, sealed at the tip by a single signer, 9 peers, 100 % of the hashrate shielded.");
+        assert_eq!(sentence(None, Some((Some(0), "solo", 1)), Some(9), Some(100.0)), "the pace not measured yet, sealed at the tip by a single signer, 9 peers, 100 % of the hashrate shielded.");
         let l = limits(1, "solo", 1, &Verdict::Alone, true);
         assert_eq!(l.len(), 5);
         assert!(l[0].contains("one key") && l[1].contains("one producer") && l[2].contains("second one") && l[3].contains("someone else's node"));

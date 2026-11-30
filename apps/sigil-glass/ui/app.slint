@@ -1745,7 +1745,7 @@ export component App inherits Window {
     // and grows to the window's edge while the gathered dust sprays outward and thins into
     // nothing, leaving the live page. ~1.6 s, drawn over the page while the page is already
     // asking its node — nothing waits for it, and it lets the page take clicks once it is mostly clear.
-    if root.arrive && !root.arrival-done && (Feed.arrive-at < 0 || Feed.now - Feed.arrive-at < 1.65): arr := Rectangle {
+    if root.arrive && !root.arrival-done && (Feed.arrive-frac >= 0 || Feed.arrive-at < 0 || Feed.now - Feed.arrive-at < 1.65): arr := Rectangle {
         // 0 → 1 over ~1.6 s (0 until the window has drawn once); or pinned by --arrive-frac for a picture
         property <float> t: Feed.arrive-frac >= 0 ? clamp(Feed.arrive-frac, 0, 1)
             : (Feed.arrive-at < 0 ? 0 : clamp((Feed.now - Feed.arrive-at) / 1.6, 0, 1));
@@ -1772,13 +1772,17 @@ export component App inherits Window {
             property <float> pe: self.p * self.p * (3 - 2 * self.p);
             property <length> r: (1 - self.pe) * (0.42 + 0.42 * self.k2) * arr.span;
             property <angle> a: i * 137.5deg + (1 - self.p) * (2.0 + 1.2 * self.k2) * 1rad;
-            width: 2px + 4px * self.k;
+            property <color> hue: Math.mod(i, 7) == 0 ? Theme.gold : (self.k2 > 0.82 ? #ffffff : Theme.bright);
+            width: 3px + 7px * self.k;
             height: self.width;
             border-radius: self.width / 2;
             // wider than tall, so the stream spreads across the window
             x: arr.cx + cos(self.a) * self.r * 1.5 - self.width / 2;
             y: arr.cy + sin(self.a) * self.r - self.height / 2;
-            background: Math.mod(i, 7) == 0 ? Theme.gold : (self.k2 > 0.82 ? #ffffff : Theme.bright);
+            background: self.hue;
+            // each grain glows, so the stream reads as light rather than dust
+            drop-shadow-blur: 5px + 11px * self.k;
+            drop-shadow-color: self.hue;
             // a bump: nothing at the edge, brightest in flight, nothing as it reaches the centre
             opacity: clamp(self.p * 5, 0, 1) * clamp((1 - self.p) * 6, 0, 1);
         }
@@ -1844,12 +1848,15 @@ export component App inherits Window {
             property <float> pe: 1 - pow(1 - self.p, 3);
             property <length> r: self.pe * (0.30 + 0.34 * self.k2) * arr.span;
             property <angle> a: i * 137.5deg + 40deg;
-            width: 2px + 4px * self.k2;
+            property <color> hue: Math.mod(i, 6) == 0 ? Theme.gold : Theme.bright;
+            width: 3px + 6px * self.k2;
             height: self.width;
             border-radius: self.width / 2;
             x: arr.cx + cos(self.a) * self.r * 1.5 - self.width / 2;
             y: arr.cy + sin(self.a) * self.r - self.height / 2;
-            background: Math.mod(i, 6) == 0 ? Theme.gold : Theme.bright;
+            background: self.hue;
+            drop-shadow-blur: 4px + 9px * self.k2;
+            drop-shadow-color: self.hue;
             opacity: clamp((arr.t - 0.48) * 10, 0, 1) * (1 - self.p) * (0.5 + 0.5 * self.k);
         }
 

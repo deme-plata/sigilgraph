@@ -1036,7 +1036,7 @@ body.view-desktop .desktop{display:flex}
     try{
       var _net=(anchor && anchor.network) || 'sigil-g2', _mine=localStorage.getItem('sigil-network') || 'sigil-g2';
       if(_mine!==_net){
-        var _pre=['sigil-shielded-notes-','sigil-shielded-noteidx-','sigil-sealed-scan-','sigil-sealed-part-','sigil-refused-notes-','sigil-history-','sigil-balhist-','sigil-autoshield-','sigil-activity-','sigil-p2p-balance'];
+        var _pre=['sigil-shielded-notes-','sigil-shielded-noteidx-','sigil-sealed-scan-','sigil-sealed-part-','sigil-refused-notes-','sigil-history-','sigil-balhist-','sigil-balhist2-','sigil-autoshield-','sigil-activity-','sigil-p2p-balance'];
         var _keys=[]; for(var _i=0;_i<localStorage.length;_i++){ var _k=localStorage.key(_i);
           if(_k && _k.indexOf('@')<0 && _k!=='sigil-history-prefs' && _pre.some(function(x){ return _k.indexOf(x)===0; })) _keys.push(_k); }
         _keys.forEach(function(k){ try{ localStorage.setItem(k+'@'+_mine, localStorage.getItem(k)); }catch(_){} localStorage.removeItem(k); });
@@ -9796,7 +9796,17 @@ window.copyReceive=copyReceive; window.copyMineCmd=copyMineCmd; window.sigilLogo
   var MAXPTS=3000;
 
   function addr(){ return String(window.MINE_ADDR||window.ADDR||'').toLowerCase(); }
-  function key(){ var a=addr(); return a ? 'sigil-balhist-'+a : null; }
+  function key(){ var a=addr(); return a ? 'sigil-balhist2-'+a : null; }   // balTotal-20261201: v2 = TOTAL (v1 'sigil-balhist-' was public-only, left as is)
+  /* balTotal-20261201: the figure the headline shows. Locked wallet (no words here): public only, like the headline.
+     Unlocked: public + private, but only once every private coin is counted — a partial count would draw a climb. */
+  function bhTotal(){
+    var pub; try{ if(window.SIGIL_RAW==null) return null; pub=BigInt(String(window.SIGIL_RAW)); }catch(_){ return null; }
+    var mn=null; try{ mn=window.__sigilMnemonic||localStorage.getItem('sigil-wallet-mnemonic'); }catch(_){}
+    if(!mn) return pub.toString();
+    if(window.__sigilShieldRaw==null) return null;
+    var os=window.__sigilOlderScan; if(os && !os.done) return null;
+    try{ return (pub+BigInt(window.__sigilShieldRaw)).toString(); }catch(_){ return null; }
+  }
   function load(){ var k=key(); if(!k) return []; try{ var a=JSON.parse(localStorage.getItem(k)||'[]'); return Array.isArray(a)?a:[]; }catch(e){ return []; } }
   function save(a){ var k=key(); if(!k) return; try{ localStorage.setItem(k, JSON.stringify(a)); }catch(e){} }
 
@@ -9821,9 +9831,9 @@ window.copyReceive=copyReceive; window.copyMineCmd=copyMineCmd; window.sigilLogo
   /* Append a sample. Records a point when the value CHANGES, and otherwise a
      10-minute heartbeat so a flat balance still draws a continuous line
      instead of a single stale dot. */
-  window.bhSample=function(raw){
-    if(raw==null || !key()) return;
-    var v=String(raw), now=Date.now(), a=load();
+  window.bhSample=function(){   // balTotal-20261201: the argument (public balance) is ignored — see bhTotal()
+    var v=bhTotal(); if(v==null || !key()) return;
+    var now=Date.now(), a=load();
     var last=a[a.length-1];
     if(last){
       if(last.v===v && (now-last.t)<600000) return;      // unchanged & recent
@@ -9891,7 +9901,7 @@ window.copyReceive=copyReceive; window.copyMineCmd=copyMineCmd; window.sigilLogo
 
     if(all.length<2){
       wrap.innerHTML='<div class="bh-card">'+head
-        +'<div class="bh-empty">Recording&hellip; this chart is built from balance readings taken in <b style="color:#8fb3c2">this browser</b>, because the chain stores balances but no balance <i>history</i>. '
+        +'<div class="bh-empty">Recording&hellip; your <b style="color:#8fb3c2">total</b> balance (public + private, the figure above). This chart is built from balance readings taken in <b style="color:#8fb3c2">this browser</b>, because the chain stores balances but no balance <i>history</i>. '
         +(all.length? 'One reading so far — the line appears from the second one.' : 'Your first reading lands as soon as the wallet syncs.')
         +'</div></div>';
       return;
@@ -9975,6 +9985,9 @@ window.copyReceive=copyReceive; window.copyMineCmd=copyMineCmd; window.sigilLogo
     // user's chart starts immediately rather than after the next poll
     setTimeout(function(){ try{ if(window.SIGIL_RAW!=null) window.bhSample(window.SIGIL_RAW); }catch(e){} }, 2500);
     setInterval(function(){ try{ if(window.SIGIL_RAW!=null) window.bhSample(window.SIGIL_RAW); }catch(e){} }, 60000);
+    // balTotal-20261201: a sample the moment the private count changes or the older generations finish counting
+    window.addEventListener('sigil-private-balance', function(){ try{ window.bhSample(); }catch(e){} });
+    window.addEventListener('sigil-older-scan', function(e){ try{ if(e.detail && e.detail.done) window.bhSample(); }catch(_){} });
   }
   if(document.readyState!=='loading') boot();
   else document.addEventListener('DOMContentLoaded', boot);

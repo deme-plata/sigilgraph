@@ -8,6 +8,7 @@
 //!   sigil-glass --endpoint URL          ask this node
 //!   sigil-glass --witness URL           cross-check against this second node
 //!   sigil-glass --page N                start on page N (1 Overview … 6 Wallet)
+//!   sigil-glass --size WxH              open at this window size, e.g. 1280x800
 //!   sigil-glass --from-top              arrive with the animation sigil-top's [X] ends on
 //!   sigil-glass --install-shortcut      add SIGIL Glass to the desktop / app menu
 //!   sigil-glass --shot FILE [--wait S]  render one picture of the window and exit

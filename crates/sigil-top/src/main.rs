@@ -82,6 +82,9 @@ mod shield_setup;
 // The private-balance scanner (2026-10-17): incremental, per generation, view tags.
 #[cfg(feature = "shield-register")]
 mod shield_scan;
+// [W] pays from the whole private balance (2026-12-01): coin choice, combining, proof + submit.
+#[cfg(feature = "shield-register")]
+mod w_pay;
 
 use crate::cathedral::Cathedral;
 

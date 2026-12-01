@@ -833,6 +833,8 @@ const ONE_ACTION_SEND_JS: &str = r##"
       if(j.shield_index !== null && j.shield_index !== undefined){
         recordNote(from, j.shield_index, j.shield_value);
       }
+    }else if(j.stage === 'preparing'){
+      step(1,'busy','counting your private coins');   /* wholeBalance-20261201 */
     }else{
       step(1,'done','private balance already covered it');
     }
@@ -842,17 +844,22 @@ const ONE_ACTION_SEND_JS: &str = r##"
       + (j.shield_txid ? row('shield txid (on-chain now)', short(j.shield_txid), '#00e0c6') : '')
       + row('payment txid', 'waiting for the note to land…', '#6df3ff')
       + renderReceipt(j.receipt),
-      'Your funds are in the private pool. The payment is submitted as soon as that note '
-      + 'appears on the DAG — this window updates itself.');
+      (j.stage === 'preparing'
+        ? 'Paying from your whole private balance: your coins are counted, combined if needed, then sent. '
+          + 'This window updates itself.'
+        : 'Your funds are in the private pool. The payment is submitted as soon as that note '
+          + 'appears on the DAG — this window updates itself.'));
 
     var job = j.job, tries = 0;
-    while(tries < 90){
+    while(tries < 150){   /* wholeBalance-20261201: combining coins takes steps — up to 5 minutes */
       tries++;
       await new Promise(function(r){ setTimeout(r, 2000); });
       var s;
       try{ s = await post('/api/v1/pay/status', {job: job}); }catch(e){ continue; }
       var sj = (s && s.json) || {};
+      if(sj.progress){ step(1,'busy', sj.progress); }   /* wholeBalance-20261201: what the job is doing now */
       if(sj.stage === 'paid'){
+        step(1,'done','coins ready');
         step(2,'done','paid');
         window.__lastTxid = sj.txid || '';
         receipt('paid', fmt(amountRaw),
@@ -880,8 +887,7 @@ const ONE_ACTION_SEND_JS: &str = r##"
           row('to', short(addr))
           + (sj.shield_txid ? row('shield txid', short(sj.shield_txid), '#00e0c6') : '')
           + row('why', sj.error || 'unknown', '#fbbf24'),
-          'Your money is NOT lost — it is in your private balance. Press SEND again; '
-          + 'the note is already there, so it will pay directly this time.');
+          'Nothing was paid, and your money is safe in your balance. The reason is shown above.');
         done();
         return;
       }
@@ -1421,6 +1427,9 @@ pub mod pay {
         pub is_final: bool,
         /// Why `is_final` is true, in plain language. Empty until `paid`.
         pub finality_basis: String,
+        /// 2026-12-01 (wholeBalance): one plain sentence about what the job is doing right now ("Combining 4 of your
+        /// coins into one (step 2)…"). Amounts and counts only — never a key or an opening.
+        pub progress: String,
     }
 
     impl Job {
@@ -1917,6 +1926,231 @@ pub mod pay {
         }
     }
 
+    /// 2026-12-01 (wholeBalance): start a payment from the WHOLE private balance as a background job and answer at
+    /// once with its id (`stage: "preparing"`); the page polls `/api/v1/pay/status`, whose `progress` says what is
+    /// happening. `None` = no v7 generation on this chain (or no shield support in this build): the old one-coin
+    /// path then runs unchanged.
+    #[cfg(not(feature = "shield-register"))]
+    fn whole_balance_start(_: &str, _: &str, _: u128, _: &str, _: &str, _: &str) -> Option<(&'static str, String)> {
+        None
+    }
+    #[cfg(feature = "shield-register")]
+    fn whole_balance_start(
+        seed_addr: &str,
+        to: &str,
+        amount: u128,
+        memo: &str,
+        pk_shield: &str,
+        pk_encrypt: &str,
+    ) -> Option<(&'static str, String)> {
+        let c = crate::w_pay::client().ok()?;
+        crate::w_pay::live_v7_epoch(c, &crate::top_core::money_node_url())?;
+        let Ok(amount) = u64::try_from(amount) else {
+            return Some(failed("amount", "that amount is larger than one payment can carry"));
+        };
+        let pk7 = match hex::decode(pk_shield).ok().and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok()) {
+            Some(b) => match sigil_shield::note_v7::Digest4::from_wire(&b) {
+                Ok(d) => d,
+                Err(_) => {
+                    return Some(failed(
+                        "recipient",
+                        "the recipient's published key is not a current (256-bit) key — they need to open their \
+                         wallet once on this network before they can be paid",
+                    ))
+                }
+            },
+            None => return Some(failed("recipient", "the recipient's published key is not 64 hex characters")),
+        };
+        let id = new_job_id(seed_addr, to, amount as u128);
+        put_job(&id, Job { stage: "preparing".into(), progress: "Counting your private coins…".into(), ..Default::default() });
+        let (jid, who, memo, pk_enc) = (id.clone(), seed_addr.to_string(), memo.to_string(), pk_encrypt.to_string());
+        let spawned = std::thread::Builder::new()
+            .name("w-pay".into())
+            .spawn(move || run_whole_balance(&jid, &who, amount, &memo, pk7, &pk_enc));
+        if spawned.is_err() {
+            return Some(failed("request", "could not start the payment worker"));
+        }
+        Some(ok_json(serde_json::json!({
+            "ok": true, "stage": "preparing", "job": id, "txid": serde_json::Value::Null,
+            "note": "paying from your whole private balance — this window updates itself",
+        })))
+    }
+
+    /// The job behind [`whole_balance_start`]. Count every coin → pay with 1, 2 or 4 coins of one generation, or
+    /// combine the biggest ones first and count again → wait until the payment's spent-marker is on chain. Every
+    /// failure says whether anything was sent.
+    #[cfg(feature = "shield-register")]
+    fn run_whole_balance(id: &str, seed_addr: &str, amount: u64, memo: &str, pk7: sigil_shield::note_v7::Digest4, pk_enc: &str) {
+        use crate::w_pay::{self, Plan, Submitted};
+        use sigil_shield::wallet_v7::{AccountV7, OwnedNoteV7};
+        let update = |stage: &str, progress: String, f: &dyn Fn(&mut Job)| {
+            let mut j = get_job(id).unwrap_or_default();
+            j.stage = stage.into();
+            j.progress = progress;
+            f(&mut j);
+            put_job(id, j);
+        };
+        let fail = |why: String| update("failed", String::new(), &|j: &mut Job| j.error = Some(why.clone()));
+        let Some(seed) = crate::miner_seed() else {
+            return fail("this sigil-top holds no wallet seed".into());
+        };
+        let Ok(c) = w_pay::client() else {
+            return fail("http client init failed".into());
+        };
+        let account = AccountV7::from_seed(seed);
+        let read_node = crate::top_core::money_node_url();
+        let fee = sigil_state::shielded::SHIELDED_FEE as u64;
+        let need = amount.saturating_add(fee);
+        let (mut merges, mut shield_waits, mut shielded) = (0usize, 0u32, false);
+        loop {
+            let live = w_pay::live_v7_epoch(c, &read_node);
+            let Some(coins) = w_pay::coins(c, seed, &read_node) else {
+                return fail("could not read your coins from the network — nothing was sent; try again in a minute".into());
+            };
+            let vals: Vec<(u32, Vec<u64>)> = coins.iter().map(|(e, ns)| (*e, ns.iter().map(|n| n.value).collect())).collect();
+            let pick = |epoch: u32, picks: &[usize]| -> Vec<OwnedNoteV7> {
+                coins
+                    .iter()
+                    .find(|(e, _)| *e == epoch)
+                    .map(|(_, ns)| picks.iter().map(|&i| ns[i].clone()).collect())
+                    .unwrap_or_default()
+            };
+            match w_pay::plan(&vals, need, fee) {
+                Plan::Pay { epoch, picks } => {
+                    let inputs = pick(epoch, &picks);
+                    let sum: u128 = inputs.iter().map(|n| n.value as u128).sum();
+                    let change = sum.saturating_sub(need as u128) as u64;
+                    let k = inputs.len();
+                    update("proving", format!("Building the private proof (spending {k} coin{})…", if k == 1 { "" } else { "s" }), &|_: &mut Job| {});
+                    let outs = [
+                        (amount, pk7, pk_enc.to_string(), memo.to_string()),
+                        (change, account.owner_pk(), account.pk_enc_hex(), String::new()),
+                    ];
+                    let built = match w_pay::build(c, &read_node, &account, epoch, Some(epoch) != live, &inputs, fee, outs) {
+                        Ok(b) => b,
+                        Err(e) => return fail(format!("{e} — nothing was sent")),
+                    };
+                    let txid = match w_pay::submit(c, &crate::top_core::money_submit_url(), &built) {
+                        Submitted::Queued { txid } => txid,
+                        Submitted::Refused(e) => return fail(format!("the network refused the payment: {e} — nothing was sent")),
+                        Submitted::Unknown(e) => {
+                            update("settling", format!("{e}; watching whether it landed…"), &|_: &mut Job| {});
+                            String::new()
+                        }
+                    };
+                    let t = txid.clone();
+                    update("settling", "Sent — waiting for the block that carries it…".into(), &|j: &mut Job| j.txid = t.clone());
+                    match w_pay::wait_spent(c, &read_node, &txid, &built.scoped_nf, Duration::from_secs(150)) {
+                        Some(true) => update("paid", String::new(), &|j: &mut Job| {
+                            j.txid = t.clone();
+                            j.attempts = 1 + merges as u32;
+                            j.mark_final();
+                        }),
+                        Some(false) => update("unconfirmed", String::new(), &|j: &mut Job| {
+                            j.error = Some(
+                                "the payment was sent but has not appeared in a block within 2½ minutes. Do NOT send it \
+                                 again — check your balance first."
+                                    .into(),
+                            )
+                        }),
+                        None => update("unconfirmed", String::new(), &|j: &mut Job| {
+                            j.error = Some(
+                                "the payment was sent, but the network's spent list could not be read to confirm it. Do \
+                                 NOT send it again — check your balance first."
+                                    .into(),
+                            )
+                        }),
+                    }
+                    return;
+                }
+                Plan::Merge { epoch, picks } => {
+                    if merges >= w_pay::MAX_MERGES {
+                        return fail(format!(
+                            "stopped after {merges} combine steps — nothing was paid yet; your coins are now fewer and \
+                             bigger, press SEND again"
+                        ));
+                    }
+                    merges += 1;
+                    let inputs = pick(epoch, &picks);
+                    let sum: u128 = inputs.iter().map(|n| n.value as u128).sum();
+                    if sum <= fee as u128 {
+                        return fail("these coins are smaller than the network fee together — nothing was sent".into());
+                    }
+                    let merged = (sum - fee as u128) as u64;
+                    let left = vals.iter().find(|(e, _)| *e == epoch).map(|(_, v)| v.len()).unwrap_or(0);
+                    update(
+                        "combining",
+                        format!(
+                            "Preparing your coins: combining {} into one (step {merges}; {left} coins in this pool) — a few \
+                             seconds per step…",
+                            inputs.len()
+                        ),
+                        &|_: &mut Job| {},
+                    );
+                    let (me_pk, me_enc) = (account.owner_pk(), account.pk_enc_hex());
+                    let outs = [(merged, me_pk, me_enc.clone(), String::new()), (0, me_pk, me_enc, String::new())];
+                    let built = match w_pay::build(c, &read_node, &account, epoch, Some(epoch) != live, &inputs, fee, outs) {
+                        Ok(b) => b,
+                        Err(e) => return fail(format!("{e} (while combining coins) — nothing was paid")),
+                    };
+                    let txid = match w_pay::submit(c, &crate::top_core::money_submit_url(), &built) {
+                        Submitted::Queued { txid } => txid,
+                        Submitted::Refused(e) => return fail(format!("the network refused a combine step: {e} — nothing was paid")),
+                        Submitted::Unknown(_) => String::new(),
+                    };
+                    if w_pay::wait_spent(c, &read_node, &txid, &built.scoped_nf, Duration::from_secs(90)) != Some(true) {
+                        return fail(
+                            "a combine step did not land within 90 seconds — nothing was paid; press SEND again in a minute".into(),
+                        );
+                    }
+                }
+                Plan::Short { best, total } => {
+                    // A wallet whose money is still public (just mined): move ONE covering coin in first, once.
+                    let public = transparent_balance(seed_addr).unwrap_or(0);
+                    if !shielded {
+                        if let Some(denom) = smallest_denomination_at_least(need as u128) {
+                            if public >= denom {
+                                update(
+                                    "preparing",
+                                    format!("Moving {} SIGIL of your public balance into your private balance first…", w_pay::sigil(denom)),
+                                    &|_: &mut Job| {},
+                                );
+                                let req = serde_json::json!({ "amount": denom.to_string() }).to_string();
+                                let (_, body) = crate::mine_local_api::handle("/api/v1/mine-shield", &req);
+                                let ok = serde_json::from_str::<serde_json::Value>(&body)
+                                    .ok()
+                                    .and_then(|v| v.get("ok").and_then(|x| x.as_bool()))
+                                    == Some(true);
+                                if !ok {
+                                    return fail(format!(
+                                        "could not move your public balance into your private balance — nothing was sent ({body})"
+                                    ));
+                                }
+                                shielded = true;
+                                continue;
+                            }
+                        }
+                    }
+                    if shielded && shield_waits < 25 {
+                        shield_waits += 1;
+                        update("preparing", "Waiting for your new private coin to land…".into(), &|_: &mut Job| {});
+                        std::thread::sleep(Duration::from_secs(3));
+                        continue;
+                    }
+                    return fail(format!(
+                        "this payment needs {} SIGIL (amount + 0.00001 fee) from ONE pool generation. The most one payment \
+                         can send right now is {} SIGIL; your private coins total {} SIGIL (coins in different pool \
+                         generations cannot be spent together) and your public balance is {} SIGIL. Nothing was sent.",
+                        w_pay::sigil(need as u128),
+                        w_pay::sigil(best),
+                        w_pay::sigil(total),
+                        w_pay::sigil(public)
+                    ));
+                }
+            }
+        }
+    }
+
     fn status(body: &str) -> (&'static str, String) {
         let req: StatusReq = match serde_json::from_str(body) {
             Ok(r) => r,
@@ -1976,6 +2210,12 @@ pub mod pay {
             Ok(k) => k,
             Err(e) => return failed("recipient", e),
         };
+
+        // 2026-12-01 (wholeBalance): on a v7 chain pay from the WHOLE private balance — every coin this seed owns,
+        // combined when needed (see `crate::w_pay`). The page's own coin list (`notes`) is no longer the source.
+        if let Some(reply) = whole_balance_start(&seed_addr, &to, amount, &req.memo, &pk_shield, &pk_encrypt) {
+            return reply;
+        }
 
         let fee = sigil_state::shielded::SHIELDED_FEE;
         let need = amount.saturating_add(fee);

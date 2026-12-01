@@ -32,7 +32,7 @@ use std::time::{Duration, Instant};
 use sigil_shield::note_cipher::{enc_identity_from_seed, may_be_ours, NoteCiphertext, TagView};
 use sigil_shield::note_v1::to_wire;
 use sigil_shield::wallet::{NoteStore, ShieldedAccount};
-use sigil_shield::wallet_v7::{scoped_nullifier_v7, AccountV7, NoteStoreV7};
+use sigil_shield::wallet_v7::{scoped_nullifier_v7, AccountV7, NoteStoreV7, OwnedNoteV7};
 
 use crate::shield_setup::ShieldedSnapshot;
 
@@ -150,6 +150,9 @@ struct Generation {
     last_leaf: Option<[u8; 32]>,
     /// sigil-g3: a 256-bit (v7) generation — its own opener and spent-key family.
     v7: bool,
+    /// 2026-12-01 ([W] pays from the whole private balance, `w_pay`): the opening (value + blinding, absolute
+    /// position) of every v7 note located here, so a payment can prove a spend of it. Memory only, like the rest.
+    open7: BTreeMap<u64, OwnedNoteV7>,
 }
 
 #[derive(Debug)]
@@ -230,6 +233,33 @@ impl ShieldedScanner {
         })
     }
 
+    /// 2026-12-01 ([W] pays from the whole private balance, `w_pay`): every unspent v7 note this seed can open,
+    /// per generation — `(epoch, notes)` with absolute positions and the openings a proof needs. Call right after a
+    /// successful [`Self::cycle`]: that cycle read every generation to its end and refreshed the spent set whenever
+    /// the chain's count moved. Zero-value notes (empty change) are left out: spending one only costs a fee.
+    pub(crate) fn spendable_v7(&self) -> Vec<(u32, Vec<OwnedNoteV7>)> {
+        let mut out = Vec::new();
+        for (e, g) in self.gens.iter().enumerate() {
+            if !g.v7 {
+                continue;
+            }
+            let notes: Vec<OwnedNoteV7> = g
+                .open7
+                .values()
+                .filter(|n| n.value > 0)
+                .filter(|n| {
+                    n.position.is_some_and(|p| {
+                        !self.spent.contains(&scoped_nullifier_v7(e as u32, self.account7.nullifier_at(p).to_wire()))
+                    })
+                })
+                .cloned()
+                .collect();
+            if !notes.is_empty() {
+                out.push((e as u32, notes));
+            }
+        }
+        out
+    }
     fn cycle_inner(&mut self, get: &mut Getter<'_>) -> Option<ShieldedSnapshot> {
         let a = json(&get(&format!("{}/v1/shielded/anchor", self.base))?)?;
         if a.get("ok").and_then(|v| v.as_bool()) == Some(false) {
@@ -491,10 +521,12 @@ impl ShieldedScanner {
             self.gens[e as usize].v7 = true;
         }
         let id = enc_identity_from_seed(&self.seed);
+        let mut opened7: Vec<OwnedNoteV7> = Vec::new();
         let found: Vec<(Option<u64>, u64)> = if self.gens[e as usize].v7 {
             let mut store = NoteStoreV7::new();
             store.scan_ciphertexts(&self.account7.enc_identity(), &cts);
             store.scan_owned(&self.account7, &leaves);
+            opened7 = store.notes.iter().filter(|n| n.position.is_some()).cloned().collect();
             store.notes.iter().map(|n| (n.position, n.value)).collect()
         } else {
             let mut store = NoteStore::new();
@@ -509,6 +541,13 @@ impl ShieldedScanner {
                     g.notes.insert(from + p, value);
                 }
                 None => self.unlocated += 1,
+            }
+        }
+        // 2026-12-01: keep what a proof needs to spend each located v7 note (positions made absolute, like `notes`).
+        for mut n in opened7 {
+            if let Some(p) = n.position {
+                n.position = Some(from + p);
+                g.open7.insert(from + p, n);
             }
         }
         Some((from, total, leaves.len() as u64, leaves.last().copied()))
@@ -759,6 +798,16 @@ mod tests {
         assert_eq!(snap.balance, 70);
         assert_eq!(snap.v7_balance, 70);
         assert_eq!(s.unlocated, 0);
+        // 2026-12-01: what [W]'s payment may spend — only the unspent note, with an opening that rebuilds the very
+        // commitment at its position (a proof of anything else fails), and nothing of Bob's.
+        let sp = s.spendable_v7();
+        assert_eq!(sp.len(), 1, "one v7 generation holds spendable coins");
+        assert_eq!((sp[0].0, sp[0].1.len()), (1, 1));
+        let n = &sp[0].1[0];
+        assert_eq!(n.value, 70);
+        let pos = n.position.expect("located") as usize;
+        let rebuilt = AccountV7::from_seed(alice.seed).note_with_blinding(n.blinding, n.value).unwrap().commitment().to_wire();
+        assert_eq!(rebuilt, node.gens[1].0[pos], "the kept opening is the coin on chain");
         assert!(snap.view_tags, "envelopes fetched by view tag");
         // second cycle: nothing new, nothing re-read
         let before = node.reads(1).len();

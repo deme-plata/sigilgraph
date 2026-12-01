@@ -3829,6 +3829,7 @@ window.sigilPostProof = sigilPostProof;
                   my.value.toString(), myb, my.position,
                   JSON.stringify(leaves), capacity, mePkS, mePkE, merged.toString(), ''));
           }catch(e){ privMsg('✗ could not build the combine: '+(e&&e.message||e), '#ff8a8a'); return; }
+          window.__sigilLedgerIntent={amount:FEE.toString(), peer:'', label:'Combine coins (to yourself)', cat:'shield'};   // ledgerIntent-20261201
           var mr=await sigilPostProof('/v1/shielded_send',
             {anchor:mreq.anchor, nullifier:mreq.nullifier, extra_nullifiers:mreq.extra_nullifiers||[], cm_outs:mreq.cm_outs, fee:mreq.fee, proof:mreq.proof, note_ciphertexts:mreq.note_ciphertexts});
           var mj=null; try{ mj=await mr.json(); }catch(_){}
@@ -3931,6 +3932,7 @@ window.sigilPostProof = sigilPostProof;
       }catch(e){ try{ console.warn('change not sealed to self:', e&&e.message||e); }catch(_){} }
 
       privMsg('Submitting…', '#6df3ff');
+      window.__sigilLedgerIntent={amount:amountRaw.toString(), peer:String((recipient&&recipient.wallet)||''), label:(window.__xcBridgeMemo?'Bridge → Polygon':'Private send')};   // ledgerIntent-20261201
       var sr=await sigilPostProof('/v1/shielded_send', {
           anchor:req.anchor, nullifier:req.nullifier, extra_nullifiers:req.extra_nullifiers||[], cm_outs:req.cm_outs,
           fee:req.fee, proof:req.proof, note_ciphertexts:req.note_ciphertexts
@@ -9162,7 +9164,7 @@ window.copyReceive=copyReceive; window.copyMineCmd=copyMineCmd; window.sigilLogo
     if(method === 'POST'){
       for(var i=0;i<HOOKS.length;i++){
         if(HOOKS[i].re.test(url)){
-          (function(h){
+          (function(h, it){   // ledgerIntent-20261201: it = what this wallet says it is paying (private bodies carry no amount)
             p.then(function(res){
               if(!res || !res.ok) return;
               var c; try{ c = res.clone(); }catch(e){ return; }
@@ -9170,17 +9172,18 @@ window.copyReceive=copyReceive; window.copyMineCmd=copyMineCmd; window.sigilLogo
                 if(!j || j.ok === false) return;
                 var body = {};
                 try{ body = JSON.parse((init && init.body) || '{}') || {}; }catch(e){}
+                if(it && window.__sigilLedgerIntent===it) window.__sigilLedgerIntent=null;   // ledgerIntent-20261201
                 add({
-                  cat: h.cat, dir: h.dir, src: 'signed', label: h.label,
-                  amount: String(body.amount != null ? body.amount
+                  cat: (it&&it.cat)||h.cat, dir: h.dir, src: 'signed', label: (it&&it.label)||h.label,
+                  amount: it ? String(it.amount) : String(body.amount != null ? body.amount
                           : (body.amount_in != null ? body.amount_in : (j.amount != null ? j.amount : '0'))),
-                  peer: body.to || body.recipient || body.pool || body.dir || '',
+                  peer: (it&&it.peer) || body.to || body.recipient || body.pool || body.dir || '',
                   txid: j.txid || j.tx_hash || j.hash || '',
                   status: j.txid ? 'pending' : 'submitted'
                 });
               }).catch(function(){});
             }).catch(function(){});
-          })(HOOKS[i]);
+          })(HOOKS[i], /shielded_send/.test(url) ? (window.__sigilLedgerIntent||null) : null);
           break;
         }
       }

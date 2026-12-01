@@ -54,7 +54,8 @@ pub(crate) fn bar(frac: f64, width: usize, color: &str) -> String {
 }
 
 // ── mainnet launch countdown ────────────────────────────────────────────────
-/// SIGIL Graph mainnet launch, as a UTC instant.
+/// SIGIL Graph launch, as a UTC instant. Since 2026-12-01 (Viktor) every visible word says this is the
+/// OPEN TEST CHAIN launch (decided 11-26), not mainnet; the constant names are historical.
 ///
 /// **2026-12-18 13:00 CET == 2026-12-18 12:00 UTC.** The single source of truth
 /// is `TARGET_MS` in `sigilgraph-org-site/assets/countdown.js`

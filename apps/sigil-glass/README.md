@@ -13,6 +13,7 @@ sigil-glass                         open the window; it finds a node by itself
 sigil-glass --endpoint URL          ask this node
 sigil-glass --witness URL           cross-check against this second node
 sigil-glass --page N                start on page N (1 Overview … 6 Wallet)
+sigil-glass --size WxH              open at this window size, e.g. --size 1280x800
 sigil-glass --install-shortcut      add SIGIL Glass to the desktop / app menu
 sigil-glass --shot FILE [--wait S]  render one picture of the window and exit
 ```
@@ -30,8 +31,9 @@ the signed manifest names it (`glass-linux-x64`, `glass-windows-x64`) with its B
 and the bytes are checked against that before they are written. A fetched copy is not
 updated afterwards; delete it and press `X` to get the current one.
 
-Keys in the window: `1`–`6` pages, `M` hide addresses (for sharing your screen),
-`Ctrl+K` go anywhere or do anything by typing a few letters.
+Keys in the window: `1`–`6` (or `←`/`→`) pages, `M` hide addresses (for sharing your
+screen), `?` the full list of keys and clicks, `Ctrl+K` go anywhere or do anything by
+typing a few letters.
 
 ## What it shows that is worth knowing
 

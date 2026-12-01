@@ -369,6 +369,8 @@ pub fn weave(blocks: &[api::Block], cols: usize) -> Vec<Cell> {
 pub enum Verdict {
     /// No second node to ask.
     Alone,
+    /// The second node cannot be reached, so nothing is cross-checking the first right now.
+    Unreachable(String),
     /// Not comparable yet (no answer from one side, or their heights are far apart).
     Waiting(String),
     /// Same commitment to the order of blocks; `exact` when the very same height was

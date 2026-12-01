@@ -647,12 +647,13 @@ fn round(node: &Client, second: Option<&Client>, mem: &mut Memory, started: Inst
                     mem.witness.theirs(&c);
                     mem.witness.verdict()
                 }
-                Err(e) => Verdict::Waiting(format!("{} does not answer: {e}", other.host())),
+                Err(e) => Verdict::Unreachable(format!("{} does not answer: {e}", other.host())),
             }
         }
     };
     (f.witness, f.witness_title, f.witness_detail) = match &verdict {
         Verdict::Alone => (0, "One node".to_string(), "Only one node is being asked, so there is nothing to compare it with. Name a second node under Wallet → Which nodes to ask.".to_string()),
+        Verdict::Unreachable(why) => (1, "No answer".to_string(), format!("{why} — so nothing is cross-checking what the first node says right now.")),
         Verdict::Waiting(why) => (1, "Comparing…".to_string(), format!("Not comparable yet: {why}.")),
         Verdict::Agree { height, exact } => (
             2,

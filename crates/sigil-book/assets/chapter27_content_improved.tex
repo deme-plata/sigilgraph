@@ -1,0 +1,174 @@
+\hypertarget{chapter-27-the-balance-that-never-fell}{%
+\section{Chapter 27: The Balance That Never Fell}\label{chapter-27-the-balance-that-never-fell}}
+
+\begin{quote}
+\itshape ``Every payment has two hands. One that gives, and one that takes away. Count the second hand.''\\
+\normalfont\hfill---Note pinned above Sable's desk in Gdańsk
+\end{quote}
+
+\hypertarget{chapter-27-scene-1-three-photographs}{%
+\subsection{Scene 1: Three Photographs of the Vault}\label{chapter-27-scene-1-three-photographs}}
+
+The Harbour ledger had joined the forest in spring, a merchants' chain out of the old shipyards, and for months it had
+been the quietest tree in it. It answered when asked. Its tip verified. Its blocks carried the double signature, the old
+curve and the new lattice, and Sable's own chain checked them every hour and found nothing to say.
+
+That was what bothered her.
+
+She had three snapshots of the Harbour's books on the desk, pulled from three backups its operators had kept without
+quite knowing why: one from early June, one from the middle of July, one from the end of September. Not the blocks, which
+anyone could read, but the vault itself: every account and what it held, frozen at a moment, the way a photograph
+freezes a room.
+
+She added them up. Seven hundred and sixty-five thousand in June. Three point nine five million in July. Five point eight
+million by September. The Harbour's own schedule, the one written into its genesis and published on every quay, had
+released barely two million in all that time.
+
+Money did not appear from nowhere. That was the first thing every chain promised, and the one thing nobody checked by
+hand any more, because the blocks were signed and the signatures were good.
+
+Sable did something unfashionable. She stopped adding and started subtracting. She took the July photograph and the
+September one and, for every one of the six thousand four hundred and fifty-one accounts, asked a single question:
+\emph{did this balance go down?}
+
+In a living economy, hundreds of balances fall every day. People pay rent. They buy bread. They send money to their
+mothers.
+
+Between July and September, in seventy-seven days, exactly one balance on the Harbour ledger had fallen. By one coin.
+
+She sat back. Outside, a crane turned slowly against the grey, carrying nothing.
+
+\hypertarget{chapter-27-scene-2-the-guard}{%
+\subsection{Scene 2: The Guard}\label{chapter-27-scene-2-the-guard}}
+
+Matthias Kroll had built the Harbour's storage layer, and he received her in an office full of model ships, each one
+behind glass, each one labelled with the year it had sunk.
+
+``We had a bad winter,'' he said, before she had asked anything. ``Replicas coming back from outages with old books.
+Stale balances, overwriting good ones. A merchant would wake up poorer because some machine in a basement remembered
+last Tuesday. So I added a guard.'' He said it the way other men mention a dog they are proud of. ``The store will never
+write a lower balance than the one already on disk. Stale data can only ever be \emph{less}. The guard makes it
+harmless.''
+
+``And a payment?'' Sable said.
+
+Kroll blinked.
+
+``A payment is a lower balance,'' she said. ``Every time. On the side that pays. Your guard looked at every debit the
+Harbour ever tried to write, saw a smaller number than the one on disk, and politely declined.'' She laid the two
+photographs side by side on the glass of the nearest model, a schooner lost in 1923. ``The receivers were credited.
+Credits are larger numbers, so your guard let them through. The payers kept everything. For seventy-seven days your
+books wrote down who got paid, and never once wrote down who paid.''
+
+``The blocks are signed,'' Kroll said. ``The roots are signed. We would have seen a forgery.''
+
+``There was no forgery. The roots are honest.'' That was the part that would keep her awake. ``The headers commit to the
+vault exactly as it stands. Two of my photographs hash to the roots in your own blocks, byte for byte. Your chain signed
+the inflation faithfully, every ten seconds, with two kinds of signature. Provenance proves \emph{what} was written. It
+has no opinion on whether it should have been.''
+
+He looked at the schooner for a long time.
+
+``It was a safety rule,'' he said at last.
+
+``It was,'' Sable agreed. ``That is how the best doors are built. Nobody argues with a lock.''
+
+\hypertarget{chapter-27-scene-3-the-old-key}{%
+\subsection{Scene 3: The Old Key}\label{chapter-27-scene-3-the-old-key}}
+
+Elena came on the night ferry from Karlskrona with nothing but a coat and the habit of reading a story backwards.
+
+Sable showed her the cluster: eight accounts that had held nothing in June and millions by September, trading among
+themselves in a single frantic week at the end of June, passing coins back and forth like card sharps warming their
+hands. Many of them had sent out far more than they had ever received. In an honest ledger that is impossible. In this
+one it was merely Tuesday.
+
+``And this one,'' Sable said, and opened the founder's account.
+
+It was one of the Harbour's oldest keys. In June it had sent one million four hundred and fifty thousand coins to a
+single address, in twenty-five payments over thirteen days. On the first day of June it had held six thousand three
+hundred and forty-six. By the middle of July it held twenty-seven thousand.
+
+Elena did not look at the totals. She looked at the line between them.
+
+``It never had them,'' she said. ``And it never lost them. Its balance went \emph{up} while the money left the door.''
+She tapped the screen where the story stopped matching the evidence. ``That is not a payment. That is a printing press
+with a sender field.''
+
+``Whose hand was on the key?''
+
+``That,'' Elena said, ``is the one question this ledger cannot answer, and it will be the first one everybody asks.'' A
+signature proves which key. It does not prove whose fingers, or what they believed, or whether the key had already
+walked out of the house in somebody else's pocket. ``We know when. We know how. We do not know who. Do not let anyone
+make you say the third thing because they are tired of the first two.''
+
+There had been a cleanup, in July. Sable had found the script. It had clawed back the obvious theft, billions of
+phantom coins in two wallets, and it had been written carefully, with every safeguard a careful person adds. One of them
+was a floor: it would not touch any account holding less than a million, so that no honest merchant could ever be
+caught in the net by a typo.
+
+Every account in the cluster held a little less than a million.
+
+``A floor is a door, too,'' Elena said quietly. ``Someone stood on the other side of it and counted.''
+
+\hypertarget{chapter-27-scene-4-the-hold}{%
+\subsection{Scene 4: The Hold}\label{chapter-27-scene-4-the-hold}}
+
+The fix was small, the way fixes are when the bug is a sentence. Twenty places in the Harbour's code wrote debits
+through Kroll's guard; twenty places now wrote them as what they were. Sable replayed the whole autumn against the two
+photographs that matched the chain's signatures and watched her replay land on the same roots, block after block, until
+the September vault rose out of the July one with nothing missing and nothing added that the blocks did not explain.
+
+The eight accounts were another matter.
+
+``Freeze them,'' said the Harbour's council, in the tone of people who would like the matter to be over by lunch.
+
+Sable put them on hold instead, and wrote the word carefully in the notice: \emph{hold}. Not seized. Not cleared. Not
+judged. The coins stayed exactly where they were; they simply could not move until the books were read aloud in public,
+every height and every coin, and the owners, whoever they were, had the chance to say where their money came from.
+
+``A hold is not a verdict,'' she told the council, and they wrote it down because she made them.
+
+That night Elena found her on the quay, watching the Harbour's tip tick forward on her phone.
+
+``You did it right,'' Elena said.
+
+``I did it with one hand.'' Sable did not look up. ``One node holds the list. One operator signs the restart. The whole
+forest exists so that no single hand can decide what is true, and tonight a single hand decided who may spend.'' She
+turned the phone over and back. ``It was the right list. That is not the point.''
+
+Elena said nothing, which was how she agreed with things.
+
+At four minutes past two, someone on the Harbour paid a baker in Sopot eleven coins for the morning's bread. Sable watched
+the payer's balance on the replay and saw it go down: eleven coins, in the same block, on the same disk, under the same
+signature as the credit on the other side.
+
+For the first time in seventy-seven days, a balance on the Harbour ledger fell.
+
+She had never been so glad to see money leave.
+
+\hypertarget{chapter-27-notes}{%
+\subsection{Chapter Notes}\label{chapter-27-notes}}
+
+\begin{itemize}
+\tightlist
+\item
+  \textbf{Conservation is checked by subtraction.} A ledger can sign every block honestly and still inflate, if a debit
+  silently fails to land while the matching credit succeeds. Adding totals shows that something is wrong; counting the
+  balances that \emph{fell} shows how. A healthy economy is full of falling balances.
+\item
+  \textbf{The guard that became a mint.} A rule to protect against stale data (``never write a lower balance'') is
+  indistinguishable from a rule that refuses every payment's debit. The backdoor in respectable clothes, again: nobody
+  argues with a lock.
+\item
+  \textbf{Verifiable starting points.} A snapshot whose hash equals a root the chain itself signed is a state anyone can
+  start a replay from, without trusting the operator who kept it. Two photographs were enough to prove when the coins
+  appeared.
+\item
+  \textbf{Who, not what.} The master seam returns in its plainest form: a signature names the key that sent the
+  payment, never the hand that held it, nor what it believed.
+\item
+  \textbf{The seam.} A hold is the right tool and the wrong shape: one node, one list, one operator. The forest was built
+  so that no single hand decides what is true; the Harbour's honesty now rests on a hand. How a network freezes without a
+  freezer is the next chapter's problem.
+\end{itemize}

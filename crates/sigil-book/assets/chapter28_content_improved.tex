@@ -1,0 +1,217 @@
+\hypertarget{chapter-28-the-lock-with-a-clock}{%
+\section{Chapter 28: The Lock With a Clock}\label{chapter-28-the-lock-with-a-clock}}
+
+\begin{quote}
+\itshape ``A lock that never opens is a wall. Put the hinge in before the door.''\\
+\normalfont\hfill---Wren, to a class in the Tallinn tram depot
+\end{quote}
+
+\hypertarget{chapter-28-scene-1-the-queue}{%
+\subsection{Scene 1: The Queue}\label{chapter-28-scene-1-the-queue}}
+
+The hold lived in one line of one file on one machine in Gdańsk.
+
+Sable had written it herself: eight addresses, separated by commas, read once when her node started and never again
+until it restarted. Every block the Harbour made passed through that line on its way out. Nowhere else in the forest
+did it exist. If her disk failed, the eight accounts would wake up free. If she typed a ninth address and pressed
+enter, a ninth stranger would wake up unable to buy bread.
+
+Nine days after the notice went up, the council forwarded the first request.
+
+It was polite. A merchant's former partner had left with a share of the business, and the merchant would be grateful
+if, since the list already existed, one more name could go on it until the lawyers were done. The second came the same
+afternoon: a shipping agent who had read about the eight in a newspaper and had his own suspicions about a competitor.
+The third arrived on paper, with a ministry's stamp, asking that an address belonging to a journalist be held
+``pending enquiries''.
+
+By the end of the week there were forty-one.
+
+None of them were absurd. That was the frightening part. Every one came with a reason a tired person could accept, and
+every one was addressed, in the end, to Sable, because everybody in the Harbour now knew where the list was kept.
+
+She had not built a freezer. She had built a door with her own name on it, and the whole town had found the handle.
+
+She did not answer the forty-one. She wrote one sentence to the council instead, and copied it to the quay where the
+notices were posted: \emph{I will not add a name, and I will not keep the eight one day longer than the rule I am about
+to write allows.}
+
+Then she went looking for the rule.
+
+\hypertarget{chapter-28-scene-2-halvard}{%
+\subsection{Scene 2: Halvard}\label{chapter-28-scene-2-halvard}}
+
+Ilse Marten came to Gdańsk in a hired car and a grey coat that had cost more than the car. She ran the forest desk at
+Halvard Custody, which kept other people's money in seven countries and had never lost any of it. She had read Sable's
+analysis twice, she said, and the second time with a pencil.
+
+``You found it by subtraction,'' she said. ``Nobody does that any more. It was beautiful work.''
+
+She meant it, which made it harder.
+
+Her offer took twenty minutes and fitted on one page. A Forest Hold Registry: seven reputable custodians, Halvard among
+them, signing every hold together. Audited, insured, answerable to regulators in all seven places. One list, published
+nightly, that every chain in the forest could import with a single line of configuration. ``You did the hardest thing
+alone,'' Marten said. ``No one should have to do it alone again.''
+
+Sable asked three questions.
+
+``Who can add a name?''
+
+``The committee, on a credible request.''
+
+``What does a request have to prove?''
+
+``Credibility is a judgment.'' Marten smiled, not unkindly. ``That is what we are paid for.''
+
+``And what ends a hold?''
+
+``We do. When we are satisfied.''
+
+Sable looked at the page for a long moment.
+
+``Then it isn't a hold,'' she said. ``It's a sentence with no last page. Seven hands instead of one, and every one of
+them can say \emph{forever}.''
+
+``Somebody must be able to say \emph{stop},'' Marten said. ``You did. You were right to.''
+
+``Yes. And nobody must be able to say \emph{forever}. Including me.''
+
+Marten left her card on the table when she went. It was heavy and plain, the name pressed into it rather than printed,
+the kind of card that opens doors simply by being placed on the right desk. Sable turned it over and thought of another
+object, much lighter, on a cord.
+
+She caught the night ferry north.
+
+\hypertarget{chapter-28-scene-3-the-hinge}{%
+\subsection{Scene 3: The Hinge}\label{chapter-28-scene-3-the-hinge}}
+
+The tram depot in Tallinn was as cold as Elena had always described it. Wren was older now and walked with a stick she
+pretended was an affectation. Elena was already there, sitting on an upturned crate with two laptops open, as if she
+had known which ferry Sable would take. She probably had.
+
+They built it on the scarred table where Wren had once laid down a key that opened nothing.
+
+Sable wrote the rules on the back of Marten's card, because it was the only paper she had, and because it amused her.
+
+\emph{One. A hold is not a file.} It rides in the block itself, committed in the header beside the balances. Every
+follower enforces the same list, or refuses the block. ``If it lives on one disk,'' Sable said, ``it is one hand.''
+
+\emph{Two. Witnesses, not owners.} A hold needs five signatures out of seven, from chains in the forest that sit in
+different countries, no country twice. Nobody's ministry is a majority.
+
+\emph{Three. Evidence a machine can repeat.} Every hold must carry a replay: a starting state whose root the chain
+itself once signed, and the blocks from there to the moment the named coins appeared without a debit. Any node can run
+it. Any node that gets a different answer rejects the hold. ``No letters,'' Wren said. ``No stamps. If a node cannot
+recompute it, it is not evidence. It is an opinion with a letterhead.''
+
+\emph{Four. A clock.} Every hold carries an end height. Ninety days, then it lapses on its own unless a fresh quorum
+signs a fresh replay. Silence releases. Nobody has to remember to let go.
+
+\emph{Five. Hold, nothing more.} The rule could stop coins moving. It had no instruction to move them, burn them, or
+give them to anyone. Sable left that instruction out on purpose, and checked twice that it was out.
+
+``What you cannot write,'' Wren said, ``nobody can make you write. Kroll's lock was a rule nobody argued with. Make
+this one a rule nobody \emph{can} extend.''
+
+Then Elena did what she had come for. She attacked it.
+
+They ran a throwaway pair of nodes on the depot's old power, a rehearsal chain that would be deleted by morning, and
+Elena tried to put a ninth name on it. First the ministry's way: a scanned court letter, beautifully forged, and a
+replay that ended somewhere near the journalist's account but not at it. The followers ran the replay, got a different
+answer, and refused. The letter was never read; the rule had no slot for it.
+
+Then the quiet way. She knew two of the witnesses, and asked them, as a favour between old friends, to sign. They did,
+because she had asked them to. Two of seven. The hold sat unsigned and harmless until the rehearsal clock ran past it.
+
+Then the patient way. She waited for the eight accounts' ninety days to run out on the rehearsal chain and tried to
+renew them with the old evidence and the same two friends. At the end height, to the block, the eight were free.
+
+Elena closed both laptops.
+
+``It refused me three times,'' she said. ``I have never liked a machine more.''
+
+Wren took the key on its cord out of her coat, as she had in Elena's classroom years before, and put it down beside
+the card.
+
+``It opens nothing,'' she said.
+
+``This one locks something,'' Sable said. ``That's why it needs a clock.''
+
+\hypertarget{chapter-28-scene-4-the-clock}{%
+\subsection{Scene 4: The Clock}\label{chapter-28-scene-4-the-clock}}
+
+They published the activation height thirty days ahead, so every follower in the forest had time to upgrade before the
+leader did, and nobody's first sight of the rule was a block they could not read.
+
+On the night, seven witnesses on five chains signed the hold on the eight, with the September replay attached. The end
+height was seven hundred and seventy-seven thousand six hundred blocks away: ninety days at one block every ten seconds.
+It went into the header at the gate height, and every follower in the forest checked the replay and agreed.
+
+Then Sable did the thing she had been waiting nine days to do. She opened the file on her node, deleted the line with
+the eight addresses, and restarted.
+
+Nothing happened.
+
+The eight stayed held. Not because of her disk, which no longer knew their names, but because a hundred machines she
+did not own were refusing to carry their coins anywhere. She tried, out of habit, to send one of them a single coin to
+see what the Harbour said. The Harbour said no, quoting the header.
+
+It was the best thing her node had ever failed to do.
+
+Two days later the ministry's request came back, this time as a properly formatted draft hold with a stamp scanned into
+its memo. It carried no replay, because there was nothing to replay: the journalist had been paid for articles, in
+public, by people who were debited every time. The followers had nothing to check, so they checked nothing, and the
+draft sat in the open where anyone could read it until it expired. The one witness chain in that ministry's country
+published a short note explaining why it had not signed. That was all. It did not need to be more.
+
+Halvard sent congratulations, and asked whether it might stand as one of the seven. Sable wrote back that anyone could
+stand as a witness, and that no witness could add a name alone. She did not hear from Ilse Marten again.
+
+Elena read the replay one last time before she left for the ferry. She always read things once more after everyone
+else had stopped.
+
+``Here,'' she said.
+
+Three of the eight accounts had not been as still as they looked. In August, weeks before anyone had counted anything,
+they had sent a slice of their coins into the Harbour's private pool, where payments are sealed and owners do not have
+names. Three hundred thousand, as near as the pool's public total could say. The hold could see the accounts. It could
+not see what had left them.
+
+``A freeze reaches the money you can see,'' Elena said.
+
+``The pool protects the baker,'' Sable said. ``And the journalist. It has to.''
+
+``It does. And this.''
+
+Sable looked at the pool's total, which the Harbour committed in every header and which nobody could lie about, and at
+the owners, which nobody could see. Two true things, side by side, and no rule yet that touched both.
+
+On her screen, beside the replay, the hold's clock counted down, a few blocks at a time. Seven hundred and seventy-seven
+thousand, five hundred and something.
+
+For the first time in her life she had built a lock, and it was already, very slowly, opening.
+
+\hypertarget{chapter-28-notes}{%
+\subsection{Chapter Notes}\label{chapter-28-notes}}
+
+\begin{itemize}
+\tightlist
+\item
+  \textbf{A hold as consensus, not configuration.} A list on one node, read at restart, is one hand however honest the
+  hand. The chapter's design moves the hold into the block header, where every follower enforces the same list or
+  refuses the block; the proof that the hand is gone is that deleting the operator's copy changes nothing.
+\item
+  \textbf{The respectable backdoor.} Halvard's registry is a trusted list in good clothes: judgment instead of
+  evidence, and no end condition. Seven hands that can each say \emph{forever} are not safer than one.
+\item
+  \textbf{Evidence a machine can repeat.} A hold must carry a replay from a state whose root the chain itself signed.
+  Letters, stamps and reputations are not inputs. What a node cannot recompute, it ignores.
+\item
+  \textbf{The hinge first.} Every hold expires at a published height unless renewed with fresh evidence and a fresh
+  quorum, and the rule can only hold coins, never move or burn them. Tested like an attacker on a throwaway chain,
+  switched on at a height announced in advance, followers before the leader.
+\item
+  \textbf{The seam.} A freeze only reaches visible money. The private pool that protects the baker and the journalist
+  also shelters what left the eight accounts before anyone counted. The pool's total is public; its owners are not.
+  How do you hold what you are not allowed to see? That is the next chapter's problem.
+\end{itemize}

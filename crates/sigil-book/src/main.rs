@@ -67,6 +67,7 @@ const CHAPTERS: &[(&str, &str)] = &[
     (include_str!("../assets/chapter25_content_improved.tex"), "25: The Light in the Pocket"),
     (include_str!("../assets/chapter26_content_improved.tex"), "26: The First Block of the Rest"),
     (include_str!("../assets/chapter27_content_improved.tex"), "27: The Balance That Never Fell"),
+    (include_str!("../assets/chapter28_content_improved.tex"), "28: The Lock With a Clock"),
 ];
 
 /// The Part One → Part Two bridge: two years pass between Istanbul and
@@ -249,7 +250,7 @@ fn build_document() -> Document {
 
     \vfill
 
-    {\large\color{neonpink} Chapters 1--27\par}
+    {\large\color{neonpink} Chapters 1--28\par}
     {\large Expert-Improved Edition --- the Sigil Cycle\par}
 
     \vfill
@@ -341,7 +342,7 @@ const FRONTMATTER_DA: &str = r#"\begin{titlepage}
     \vspace{0.8em}
     {\normalsize\itshape Oversat fra engelsk. Originaltitel: \emph{Shadows in the Chain}.\par}
     \vspace{0.3em}
-    {\small Hele romanen, kapitel 1--27, på engelsk:\\
+    {\small Hele romanen, kapitel 1--28, på engelsk:\\
     \url{https://sigilgraph.org/downloads/shadows-in-the-chain.pdf}\par}
 
     \vfill

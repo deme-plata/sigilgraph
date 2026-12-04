@@ -1524,7 +1524,7 @@ pub fn commit_state_transition_with_master_schedule(
                 //    Verified here, in the chokepoint, so no caller can skip it. The anchor's
                 //    GENERATION selects the verifier family (v1: MiMC v4/v5/v6, where the
                 //    nullifier count then selects the circuit; v7: Rescue spend_full_v7).
-                state.shielded.verify_spend_against_anchor(&anchor, &nfs, fee, &cm_outs, &proof)
+                state.shielded.verify_spend_against_anchor(expected_height, &anchor, &nfs, fee, &cm_outs, &proof)
                     .map_err(|e| CommitError::ShieldedProofRejected { reason: e.to_string() })?;
                 // 4. Only now mutate. ALL-OR-NOTHING: every tag was proven distinct and
                 //    fresh above, and `spend_nullifier_in_epoch` fails only on a duplicate
@@ -1579,7 +1579,7 @@ pub fn commit_state_transition_with_master_schedule(
                 // owns; `unlock_value`'s overdraw check alone would only cap the theft at
                 // the pool's balance, not prevent it.
                 state.shielded
-                    .verify_spend_against_anchor(&anchor, std::slice::from_ref(&nullifier), amount, &cm_outs, &proof)
+                    .verify_spend_against_anchor(expected_height, &anchor, std::slice::from_ref(&nullifier), amount, &cm_outs, &proof)
                     .map_err(|e| CommitError::ShieldedProofRejected { reason: e.to_string() })?;
                 state.shielded.unlock_value_in(generation, amount)?;
                 state.shielded.spend_nullifier_in_epoch(spend_epoch, nullifier)?;

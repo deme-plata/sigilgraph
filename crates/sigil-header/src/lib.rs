@@ -646,6 +646,48 @@ pub fn override_v7_pool_activation_for_simulation(height: u64) {
 pub fn v7_pool_active(height: u64) -> bool {
     height >= v7_pool_activation_height()
 }
+
+/// V7 PROOF OPTIONS PIN (2026-12-04): from this height a v7 spend proof (1-input, 2-input and
+/// wide merge) is accepted only if it was made with exactly `sigil_shield::spend_full_v7::
+/// v7_options()` — the one parameter set every wallet produces. Below it the verifiers keep
+/// today's rule (a minimum conjectured-security level). `u64::MAX` on EVERY network = dormant:
+/// merging this changes nothing any node accepts. Scheduling it is the operator's call, as a
+/// real future height, follower-first, after every prover in use is confirmed to make exactly
+/// those options. A producer cannot be rolled back out of its own blocks: move it BEFORE the
+/// tip reaches it, never after.
+pub const V7_PROOF_OPTIONS_PINNED_HEIGHT: u64 = u64::MAX;
+thread_local! {
+    static V7_PROOF_OPTIONS_PINNED_OVERRIDE: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
+}
+/// The live pin height: [`V7_PROOF_OPTIONS_PINNED_HEIGHT`] unless a simulation lowered it on
+/// this thread via [`override_v7_proof_options_pinned_for_simulation`].
+pub fn v7_proof_options_pinned_height() -> u64 {
+    let o = V7_PROOF_OPTIONS_PINNED_OVERRIDE.with(|c| c.get());
+    if o == u64::MAX { V7_PROOF_OPTIONS_PINNED_HEIGHT } else { o }
+}
+/// SIMULATION ONLY (chronos, integration tests): lower the pin so a chain or a test crosses it.
+/// Thread-local; never called by `sigil-node start`. `u64::MAX` restores the compiled-in height.
+#[doc(hidden)]
+pub fn override_v7_proof_options_pinned_for_simulation(height: u64) {
+    V7_PROOF_OPTIONS_PINNED_OVERRIDE.with(|c| c.set(height));
+}
+/// Must a v7 proof in a block at `height` carry exactly the pinned option set?
+pub fn v7_proof_options_pinned(height: u64) -> bool {
+    v7_proof_options_pinned_with(height, v7_proof_options_pinned_height())
+}
+/// Pure form of [`v7_proof_options_pinned`] (testable without the global). `u64::MAX` is
+/// "never", even for a block at height `u64::MAX`.
+pub fn v7_proof_options_pinned_with(height: u64, activation: u64) -> bool {
+    activation != u64::MAX && height >= activation
+}
+/// Is the pin scheduled at all on this binary (or this simulation thread)? The API door, which
+/// does not know which block a submitted payment will land in, applies the pinned rule from
+/// the moment a height is scheduled: an honest wallet already produces exactly that set, and a
+/// payment the door admits must still be acceptable at the pin. Consensus uses
+/// [`v7_proof_options_pinned`] with the block's own height.
+pub fn v7_proof_options_pin_scheduled() -> bool {
+    v7_proof_options_pinned_height() != u64::MAX
+}
 /// The gate rule as one pure function: present ⇔ required. Used by `precheck` and by
 /// the follower's root check, so the two can never drift.
 pub fn check_shielded_pool_root_gate(height: u64, present: bool, activation: u64) -> Result<(), HeaderError> {
@@ -1118,6 +1160,33 @@ mod tests {
         } else {
             assert_eq!(POW_VERIFY_ACTIVATION_HEIGHT, u64::MAX, "every chain but r3 keeps PoW verification dormant");
         }
+    }
+
+    #[test]
+    fn v7_proof_options_pin_is_dormant_on_every_network() {
+        assert_eq!(V7_PROOF_OPTIONS_PINNED_HEIGHT, u64::MAX, "the pin is scheduled by the operator, never by a merge");
+        assert!(!v7_proof_options_pinned(0));
+        assert!(!v7_proof_options_pinned(u64::MAX - 1));
+        assert!(!v7_proof_options_pinned_with(u64::MAX, u64::MAX), "u64::MAX means never, even at height u64::MAX");
+        assert!(!v7_proof_options_pin_scheduled());
+        // Scheduled at 100: 99 keeps today's rule, 100 and above are pinned.
+        assert!(!v7_proof_options_pinned_with(99, 100));
+        assert!(v7_proof_options_pinned_with(100, 100));
+        assert!(v7_proof_options_pinned_with(5_000_000, 100));
+    }
+
+    #[test]
+    fn v7_proof_options_pin_override_is_thread_local_and_restorable() {
+        assert_eq!(v7_proof_options_pinned_height(), V7_PROOF_OPTIONS_PINNED_HEIGHT);
+        override_v7_proof_options_pinned_for_simulation(100);
+        assert!(v7_proof_options_pin_scheduled());
+        assert!(!v7_proof_options_pinned(99));
+        assert!(v7_proof_options_pinned(100));
+        let other = std::thread::spawn(|| (v7_proof_options_pinned(100), v7_proof_options_pin_scheduled())).join().unwrap();
+        assert_eq!(other, (false, false), "another thread never sees this thread's simulation");
+        override_v7_proof_options_pinned_for_simulation(u64::MAX);
+        assert_eq!(v7_proof_options_pinned_height(), V7_PROOF_OPTIONS_PINNED_HEIGHT);
+        assert!(!v7_proof_options_pin_scheduled());
     }
 
     #[test]

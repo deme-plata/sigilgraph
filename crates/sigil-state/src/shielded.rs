@@ -773,8 +773,14 @@ impl ShieldedPool {
     /// Settlement verification routed by the GENERATION of the anchor (2026-10-12): a v1
     /// anchor goes to the v4/v5/v6 chokepoint exactly as before, a v7 anchor to
     /// `spend_full_v7`. `public_value` is the fee of a send or the amount of a withdrawal.
+    ///
+    /// `height` is the block being applied (2026-12-04): from
+    /// `sigil_header::V7_PROOF_OPTIONS_PINNED_HEIGHT` a v7 proof must carry exactly
+    /// `v7_options()`; below it (and everywhere today — the pin is dormant) the rule is the one
+    /// every node has always applied.
     pub fn verify_spend_against_anchor(
         &self,
+        height: u64,
         anchor: &[u8; 32],
         nullifiers: &[[u8; 32]],
         public_value: u128,
@@ -782,7 +788,7 @@ impl ShieldedPool {
         proof: &[u8],
     ) -> Result<(), ShieldedError> {
         let generation = self.generation_of_anchor(anchor).ok_or(ShieldedError::UnknownAnchor)?;
-        sigil_shield::note_v7::verify_spend_wire_dual(generation, anchor, nullifiers, public_value, cm_outs, proof)
+        sigil_shield::note_v7::verify_spend_wire_dual_with(v7_proof_rule_at(height), generation, anchor, nullifiers, public_value, cm_outs, proof)
             .map_err(|e| ShieldedError::ProofRejected(e.to_string()))
     }
 
@@ -1512,6 +1518,17 @@ impl ShieldedPool {
     }
 }
 
+/// The v7 proof-parameter rule for a block at `height` (2026-12-04): the pinned option set from
+/// `sigil_header::v7_proof_options_pinned(height)`, today's minimum-security rule below it.
+/// Dormant everywhere until the operator schedules `V7_PROOF_OPTIONS_PINNED_HEIGHT`.
+pub fn v7_proof_rule_at(height: u64) -> sigil_shield::spend_full_v7::V7ProofRule {
+    if sigil_header::v7_proof_options_pinned(height) {
+        sigil_shield::spend_full_v7::V7ProofRule::PinnedOptions
+    } else {
+        sigil_shield::spend_full_v7::V7ProofRule::MinConjecturedSecurity
+    }
+}
+
 /// Verify a shielded-spend STARK against its public inputs.
 ///
 /// The chokepoint calls this and refuses the mutation on any error. It is a thin bridge
@@ -2211,12 +2228,12 @@ pub(crate) mod v7_tests {
         let nf1 = to_wire(compress2(sk, e(v1_pos as u64)));
         let cms1 = [to_wire(compress2(compress2(e(100_000), e(777)), pk)), to_wire(compress2(compress2(e(0), e(888)), pk))];
 
-        p.verify_spend_against_anchor(&root7, &[nf7], SHIELDED_FEE, &cms7, &proof7).expect("v7 spend against the v7 root");
-        p.verify_spend_against_anchor(&v1_root, &[nf1], SHIELDED_FEE, &cms1, &proof1).expect("v1 spend against the v1 root, after activation");
-        assert!(p.verify_spend_against_anchor(&v1_root, &[nf7], SHIELDED_FEE, &cms7, &proof7).is_err());
-        assert!(p.verify_spend_against_anchor(&root7, &[nf1], SHIELDED_FEE, &cms1, &proof1).is_err());
+        p.verify_spend_against_anchor(1, &root7, &[nf7], SHIELDED_FEE, &cms7, &proof7).expect("v7 spend against the v7 root");
+        p.verify_spend_against_anchor(1, &v1_root, &[nf1], SHIELDED_FEE, &cms1, &proof1).expect("v1 spend against the v1 root, after activation");
+        assert!(p.verify_spend_against_anchor(1, &v1_root, &[nf7], SHIELDED_FEE, &cms7, &proof7).is_err());
+        assert!(p.verify_spend_against_anchor(1, &root7, &[nf1], SHIELDED_FEE, &cms1, &proof1).is_err());
         assert!(matches!(
-            p.verify_spend_against_anchor(&[0xEE; 32], &[nf7], SHIELDED_FEE, &cms7, b"junk"),
+            p.verify_spend_against_anchor(1, &[0xEE; 32], &[nf7], SHIELDED_FEE, &cms7, b"junk"),
             Err(ShieldedError::UnknownAnchor)
         ));
         // and the v1 spend's outputs still have a tree to land in
@@ -2339,6 +2356,75 @@ mod g3_tests {
             Err(ShieldedError::UntaggedEnvelope)
         ));
         assert_eq!(p.append_note_with_delivery(v7_cm(6), Some(tagged_envelope())).unwrap(), 0);
+    }
+
+    /// 2026-12-04: the v7 proof-options pin, through the consensus chokepoint
+    /// `verify_spend_against_anchor`. Dormant (the compiled-in height) = today's rule at every
+    /// height. Scheduled (here at 100, on this thread only): below the height nothing changes;
+    /// from it a proof made with any other option set is refused and an honest one still passes.
+    #[test]
+    #[cfg_attr(debug_assertions, ignore)]
+    fn v7_proof_options_pin_applies_from_its_height_only() {
+        use sigil_shield::note_v7::{padding_leaf, PoolTreeV7};
+        use sigil_shield::spend_full_v7::{build_spend_full_v7_trace_seeded, v7_options, OutputV7, SpendFullV7Prover};
+        use sigil_shield::zk_mask::HidingProver;
+        use winterfell::math::fields::f64::BaseElement;
+        use winterfell::{FieldExtension, ProofOptions};
+        let e = BaseElement::new;
+
+        let mut p = ShieldedPool::new();
+        p.activate_v7_only();
+        let filler = NoteV7::new(1_009, [9, 2, 3, 4], [5, 6, 7, 9]).unwrap();
+        let note = NoteV7::new(5_000_000, [11, 22, 33, 44], [55, 66, 77, 88]).unwrap();
+        p.append_note_with_delivery(filler.commitment().to_wire(), Some(tagged_envelope())).unwrap();
+        let pos = p.append_note_with_delivery(note.commitment().to_wire(), Some(tagged_envelope())).unwrap() as usize;
+        p.refresh_anchor();
+        let root7 = p.current_root_v7().unwrap();
+
+        let mut leaves = vec![padding_leaf(); POOL_CAPACITY];
+        leaves[0] = filler.commitment();
+        leaves[pos] = note.commitment();
+        let tree = PoolTreeV7::new(leaves).unwrap();
+        assert_eq!(tree.root().to_wire(), root7, "node tree and prover tree agree");
+        let path = tree.path(pos).unwrap();
+        let bob = NoteV7::new(0, [0; 4], [0xB0B; 4]).unwrap().owner_pk();
+        let outs = [
+            OutputV7::new(3_000_000, [1, 2, 3, 4], bob),
+            OutputV7::new(5_000_000 - 3_000_000 - SHIELDED_FEE as u64, [5, 6, 7, 8], note.owner_pk()),
+        ];
+        let prove = |o: ProofOptions| {
+            let t = build_spend_full_v7_trace_seeded(&note, &path, e(SHIELDED_FEE as u64), &outs, &o, [9u8; 32]);
+            SpendFullV7Prover::new(o).prove_hiding(t).unwrap().to_bytes()
+        };
+        let honest = prove(v7_options());
+        let other = prove(ProofOptions::new(30, 8, 1, FieldExtension::Quadratic, 8, 31));
+        let nf = note.nullifier(pos as u64).to_wire();
+        let cms = [outs[0].commitment().to_wire(), outs[1].commitment().to_wire()];
+        let at = |h: u64, proof: &[u8]| p.verify_spend_against_anchor(h, &root7, &[nf], SHIELDED_FEE, &cms, proof);
+
+        // Dormant: byte-for-byte today's behaviour at every height.
+        assert_eq!(sigil_header::V7_PROOF_OPTIONS_PINNED_HEIGHT, u64::MAX);
+        at(1, &honest).expect("honest proof, pin dormant");
+        at(1, &other).expect("today's rule accepts any option set rated at or above the floor");
+        at(u64::MAX - 1, &other).expect("dormant means never");
+
+        // Scheduled at 100 on this thread.
+        sigil_header::override_v7_proof_options_pinned_for_simulation(100);
+        let other_below = at(99, &other);
+        let other_from = at(100, &other);
+        let honest_below = at(99, &honest);
+        let honest_from = at(100, &honest);
+        let honest_later = at(5_000_000, &honest);
+        sigil_header::override_v7_proof_options_pinned_for_simulation(u64::MAX);
+
+        other_below.expect("below the pin height the rule is unchanged");
+        assert!(
+            matches!(&other_from, Err(ShieldedError::ProofRejected(r)) if r.contains("UnacceptableProofOptions")),
+            "from the pin height only v7_options() passes: {other_from:?}"
+        );
+        honest_below.expect("honest proof below the pin");
+        honest_from.expect("honest proof at the pin");
+        honest_later.expect("honest proof after the pin");
     }
 }
 

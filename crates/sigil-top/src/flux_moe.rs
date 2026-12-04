@@ -458,7 +458,7 @@ pub(crate) fn parse_model_command(s: &str) -> Option<ModelCommand> {
             let l = w.to_ascii_lowercase();
             if l == "auto" || l == "automatic" {
                 Some(ModelCommand::Auto)
-            } else if l.contains(':') || l.parse::<usize>().is_ok() || mythos_alias(&l) {
+            } else if l.contains(':') || l.parse::<usize>().is_ok() || mythos_alias(&l) || crate::claude_ai::is_claude_model(&l) {
                 Some(ModelCommand::Choose(w.to_string()))
             } else {
                 None
@@ -547,7 +547,8 @@ pub(crate) fn explicit_model_choice() -> Option<(String, String)> {
 /// settled on, and only then the newest pull. This used to be `installed.first()` alone, so
 /// `SIGIL_AI_MODEL` was ignored whenever any other model was present, until someone pressed F5.
 pub(crate) fn model_on_open(current: Option<&str>, chosen: Option<&str>, installed: &[String]) -> Option<String> {
-    if let Some(c) = chosen.filter(|c| crate::ai_setup::have_model(installed, c)) {
+    // 10.8.4: a Claude model runs at Anthropic; nothing to install, so a saved choice of one always holds.
+    if let Some(c) = chosen.filter(|c| crate::ai_setup::have_model(installed, c) || crate::claude_ai::is_claude_model(c)) {
         return Some(c.to_string());
     }
     current.map(str::to_string).or_else(|| installed.first().cloned())

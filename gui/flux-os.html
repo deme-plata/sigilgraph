@@ -930,8 +930,73 @@ function renderAI(body){
     if(aiAbort){ queue.push(q); add('u faint',esc(q)+' <span class="faint">· queued</span>'); return; }
     add('u',esc(q)); await handle(q.toLowerCase(), q);
     while(queue.length && !aiAbort){ const n=queue.shift(); await handle(n.toLowerCase(), n); } }
+  // sigilBridge-20261204: opened from sigil-top ([W]), free-form questions go to sigil-top's own AI (the same engine and
+  // model as its AI tab, local or Claude), through SIGIL Veil and its tool rules, and the conversation shows in sigil-top's
+  // AI tab too. Elsewhere (sigilgraph.org) nothing changes: this page talks to your ollama as before.
+  let sgBridge=null;
+  async function sgBridgeOn(){
+    if(!/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) return false;
+    if(sgBridge && Date.now()-sgBridge.at<30000) return !!sgBridge.model;
+    try{ const r=await fetch('/api/v1/ai/status',{cache:'no-store'}); if(!r.ok){ sgBridge={at:Date.now()}; return false; }
+      const j=await r.json(); sgBridge=Object.assign({at:Date.now()},j); return !!j.model; }catch(e){ return false; }
+  }
+  function sgLabel(){ if(!sgBridge||!sgBridge.model) return ''; if(sgBridge.provider!=='claude') return esc(sgBridge.model)+' (on this computer)';
+    return esc(sgBridge.model)+(sgBridge.claude_key_saved?' (Claude, with your key)':' (Claude, no key yet)'); }
+  function sgPaint(){ if(!sgBridge||!sgBridge.model) return;
+    stat.innerHTML='🧠 sigil-top · <b>'+sgLabel()+'</b> · this conversation also shows in sigil-top\'s AI tab'
+      +(sgBridge.provider!=='claude'||sgBridge.claude_key_saved?'':' · type <b>claude key</b> to paste your Anthropic key'); }
+  setTimeout(()=>{ sgBridgeOn().then(ok=>{ if(ok) sgPaint(); }); }, 1200);
+  function sgKeyCard(){
+    const c=addCard('<b>🔑 Claude · Anthropic API key</b><div class="faint" style="margin:6px 0">Paste the key from Claude Console → API keys. '
+      +'sigil-top saves it owner-only on this computer. It is never shown again and never kept in this browser.</div>'
+      +'<input type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" data-k style="width:100%;box-sizing:border-box;padding:6px 8px">'
+      +'<div style="margin-top:8px;display:flex;gap:8px"><button class="btn" data-a=save>Save</button><button class="btn ghost" data-a=no>Cancel</button></div>'
+      +'<div class="faint" data-m style="margin-top:6px"></div>');
+    const k=c.querySelector('[data-k]'), m=c.querySelector('[data-m]');
+    c.querySelector('[data-a=no]').onclick=()=>c.remove();
+    c.querySelector('[data-a=save]').onclick=async()=>{
+      const v=k.value.trim(); if(!/^sk-ant-\S{17,}$/.test(v)){ m.textContent='An Anthropic key starts with sk-ant-'; return; }
+      m.textContent='saving it in sigil-top and checking it with Anthropic…';
+      try{ const r=await fetch('/api/v1/ai/claude-key',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:v})});
+        const j=await r.json(); k.value='';
+        if(!j.ok){ m.textContent='⚠ '+(j.error||'not saved'); return; }
+        sgBridge=null; await sgBridgeOn(); sgPaint();
+        c.innerHTML='<b>🔑 Key saved ('+esc(j.key)+')</b><div class="faint">'+(j.accepted?'Anthropic accepted it. In sigil-top\'s AI tab type <b>model claude</b> to use Claude Opus 5.5.':'⚠ '+esc(j.warning||'not checked'))+'</div>';
+      }catch(e){ m.textContent='⚠ '+esc(e.message||String(e)); }
+    };
+    k.focus();
+  }
+  async function sgBridgeChat(raw){
+    sgPaint();
+    const bubble=add('a','<span class="faint">· sigil-top · '+sgLabel()+' is thinking ·</span>');
+    aiAbort=new AbortController(); busy(true);
+    const t0=performance.now(); let text='', fin=null;
+    const hist=aiHistory.slice(0,-1).slice(-16).map(m=>[m.role,String(m.content||'')]);
+    try{
+      const r=await fetch('/api/v1/ai/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:raw,history:hist}),signal:aiAbort.signal});
+      if(!r.ok){ let e=''; try{ e=(await r.json()).error||''; }catch(_){} throw new Error(e||('HTTP '+r.status)); }
+      const rd=r.body.getReader(), dec=new TextDecoder(); let buf='';
+      for(;;){ const x=await rd.read(); if(x.done) break; buf+=dec.decode(x.value,{stream:true});
+        let nl; while((nl=buf.indexOf('\n'))>=0){ const line=buf.slice(0,nl).trim(); buf=buf.slice(nl+1); if(!line) continue;
+          let ev; try{ ev=JSON.parse(line); }catch(_){ continue; }
+          if(ev.t==='token'){ text+=ev.v; bubble.innerHTML=aiMd(stripThink(text)); follow(false); }
+          else if(ev.t==='tool'){ const n=document.createElement('div'); n.className='msg tool'; n.textContent=ev.v; msgs.insertBefore(n,bubble); }
+          else if(ev.t==='whole'){ text+=(text?'\n\n':'')+ev.v; bubble.innerHTML=aiMd(stripThink(text)); }
+          else if(ev.t==='confirm'){ text+=(text?'\n\n':'')+'⚠ '+ev.v; bubble.innerHTML=aiMd(stripThink(text)); }
+          else if(ev.t==='done'){ fin=ev; } } }
+      const final=stripThink(text)||'(no text — ask again)';
+      bubble.innerHTML=aiMd(final)+'<div class="stats">sigil-top · '+sgLabel()+(fin&&fin.tokens?' · '+fin.tokens+' tok':'')+' · '
+        +((performance.now()-t0)/1000).toFixed(1)+' s · also in sigil-top\'s AI tab</div>';
+      aiHistory.push({role:'assistant',content:final}); aiKeep();
+    }catch(err){
+      if(err&&err.name==='AbortError'){ bubble.innerHTML=aiMd(stripThink(text))+'<div class="stats">■ stopped</div>'; if(text){ aiHistory.push({role:'assistant',content:stripThink(text)}); aiKeep(); } }
+      else bubble.innerHTML='⚠ sigil-top\'s AI: '+esc(err&&err.message||String(err));
+    }finally{ aiAbort=null; busy(false); follow(false); }
+  }
   async function chat(raw){
+    if(/^\/?claude\s+(key|login|paste)$/i.test(String(raw).trim()) && await sgBridgeOn()){ sgKeyCard(); return; }   // sigilBridge-20261204
     aiHistory.push({role:'user',content:raw}); aiKeep();
+    if(await sgBridgeOn()) return sgBridgeChat(raw);   // sigilBridge-20261204: sigil-top's AI, shown in its AI tab too
     const msgsOut=[{role:'system',content:AI_SYS+(walletAddr()?(' The user is logged in; their own wallet is '+walletAddr()+'. Use it for "my balance" and as the sender, and never ask them for it.'):'')}].concat(aiHistory.slice(-16));
     const bubble=add('a','<span class="faint">· '+esc(ollamaModel)+' is thinking ·</span>');
     aiAbort=new AbortController(); busy(true);
@@ -1008,7 +1073,7 @@ function renderAI(body){
         c.querySelector('[data-a=open]').onclick=()=>openNationRemembrance(); return;
       }
       think.remove();
-      if(ollamaModel && ollamaModels.length){ await chat(raw); return; }
+      if((ollamaModel && ollamaModels.length) || await sgBridgeOn()){ await chat(raw); return; }   // sigilBridge-20261204
       add('a',"I can run <b>balance, supply, height, pools, mining, nation, send</b> now. For free-form chat, connect a model — tap <b>how to enable chat</b> above.");
     }catch(e){ think.remove(); add('a','⚠️ '+esc(e&&e.message||e)); }
   }

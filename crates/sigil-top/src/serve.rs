@@ -220,7 +220,7 @@ fn host_is_loopback(req: &str) -> bool {
 /// The script that makes the [W] page's OWN signing calls carry the key. It touches only loopback URLs
 /// on the signing paths (and use-wallet); every other request goes out exactly as before.
 const SIGNER_SCRIPT_HEAD: &str = r#"<script>/* sigil-top 10.8.3: this page's own signing calls carry the local session key */(function(){var K=""#;
-const SIGNER_SCRIPT_TAIL: &str = r#"",P=/\/api\/v1\/(mine-sign|mine-shield|mine-send-private|pay(\/status)?|use-wallet)$/,L=/^(127\.0\.0\.1|localhost|\[::1\])$/,F=window.fetch;window.fetch=function(u,o){try{var s=typeof u==="string"?u:(u&&u.url)||"",x=new URL(s,location.href);if(L.test(x.hostname)&&P.test(x.pathname)){o=Object.assign({},o||{});var h=new Headers(o.headers||(typeof u!=="string"&&u.headers)||undefined);h.set("X-Sigil-Signer",K);o.headers=h;}}catch(e){}return F.call(this,u,o);};})();</script>"#;
+const SIGNER_SCRIPT_TAIL: &str = r#"",P=/\/api\/v1\/(mine-sign|mine-shield|mine-send-private|pay(\/status)?|use-wallet|ai\/(chat|status|claude-key))$/,L=/^(127\.0\.0\.1|localhost|\[::1\])$/,F=window.fetch;window.fetch=function(u,o){try{var s=typeof u==="string"?u:(u&&u.url)||"",x=new URL(s,location.href);if(L.test(x.hostname)&&P.test(x.pathname)){o=Object.assign({},o||{});var h=new Headers(o.headers||(typeof u!=="string"&&u.headers)||undefined);h.set("X-Sigil-Signer",K);o.headers=h;}}catch(e){}return F.call(this,u,o);};})();</script>"#;
 
 /// Put the key script right after `<head …>` so it runs before any script of the page. It also names this computer's
 /// own wallets (`window.__SIGIL_OWN_WALLETS`, public addresses only) so the page can tell "your wallet" from a public
@@ -240,7 +240,8 @@ fn inject_signer_key(body: Vec<u8>, key: &str, own: &[String]) -> Vec<u8> {
 
 /// The wallet pages that may carry the key (the ones `embedded_surface` builds from gui/).
 fn is_wallet_page(safe: &str) -> bool {
-    names(safe, "sigil-wallet-tron.html") || names(safe, "sigil-wallet-tron-embedded.html")
+    // 10.8.4: SIGIL OS (the wallet's Nation › SIGIL OS frame) talks to sigil-top's AI, so it carries the key too
+    names(safe, "sigil-wallet-tron.html") || names(safe, "sigil-wallet-tron-embedded.html") || names(safe, "flux-os.html")
 }
 
 /// Largest request body the local server accepts. A private send is ~210 KB as JSON and
@@ -494,6 +495,29 @@ fn handle_conn(stream: &mut std::net::TcpStream, dir: &PathBuf, local_api: Optio
     // proxied bare /v1/* at all before this line, so that path would 404 right here
     // regardless of what sigil-api registers. This is the actual fix: forward /v1/*
     // through the exact same LOCAL-FIRST → proxy_api path /api/* already gets.
+    // 10.8.4: sigil-top's AI for the SIGIL OS console (ai_bridge.rs): chat, status, and saving a pasted Claude key.
+    // Loopback + this process's session key only, so only sigil-top's own pages can use it (and spend AI credits).
+    if path.starts_with("/api/v1/ai/") {
+        let bare = path.split('?').next().unwrap_or(path);
+        let reply = |stream: &mut std::net::TcpStream, code: &str, body: &str| {
+            let _ = stream.write_all(format!("HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes());
+            let _ = stream.flush();
+        };
+        if refuse_local_signing(&req).is_some() || !carries_signer_key(&req) {
+            reply(stream, "403 Forbidden", "{\"ok\":false,\"error\":\"no local wallet key: open SIGIL OS from sigil-top ([W])\"}");
+            return;
+        }
+        match (method.as_str(), bare) {
+            ("POST", "/api/v1/ai/chat") => crate::ai_bridge::serve_chat(stream, &req_body_bytes),
+            ("GET", "/api/v1/ai/status") => reply(stream, "200 OK", &crate::ai_bridge::status_json()),
+            ("POST", "/api/v1/ai/claude-key") => {
+                let (code, body) = crate::ai_bridge::claude_key_json(&req_body_bytes);
+                reply(stream, if code == 200 { "200 OK" } else if code == 400 { "400 Bad Request" } else { "500 Internal Server Error" }, &body);
+            }
+            _ => reply(stream, "404 Not Found", "{\"ok\":false,\"error\":\"no such AI route\"}"),
+        }
+        return;
+    }
     if path.starts_with("/api/") || path.starts_with("/v1/") {
         // 10.8.3: GET /api/v1/use-wallet CHANGES this computer's mining address, so it needs the same key as a
         // signing call; mine-wallet/use-wallet name your wallet, so they no longer answer every website (`*`).

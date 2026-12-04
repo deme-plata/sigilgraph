@@ -153,6 +153,10 @@ pub(crate) struct App {
     pub(crate) payout_ui: Option<crate::payout::PayoutUi>,
     /// [E] the miner-name box, while it is open (it takes every key).
     pub(crate) rig_ui: Option<crate::rig_name::RigNameUi>,
+    /// 10.8.4: the masked Anthropic key box, while it is open (it takes every key).
+    pub(crate) claude_key_ui: Option<crate::claude_ai::KeyUi>,
+    /// 10.8.4: the AI-tab message a web-console answer is streaming into.
+    pub(crate) web_ai_idx: Option<usize>,
     /// The wallet the RUNNING miner credits — what the Mining tab shows, so the screen can never name a wallet
     /// other than the one being mined to.
     pub(crate) mine_active_wallet: Option<String>,
@@ -255,6 +259,8 @@ impl App {
               last_swarm_load: instant_ago(10),
               payout_ui: None,
               rig_ui: None,
+              claude_key_ui: None,
+              web_ai_idx: None,
               mine_active_wallet: None,
         }
     }

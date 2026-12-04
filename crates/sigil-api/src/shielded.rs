@@ -1214,7 +1214,15 @@ impl ShieldedBridge {
         // v7 (2026-10-12): the ANCHOR's generation, read from the settled pool, selects the
         // verifier family — never the proof's shape. Unknown anchor ⇒ v1, as before.
         let generation = self.generation_for(anchor);
-        sigil_shield::note_v7::verify_spend_wire_dual(generation, anchor, nfs, public_value, cm_outs, proof)
+        // 2026-12-04: the v7 proof-options pin. The door does not know which block a payment
+        // will land in, so it applies the pinned rule as soon as a height is SCHEDULED (dormant
+        // today = today's rule); consensus applies it by the block's own height.
+        let rule = if sigil_header::v7_proof_options_pin_scheduled() {
+            sigil_shield::spend_full_v7::V7ProofRule::PinnedOptions
+        } else {
+            sigil_shield::spend_full_v7::V7ProofRule::MinConjecturedSecurity
+        };
+        sigil_shield::note_v7::verify_spend_wire_dual_with(rule, generation, anchor, nfs, public_value, cm_outs, proof)
             .map_err(|e| ShieldedSubmitError::ProofRejected(e.to_string()))
     }
 
@@ -1708,6 +1716,56 @@ mod tests {
         assert!(matches!(b.submit_shielded_send(&anchor, &nf, &[], &cms, fee, proof.clone(), &g3_envelopes(2)), Err(ShieldedSubmitError::ProofRejected(_))));
         b.set_pool_view(FixedView(Some(PoolGeneration::V7), true));
         b.submit_shielded_send(&anchor, &nf, &[], &cms, fee, proof, &g3_envelopes(2)).expect("a v7 spend passes the door when its anchor is v7");
+    }
+
+    /// 2026-12-04, the v7 proof-options pin at the door: dormant = today's rule (any option set
+    /// at or above the floor is admitted); once a pin height is scheduled the door admits only
+    /// `v7_options()` proofs, because it cannot know which block the payment lands in.
+    #[test]
+    #[cfg_attr(debug_assertions, ignore)]
+    fn door_applies_the_v7_options_pin_once_it_is_scheduled() {
+        use sigil_shield::note_v7::{padding_leaf, NoteV7, PoolGeneration, PoolTreeV7};
+        use sigil_shield::spend_full_v7::{build_spend_full_v7_trace_seeded_u64, v7_options, OutputV7, SpendFullV7Prover, DEPTH};
+        use sigil_shield::zk_mask::HidingProver;
+        use winterfell::{FieldExtension, ProofOptions};
+        let fee = sigil_state::shielded::SHIELDED_FEE;
+        let note = NoteV7::new(5_000_000, [1, 2, 3, 4], [5, 6, 7, 8]).unwrap();
+        let bob = NoteV7::new(0, [0; 4], [9, 9, 9, 9]).unwrap().owner_pk();
+        let outs = [OutputV7::new(1_000_000, [11, 12, 13, 14], bob), OutputV7::new(5_000_000 - 1_000_000 - fee as u64, [21, 22, 23, 24], note.owner_pk())];
+        let pos = 77usize;
+        let mut leaves = vec![padding_leaf(); 1 << DEPTH];
+        leaves[pos] = note.commitment();
+        let tree = PoolTreeV7::new(leaves).unwrap();
+        let path = tree.path(pos).unwrap();
+        let prove = |o: ProofOptions| {
+            let t = build_spend_full_v7_trace_seeded_u64(&note, &path, fee as u64, &outs, &o, [3u8; 32]);
+            SpendFullV7Prover::new(o).prove_hiding(t).unwrap().to_bytes()
+        };
+        let honest = prove(v7_options());
+        let other = prove(ProofOptions::new(30, 8, 1, FieldExtension::Quadratic, 8, 31));
+        let anchor = hex::encode(tree.root().to_wire());
+        let nf = hex::encode(note.nullifier(pos as u64).to_wire());
+        let cms: Vec<String> = outs.iter().map(|o| hex::encode(o.commitment().to_wire())).collect();
+        let submit = |proof: &Vec<u8>| {
+            let b = ShieldedBridge::new();
+            b.set_pool_view(FixedView(Some(PoolGeneration::V7), true));
+            b.submit_shielded_send(&anchor, &nf, &[], &cms, fee, proof.clone(), &g3_envelopes(2))
+        };
+
+        assert!(!sigil_header::v7_proof_options_pin_scheduled(), "dormant on every network");
+        submit(&other).expect("dormant: today's door admits any option set at or above the floor");
+        submit(&honest).expect("dormant: honest proof");
+
+        sigil_header::override_v7_proof_options_pinned_for_simulation(1_000_000);
+        let other_scheduled = submit(&other);
+        let honest_scheduled = submit(&honest);
+        sigil_header::override_v7_proof_options_pinned_for_simulation(u64::MAX);
+
+        assert!(
+            matches!(&other_scheduled, Err(ShieldedSubmitError::ProofRejected(r)) if r.contains("UnacceptableProofOptions")),
+            "scheduled: only v7_options() passes the door: {other_scheduled:?}"
+        );
+        honest_scheduled.expect("scheduled: honest proof still passes the door");
     }
 
 

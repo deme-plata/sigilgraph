@@ -93,6 +93,34 @@ pub fn v7_options() -> ProofOptions {
     ProofOptions::new(84, 8, 16, FieldExtension::Quadratic, 8, 31)
 }
 
+/// [`v7_options`] over the CUBIC extension field (2026-12-04) — MEASUREMENT ONLY. No wallet
+/// produces it and the pinned rule ([`V7ProofRule::PinnedOptions`]) refuses it: adopting it
+/// would be a new proof format (every prover updated + its own height gate).
+pub fn v7_options_cubic() -> ProofOptions {
+    ProofOptions::new(84, 8, 16, FieldExtension::Cubic, 8, 31)
+}
+
+/// Which proof parameters the v7 verifiers accept (2026-12-04). The node picks the rule from
+/// the block height (`sigil_header::v7_proof_options_pinned`); nothing is read off the proof.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum V7ProofRule {
+    /// The rule every node has applied since v7 shipped: any options winterfell rates at or
+    /// above [`ACCEPT_BITS`] conjectured bits.
+    MinConjecturedSecurity,
+    /// Exactly [`v7_options`] — the one set every wallet produces — and nothing else.
+    PinnedOptions,
+}
+
+impl V7ProofRule {
+    /// The winterfell acceptance policy for this rule.
+    pub fn acceptable_options(self) -> winterfell::AcceptableOptions {
+        match self {
+            V7ProofRule::MinConjecturedSecurity => winterfell::AcceptableOptions::MinConjecturedSecurity(ACCEPT_BITS),
+            V7ProofRule::PinnedOptions => winterfell::AcceptableOptions::OptionSet(vec![v7_options()]),
+        }
+    }
+}
+
 /// Rescue state width.
 const STATE: usize = 12;
 /// Rows per permutation: 7 rounds + the input row.
@@ -810,7 +838,18 @@ pub enum V7VerifyError {
     Verifier(winterfell::VerifierError),
 }
 
+/// Verify under [`V7ProofRule::MinConjecturedSecurity`] (today's rule). Node paths choose the
+/// rule by height through [`verify_spend_full_v7_with`].
 pub fn verify_spend_full_v7(proof: winterfell::Proof, pub_inputs: SpendFullV7PublicInputs) -> Result<(), V7VerifyError> {
+    verify_spend_full_v7_with(proof, pub_inputs, V7ProofRule::MinConjecturedSecurity)
+}
+
+/// Verify a 1-input v7 spend under `rule`.
+pub fn verify_spend_full_v7_with(
+    proof: winterfell::Proof,
+    pub_inputs: SpendFullV7PublicInputs,
+    rule: V7ProofRule,
+) -> Result<(), V7VerifyError> {
     let ti = proof.trace_info();
     let got = ti.main_trace_width();
     if got != WIDTH {
@@ -823,8 +862,7 @@ pub fn verify_spend_full_v7(proof: winterfell::Proof, pub_inputs: SpendFullV7Pub
     if (pub_inputs.public_value.as_int() as u128) >= (1u128 << RANGE_BITS) {
         return Err(V7VerifyError::PublicValueOutOfRange);
     }
-    let min = winterfell::AcceptableOptions::MinConjecturedSecurity(ACCEPT_BITS);
-    winterfell::verify::<SpendFullV7Air, Blake3_256<BaseElement>, Coin>(proof, pub_inputs, &min)
+    winterfell::verify::<SpendFullV7Air, Blake3_256<BaseElement>, Coin>(proof, pub_inputs, &rule.acceptable_options())
         .map_err(V7VerifyError::Verifier)
 }
 

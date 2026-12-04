@@ -391,7 +391,50 @@ body.view-desktop .desktop{display:flex}
     if(n < 1){ sessionStorage.setItem('sigil-onboard-bounces', n+1); location.replace('enter-sigil.html'); }
   } else { sessionStorage.removeItem('sigil-onboard-bounces'); }
   const SHORT=ADDR?(ADDR.slice(0,8)+'…'+ADDR.slice(-6)):'';
-  window.ADDR=ADDR;          // expose for the v0.58 send modal (separate script scope)
+  window.ADDR=ADDR;
+  // 👁 READ-ONLY VIEW (watchMode-20261204, Viktor: "if other users see my login wallet link they too can open the wallet").
+  // A ?addr= link carries a PUBLIC address and no key: it is never a login. When the address on screen is not one this
+  // browser keeps a key for (localStorage) or, in sigil-top's own [W], one of this computer's wallets (sigil-top names them
+  // in window.__SIGIL_OWN_WALLETS), say so at the top, and let the money buttons explain instead of act.
+  (function(){
+    var own=[]; try{ var sa=localStorage.getItem('sigil-wallet-address'); if(sa) own.push(sa.toLowerCase()); }catch(_){}
+    if(Array.isArray(window.__SIGIL_OWN_WALLETS)) window.__SIGIL_OWN_WALLETS.forEach(function(a){ if(a) own.push(String(a).toLowerCase()); });
+    window.__sigilWatching = !!(_qaddr && ADDR && own.indexOf(ADDR)<0);
+    if(!window.__sigilWatching) return;
+    var short=ADDR.slice(0,8)+'…'+ADDR.slice(-6);
+    function note(){
+      var n=document.getElementById('sgWatchNote');
+      if(!n){ n=document.createElement('div'); n.id='sgWatchNote'; n.setAttribute('role','alert');
+        n.style.cssText='position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:2147483000;max-width:min(560px,92vw);padding:12px 16px;border-radius:12px;background:#1d1606;border:1px solid #f4b860;color:#fde7c0;font:14px/1.5 Sora,system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.5)';
+        document.body.appendChild(n); }
+      n.textContent='Read-only view of '+short+'. This page has no key for that address, so nothing can be sent, swapped or received here. Open your own wallet to do that.';
+      n.style.display='block'; clearTimeout(n._t); n._t=setTimeout(function(){ n.style.display='none'; }, 6500);
+    }
+    window.__sigilWatchNote=note;
+    function wrap(){
+      ['openSend','openSwap','openReceive','openBridge','doUnifiedSend','doPrivateSend','doShield','doSwap','doBridgeLock',
+       'usdsSend','abkSend','nationClaim','sendMax','bridgeUseMetaMask'].forEach(function(n){
+        if(typeof window[n]==='function' && !window[n].__watch){ var g=function(){ note(); return false; }; g.__watch=true; window[n]=g; }
+      });
+    }
+    function banner(){
+      if(document.getElementById('sgWatchBanner')) return;
+      var b=document.createElement('div'); b.id='sgWatchBanner'; b.setAttribute('role','status');
+      b.style.cssText='position:sticky;top:0;z-index:2147482000;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px 14px;padding:10px 14px;background:linear-gradient(90deg,#1d1606,#241a07);border-bottom:1px solid rgba(244,184,96,.45);color:#fde7c0;font:13.5px/1.5 Sora,system-ui,sans-serif;text-align:center';
+      var t=document.createElement('span');
+      t.innerHTML='<b style="color:#f4b860">👁 Read-only view</b> of a public address, <code style="font-family:JetBrains Mono,monospace;color:#f4b860">'+short+'</code>. '
+        +'Anyone with this link sees the same public numbers. It is not a login: nobody can spend from here, and private coins stay hidden.';
+      var a=document.createElement('a'); a.href=location.pathname; a.textContent='Open my own wallet';
+      a.style.cssText='color:#04120d;background:linear-gradient(135deg,#7de3c3,#10a37f);padding:5px 12px;border-radius:8px;text-decoration:none;font-weight:700;white-space:nowrap';
+      b.appendChild(t); b.appendChild(a);
+      document.body.insertBefore(b, document.body.firstChild);
+      try{ document.title='👁 '+document.title.replace(/^👁 /,''); }catch(_){}
+    }
+    function go(){ banner(); wrap(); }
+    if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', go); else go();
+    window.addEventListener('load', wrap);
+    setTimeout(wrap, 2500);   // functions some later scripts define
+  })();          // expose for the v0.58 send modal (separate script scope)
   // Same-origin /api — when served by the sigil-top node (http://localhost:9800),
   // the node proxies /api/v1/* to the SIGIL node (real balance, no CORS/mixed-content).
   // 2026-08-21: sigilgraph.org (the headless-view fallback link) does NOT proxy
@@ -709,7 +752,7 @@ body.view-desktop .desktop{display:flex}
   async function useMyWallet(){
     if(!ADDR) return;
     try{
-      const r=await fetch(NODE+'/api/v1/use-wallet?address='+ADDR,{cache:'no-store'});
+      const r=await (window.__sigilWatching?Promise.reject(new Error('read-only view')):fetch(NODE+'/api/v1/use-wallet?address='+ADDR,{cache:'no-store'}));
       const j=await r.json();
       if(j&&j.ok){ MINE_ADDR=ADDR.toLowerCase(); window.MINE_ADDR=MINE_ADDR; refresh(); render(); }
     }catch(e){}
@@ -785,7 +828,7 @@ body.view-desktop .desktop{display:flex}
   // session wallet so future mined coins land in THIS visible [W] wallet. (Restart the miner to apply.)
   async function useMyWalletForMining(){
     if(!ADDR) return;
-    try{ const r=await fetch(NODE+'/api/v1/use-wallet?address='+ADDR,{cache:'no-store'}); const j=await r.json();
+    try{ const r=await (window.__sigilWatching?Promise.reject(new Error('read-only view')):fetch(NODE+'/api/v1/use-wallet?address='+ADDR,{cache:'no-store'})); const j=await r.json();
       if(j&&j.ok){ MINE_ADDR=ADDR; window.MINE_ADDR=ADDR; SESSION_RAW='0'; refresh();
         const sub=document.querySelector('.balance .sub'); if(sub) sub.insertAdjacentHTML('beforeend',' · <span style="color:var(--teal)">✓ restart miner to apply</span>'); }
     }catch(e){}
@@ -10226,7 +10269,7 @@ window.copyReceive=copyReceive; window.copyMineCmd=copyMineCmd; window.sigilLogo
 <script>
 function openSigilOS(){
   var m=document.getElementById('sigilOSModal'), f=document.getElementById('sigilOSFrame');
-  f.src='/flux-os.html?v='+Date.now();              // always load the latest OS (cache-bust)
+  if(!f.dataset.loaded || /[?&]os=reload\b/.test(location.search)){ f.src='/flux-os.html?v='+Date.now(); f.dataset.loaded='1'; }   // osKeep-20261204: load once, keep alive              // always load the latest OS (cache-bust)
   m.style.display='block'; requestAnimationFrame(function(){ m.style.opacity='1'; });
   document.body.style.overflow='hidden';
 }

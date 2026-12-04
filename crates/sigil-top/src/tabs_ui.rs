@@ -593,6 +593,8 @@ pub(crate) fn draw_ui(f: &mut Frame, app: &App) {
 
     // [P] the payout screen: on top of everything while it is open.
     crate::payout::draw(f, app, area);
+    // [E] the miner-name box
+    crate::rig_name::draw(f, app, area);
 }
 
 pub(crate) fn render_fleet_card(app: &App) -> Paragraph<'static> {

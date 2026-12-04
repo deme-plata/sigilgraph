@@ -215,8 +215,35 @@ pub static RIG_ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// This process's rig id — see [`RIG_ID`]. Resolved once, then stable for the
 /// process lifetime (the pool needs it stable to key state on).
-pub fn rig_id() -> &'static str {
-    RIG_ID.get_or_init(default_rig_id)
+pub fn rig_id() -> String {
+    let env = std::env::var("SIGIL_RIG_ID").ok();
+    let chosen = RIG_NAME.read().ok().and_then(|g| g.clone());
+    resolve_rig_id(env.as_deref(), chosen.as_deref(), RIG_ID.get_or_init(default_rig_id))
+}
+
+/// 10.8.3 (2026-12-04): a name the owner chose for this miner (sigil-top [E] / `sigil-top miner-name`).
+/// `None` = automatic. Read on every request, so a rename needs no restart.
+static RIG_NAME: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+/// Set (or with `None`, clear) the owner's name for this miner. Cleaned by the pool's own rule first;
+/// returns what will be used, `None` when nothing usable was left (then the automatic name applies).
+pub fn set_rig_name(name: Option<&str>) -> Option<String> {
+    let clean = name.and_then(sanitize_rig_id);
+    if let Ok(mut g) = RIG_NAME.write() { *g = clean.clone(); }
+    clean
+}
+
+/// Clean a name the way the pool will (letters, digits, `.`, `-`, `+`; at most 24). `None` if nothing usable is left.
+pub fn clean_rig_name(raw: &str) -> Option<String> {
+    sanitize_rig_id(raw)
+}
+
+/// Which name wins, pure so it can be tested without touching process-global state:
+/// `SIGIL_RIG_ID` (an operator naming a farm) -> the owner's chosen name -> the automatic `<host>-<pid>`.
+fn resolve_rig_id(env: Option<&str>, chosen: Option<&str>, automatic: &str) -> String {
+    env.and_then(sanitize_rig_id)
+        .or_else(|| chosen.and_then(sanitize_rig_id))
+        .unwrap_or_else(|| automatic.to_string())
 }
 
 /// Keep only what the pool's `&v=` validator already accepts (ASCII
@@ -462,6 +489,18 @@ mod core_tests {
         // source instead of reporting an empty id.
         assert_eq!(sanitize_rig_id("   "), None);
         assert_eq!(sanitize_rig_id("---"), None);
+    }
+
+    #[test]
+    fn the_owners_name_wins_over_automatic_and_the_environment_wins_over_both() {
+        assert_eq!(resolve_rig_id(None, None, "cs30067.seedhost-37602"), "cs30067.seedhost-37602");
+        assert_eq!(resolve_rig_id(None, Some("epsilon-rig"), "cs30067.seedhost-37602"), "epsilon-rig");
+        assert_eq!(resolve_rig_id(Some("farm-7"), Some("epsilon-rig"), "x-1"), "farm-7");
+        // unusable values fall through instead of producing an empty name
+        assert_eq!(resolve_rig_id(Some("  "), Some("###"), "x-1"), "x-1");
+        // a chosen name is cleaned by the pool's rule
+        assert_eq!(resolve_rig_id(None, Some("Viktor rig #1"), "x-1"), "Viktor-rig--1");
+        assert_eq!(clean_rig_name("a\"b"), Some("a-b".into()));
     }
 
     #[test]

@@ -117,6 +117,7 @@ MINING
 
 WALLET AND API
   serve                             serve the wallet UI + local API on 127.0.0.1:9800
+  miner-name [NAME|--reset]         show or set this computer's miner name ([E] in the screen)
   login / logout                    wallet session on this machine
   host                              host mode
 

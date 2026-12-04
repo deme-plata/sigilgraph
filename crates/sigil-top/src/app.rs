@@ -151,6 +151,8 @@ pub(crate) struct App {
     pub(crate) last_swarm_load: Instant,
     /// [P] the payout screen, while it is open (it takes every key).
     pub(crate) payout_ui: Option<crate::payout::PayoutUi>,
+    /// [E] the miner-name box, while it is open (it takes every key).
+    pub(crate) rig_ui: Option<crate::rig_name::RigNameUi>,
     /// The wallet the RUNNING miner credits — what the Mining tab shows, so the screen can never name a wallet
     /// other than the one being mined to.
     pub(crate) mine_active_wallet: Option<String>,
@@ -252,6 +254,7 @@ impl App {
               swarm: SwarmView::default(),
               last_swarm_load: instant_ago(10),
               payout_ui: None,
+              rig_ui: None,
               mine_active_wallet: None,
         }
     }

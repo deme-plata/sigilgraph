@@ -543,6 +543,11 @@ pub(crate) fn run_tui(cfg: Config) -> std::io::Result<()> {
                             }
                             continue;
                         }
+                        // [E] the miner-name box takes every key while it is open.
+                        if app.rig_ui.is_some() {
+                            crate::rig_name::on_key(&mut app, k);
+                            continue;
+                        }
                         match k.code {
                             // [A]I tab captures typing — these guarded arms MUST precede the
                             // global shortcuts so 'q'/Esc/digits type into the chat instead of
@@ -582,6 +587,7 @@ pub(crate) fn run_tui(cfg: Config) -> std::io::Result<()> {
                             }
                             KeyCode::Char('m') | KeyCode::Char('M') => { app.toggle_engine_mining(); }
                             KeyCode::Char('p') | KeyCode::Char('P') => { crate::payout::open(&mut app); }
+                            KeyCode::Char('e') | KeyCode::Char('E') => { crate::rig_name::open(&mut app); }
                             KeyCode::Char('g') | KeyCode::Char('G') if app.tab == Tab::Mining => {
                                 // [G] gates GPU use: GPU mining is OFF by default and only
                                 // engages on an explicit opt-in here (and only on a -gpu
@@ -775,8 +781,10 @@ pub(crate) fn run_tui(cfg: Config) -> std::io::Result<()> {
                                     // that actually reaches it, alongside the remote fallback.
                                     let fallback = wallet_ui::headless_wallet_view_url();
                                     app.toast = match wallet_ui::ssh_tunnel_hint(&wallet_ui::shown_wallet_link(&url)) {
-                                        Some(hint) => format!("🔐 {hint}\n🔗 or, prompted: {fallback}").into(),
-                                        None => format!("🔗 headless — open your wallet from any device:  {fallback}").into(),
+                                        // 10.8.3 (Viktor 12-04): the public link is a read-only VIEW of a public address, not a
+                                        // login. Say so, and lead with the route to the real wallet.
+                                        Some(hint) => format!("🔐 {hint}\n👁 public view, read-only (anyone with it sees the same public numbers; nobody can spend from it): {fallback}").into(),
+                                        None => format!("👁 public view of this computer's address, read-only — anyone with the link sees the same public numbers; it is not a login and nobody can spend from it:  {fallback}").into(),
                                     };
                                     app.toast_sticky = true;
                                 }

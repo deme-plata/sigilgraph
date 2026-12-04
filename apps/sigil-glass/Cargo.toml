@@ -21,6 +21,10 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # --shot: one picture of the window, for looking at it on a machine without a screen.
 png = "0.17"
+# The Android panel: the wallet manifest is checked against SIGIL release key 2 (the same
+# ed25519 check sigil-top runs), and the APK link is drawn as a QR code for the phone camera.
+ed25519-dalek = { version = "2.2", default-features = false, features = ["std"] }
+qrcode = { version = "0.14", default-features = false }
 
 # Windows only: the native window handle, to turn on the Windows 11 "glass" (acrylic)
 # backdrop so the desktop blurs through the window. Nothing of it is in the Linux build.

@@ -14,6 +14,7 @@ sigil-glass --endpoint URL          ask this node
 sigil-glass --witness URL           cross-check against this second node
 sigil-glass --page N                start on page N (1 Overview … 6 Wallet)
 sigil-glass --size WxH              open at this window size, e.g. --size 1280x800
+sigil-glass --android               open with the Android panel showing
 sigil-glass --install-shortcut      add SIGIL Glass to the desktop / app menu
 sigil-glass --shot FILE [--wait S]  render one picture of the window and exit
 ```
@@ -32,11 +33,18 @@ and the bytes are checked against that before they are written. A fetched copy i
 updated afterwards; delete it and press `X` to get the current one.
 
 Keys in the window: `1`–`6` (or `←`/`→`) pages, `M` hide addresses (for sharing your
-screen), `?` the full list of keys and clicks, `Ctrl+K` go anywhere or do anything by
-typing a few letters.
+screen), `A` the Android panel, `?` the full list of keys and clicks, `Ctrl+K` go anywhere
+or do anything by typing a few letters.
 
 ## What it shows that is worth knowing
 
+- **The phone app (`A`).** A panel slides in with the SIGIL wallet for Android: version,
+  size, the Android it needs, its SHA-256, what is new, and a QR code a phone camera opens.
+  It reads `sigil-wallet-latest.json` and its `.sig2` from the release channel and checks the
+  signature against release key 2 (`a78061cf…25ae`), the same check sigil-top's updater runs.
+  The QR code is drawn only when that signature verifies; otherwise the panel says why, in red,
+  and gives nothing to scan. Glass downloads and installs nothing. `SIGIL_GLASS_RELEASES`
+  points it at another channel (tests only).
 - **Second witness.** It asks two nodes and compares what they certify. A node's
   `order_hash` commits to the order of all blocks, so two honest nodes show the same one
   although they are never asked at the same height. A difference only counts when it

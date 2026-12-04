@@ -9,11 +9,13 @@
 //!   sigil-glass --witness URL           cross-check against this second node
 //!   sigil-glass --page N                start on page N (1 Overview … 6 Wallet)
 //!   sigil-glass --size WxH              open at this window size, e.g. 1280x800
+//!   sigil-glass --android               open with the Android panel showing (A in the window)
 //!   sigil-glass --from-top              arrive with the animation sigil-top's [X] ends on
 //!   sigil-glass --install-shortcut      add SIGIL Glass to the desktop / app menu
 //!   sigil-glass --shot FILE [--wait S]  render one picture of the window and exit
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod android;
 mod api;
 mod feed;
 #[cfg(windows)]
@@ -52,6 +54,7 @@ const COMMANDS: &[(i32, &str, &str)] = &[
     (20, "Hide or show addresses", "M"),
     (21, "Open the wallet", ""),
     (22, "Add a desktop shortcut", ""),
+    (23, "Show the Android wallet app (QR code)", "A"),
     (30, "Ask the node on this machine", "127.0.0.1:18181"),
     (31, "Ask the public node", "sigilgraph.org"),
     (40, "Show the keys & clicks", "?"),
@@ -95,6 +98,41 @@ fn desktop_bounds() -> (i32, i32, i32, i32) {
 #[cfg(not(windows))]
 fn desktop_bounds() -> (i32, i32, i32, i32) {
     (-32000, -32000, 64000, 64000)
+}
+
+/// Put what the release channel said about the phone app on the panel. The QR code is set
+/// only for a notice that verified (android::Look::Verified); a problem clears it.
+fn show_android(ui: &App, look: android::Look) {
+    let d = ui.global::<Feed>();
+    match look {
+        android::Look::Verified(r) => {
+            d.set_android_version(r.version.clone().into());
+            d.set_android_code(r.version_code.to_string().into());
+            d.set_android_size(android::size(r.size).into());
+            d.set_android_needs(android::needs(r.min_sdk).into());
+            d.set_android_sha(r.sha256.clone().into());
+            d.set_android_notes(r.notes.clone().into());
+            match android::qr_pixels(&r.url, 6) {
+                Some((side, px)) => {
+                    let buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&px, side, side);
+                    d.set_android_qr(slint::Image::from_rgba8(buf));
+                    d.set_android_url(r.url.into());
+                    d.set_android_state(2);
+                }
+                None => {
+                    d.set_android_qr(slint::Image::default());
+                    d.set_android_problem("The link is too long to draw as a QR code.".into());
+                    d.set_android_state(3);
+                }
+            }
+        }
+        android::Look::Problem(p) => {
+            d.set_android_qr(slint::Image::default());
+            d.set_android_url("".into());
+            d.set_android_problem(p.into());
+            d.set_android_state(3);
+        }
+    }
 }
 
 /// Put one round's answers on the window.
@@ -262,7 +300,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!("SIGIL Glass {} — a window onto a SIGIL node\n\n  sigil-glass [--endpoint URL] [--witness URL] [--page 1-6] [--size WxH]\n  sigil-glass --install-shortcut\n  sigil-glass --shot FILE [--wait SECONDS]", env!("CARGO_PKG_VERSION"));
+        println!("SIGIL Glass {} — a window onto a SIGIL node\n\n  sigil-glass [--endpoint URL] [--witness URL] [--page 1-6] [--size WxH] [--android]\n  sigil-glass --install-shortcut\n  sigil-glass --shot FILE [--wait SECONDS]", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
 
@@ -517,6 +555,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
     d.on_open_wallet(open_wallet.clone());
+    // A, the Wallet page's button, Ctrl K, --android: open the panel and ask the release
+    // channel off the UI thread. One question at a time; each opening asks again (two small files).
+    {
+        let weak = ui.as_weak();
+        let busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        d.on_android_show(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let d = ui.global::<Feed>();
+            d.set_android_open(true);
+            if busy.swap(true, Ordering::AcqRel) {
+                return;
+            }
+            if d.get_android_state() != 2 {
+                d.set_android_state(1);
+            }
+            let (weak, busy) = (weak.clone(), busy.clone());
+            std::thread::spawn(move || {
+                let look = android::look();
+                let _ = slint::invoke_from_event_loop(move || {
+                    busy.store(false, Ordering::Release);
+                    if let Some(ui) = weak.upgrade() {
+                        show_android(&ui, look);
+                    }
+                });
+            });
+        });
+    }
     d.on_add_shortcut(add_shortcut.clone());
     {
         let weak = ui.as_weak();
@@ -548,10 +613,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 22 => add_shortcut(),
                 30 => point_at(Some(feed::OWN_NODE.into()), None),
                 31 => point_at(Some(feed::PUBLIC_NODE.into()), None),
+                23 => ui.global::<Feed>().invoke_android_show(),
                 40 => ui.set_help(true),
                 _ => {}
             }
         });
+    }
+
+    // --android: open with the Android panel showing (also for a --shot of it).
+    if args.iter().any(|a| a == "--android") {
+        ui.global::<Feed>().invoke_android_show();
     }
 
     // One picture of the window, for looking at it without a screen.

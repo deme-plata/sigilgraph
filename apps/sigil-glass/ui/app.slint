@@ -133,6 +133,18 @@ export global Feed {
     in property <string> toast;
     in property <float> toast-at: -100;
     in property <[Command]> commands;
+    // the Android panel: 0 not asked yet, 1 asking, 2 signed and shown, 3 a problem (no QR)
+    in-out property <bool> android-open;
+    in property <int> android-state;
+    in property <string> android-version;
+    in property <string> android-code;
+    in property <string> android-size;
+    in property <string> android-needs;
+    in property <string> android-url;
+    in property <string> android-sha;
+    in property <string> android-notes;
+    in property <string> android-problem;
+    in property <image> android-qr;
 
     callback watch(string);
     callback open-wallet();
@@ -144,6 +156,8 @@ export global Feed {
     callback add-shortcut();
     callback palette-query(string);
     callback palette-run(int);
+    // open the Android panel and ask the release channel (again) what the phone app is
+    callback android-show();
 
     // Addresses and ids, hidden while someone else can see the screen.
     public pure function hide(s: string) -> string {
@@ -1243,7 +1257,12 @@ component Wallet inherits Rectangle {
                     spacing: 12px;
                     alignment: start;
                     Text { text: "Sending, shielding and swapping live in the SIGIL wallet, where your keys are. This window never asks for them."; color: Theme.dim; font-size: 12.5px; wrap: word-wrap; }
-                    HorizontalLayout { alignment: start; Btn { text: "Open the wallet"; primary: true; clicked => { Feed.open-wallet(); } } }
+                    HorizontalLayout {
+                        alignment: start;
+                        spacing: 10px;
+                        Btn { text: "Open the wallet"; primary: true; clicked => { Feed.open-wallet(); } }
+                        Btn { text: "Get the phone app (A)"; clicked => { Feed.android-show(); } }
+                    }
                 }
             }
             Card {
@@ -1443,6 +1462,7 @@ export component App inherits Window {
         { key: "←  →", what: "the page before, the page after" },
         { key: "Ctrl K", what: "go anywhere or do anything by typing a few letters" },
         { key: "M", what: "hide addresses and names (for sharing your screen), and show them again" },
+        { key: "A", what: "the Android wallet: a QR code to install it on your phone" },
         { key: "?", what: "this list" },
         { key: "Esc", what: "close this list, or the Ctrl K box" },
         { key: "click", what: "an address copies it to the clipboard" },
@@ -1481,6 +1501,11 @@ export component App inherits Window {
             }
             if (e.text == Key.Escape && root.palette) { root.palette = false; return accept; }
             if (root.palette) { return reject; }
+            if (e.text == Key.Escape && Feed.android-open) { Feed.android-open = false; return accept; }
+            if (e.text == "a" || e.text == "A") {
+                if (Feed.android-open) { Feed.android-open = false; } else { Feed.android-show(); }
+                return accept;
+            }
             if (e.text == Key.Escape && root.help) { root.help = false; return accept; }
             if (e.text == "?") { root.help = !root.help; return accept; }
             if (e.text == Key.RightArrow) { root.page = Math.mod(root.page + 1, 6); return accept; }
@@ -1765,6 +1790,112 @@ export component App inherits Window {
                         keys.focus();
                     }
                 }
+            }
+        }
+    }
+
+    // ── the Android panel ───────────────────────────────────────────────────────
+    // Slides in from the right. The QR code is drawn only when the release notice verifies
+    // against SIGIL release key 2 (android.rs); anything else is said in red, with nothing to scan.
+    if Feed.android-open: Rectangle {
+        background: #00000088;
+        TouchArea { clicked => { Feed.android-open = false; keys.focus(); } }
+    }
+    Rectangle {
+        width: 440px;
+        height: root.height;
+        x: Feed.android-open ? root.width - self.width : root.width + 20px;
+        y: 0px;
+        animate x { duration: 220ms; easing: ease-out; }
+        background: Theme.panel;
+        border-width: 1px;
+        border-color: Theme.accent.with-alpha(0.6);
+        drop-shadow-blur: 40px;
+        drop-shadow-color: Theme.accent.with-alpha(0.35);
+        // clicks inside the panel stay inside it
+        TouchArea { }
+        asv := ScrollView {
+            VerticalLayout {
+                // the wrapped texts need the width they will have, or they measure their height wrong
+                width: asv.visible-width;
+                padding: 22px;
+                spacing: 14px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Kicker { text: "SIGIL WALLET FOR ANDROID"; vertical-alignment: center; }
+                    Rectangle { horizontal-stretch: 1; }
+                    Btn { text: "Close  Esc"; height: 30px; clicked => { Feed.android-open = false; keys.focus(); } }
+                }
+                Text {
+                    text: Feed.android-state == 2 ? "Version " + Feed.android-version
+                        : Feed.android-state == 3 ? "Not shown"
+                        : "Asking the release channel…";
+                    color: Theme.text;
+                    font-size: 24px;
+                    font-weight: 300;
+                }
+                // the signature line: the one thing that decides whether there is a code to scan
+                Rectangle {
+                    height: badge.preferred-height + 16px;
+                    border-radius: 9px;
+                    background: Feed.android-state == 2 ? Theme.good.with-alpha(0.12) : Feed.android-state == 3 ? Theme.bad.with-alpha(0.14) : Theme.panel-2;
+                    border-width: 1px;
+                    border-color: Feed.android-state == 2 ? Theme.good.with-alpha(0.6) : Feed.android-state == 3 ? Theme.bad.with-alpha(0.7) : Theme.line;
+                    badge := Text {
+                        x: 12px;
+                        width: parent.width - 24px;
+                        text: Feed.android-state == 2 ? "✓ Signed by SIGIL release key 2 (a78061cf…25ae). Checked on this computer just now."
+                            : Feed.android-state == 3 ? Feed.android-problem
+                            : "Checking the release notice and its signature…";
+                        color: Feed.android-state == 2 ? Theme.good : Feed.android-state == 3 ? Theme.bad : Theme.dim;
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                        vertical-alignment: center;
+                    }
+                }
+                if Feed.android-state == 2: VerticalLayout {
+                    spacing: 10px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 270px;
+                            height: 270px;
+                            border-radius: 14px;
+                            background: #ffffff;
+                            Image {
+                                source: Feed.android-qr;
+                                width: 246px;
+                                height: 246px;
+                                image-rendering: pixelated;
+                            }
+                        }
+                    }
+                    Text {
+                        text: "Point your phone's camera at the code. It opens the download on sigilgraph.org; Android asks before it installs.";
+                        color: Theme.dim;
+                        font-size: 12.5px;
+                        wrap: word-wrap;
+                        horizontal-alignment: center;
+                    }
+                    Copyable { label: "LINK"; shown: Feed.android-url; full: Feed.android-url; }
+                    Copyable { label: "SHA-256"; shown: Feed.android-sha; full: Feed.android-sha; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Kicker { text: "SIZE"; width: 110px; vertical-alignment: center; }
+                        Text { text: Feed.android-size + "  ·  " + Feed.android-needs + "  ·  build " + Feed.android-code; color: Theme.text; font-size: 13px; vertical-alignment: center; }
+                    }
+                    Kicker { text: "WHAT'S NEW"; }
+                    // explicit width: inside this inner block a wrapped text otherwise measures one line
+                    Text { text: Feed.android-notes; width: asv.visible-width - 44px; color: Theme.text; font-size: 12.5px; wrap: word-wrap; }
+                }
+                Rectangle { height: 4px; }
+                Text {
+                    text: "Glass only shows this; it downloads and installs nothing. Your phone downloads the app, and Android checks the app's signing certificate on every update.";
+                    color: Theme.faint;
+                    font-size: 11.5px;
+                    wrap: word-wrap;
+                }
+                Rectangle { vertical-stretch: 1; }
             }
         }
     }

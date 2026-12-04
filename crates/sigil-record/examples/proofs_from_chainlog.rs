@@ -6,7 +6,7 @@
 //! with the production codec into a generic value, and writes every `ShieldedSpend` /
 //! `Unshield` proof to `<out>/h<height>-<n>-k<inputs>.bin`. Nothing is written to the node.
 //!
-//! `fluxc run -p sigil-record --example proofs_from_chainlog -- <aether dir> <out dir> [max_records] [min_bytes]`
+//! `fluxc run -p sigil-record --example proofs_from_chainlog -- <aether dir> <out dir> [max_records] [min_bytes] [max_bytes]`
 
 use std::io::{Read, Seek, SeekFrom};
 
@@ -14,10 +14,11 @@ const OFF_HEADER_LEN: u64 = 8;
 
 fn main() {
     let a: Vec<String> = std::env::args().collect();
-    let dir = a.get(1).expect("usage: proofs_from_chainlog <aether dir> <out dir> [max_records] [min_bytes]");
+    let dir = a.get(1).expect("usage: proofs_from_chainlog <aether dir> <out dir> [max_records] [min_bytes] [max_bytes]");
     let out = a.get(2).expect("out dir");
     let max_records: usize = a.get(3).and_then(|s| s.parse().ok()).unwrap_or(60);
     let min_bytes: u64 = a.get(4).and_then(|s| s.parse().ok()).unwrap_or(50_000);
+    let max_bytes: u64 = a.get(5).and_then(|s| s.parse().ok()).unwrap_or(u64::MAX);
 
     let off = std::fs::read(format!("{dir}/chain.off")).expect("read chain.off");
     assert_eq!(&off[..7], b"SGLOFF\0", "chain.off magic");
@@ -34,7 +35,7 @@ fn main() {
     // walk backwards over complete records (the last indexed one may be the tip; skip it)
     for i in (0..offs.len().saturating_sub(1)).rev() {
         let size = offs[i + 1] - offs[i];
-        if size < min_bytes {
+        if size < min_bytes || size > max_bytes {
             continue;
         }
         log.seek(SeekFrom::Start(offs[i])).unwrap();
@@ -51,6 +52,10 @@ fn main() {
         opened += 1;
         let height = v.pointer("/header/height").and_then(|h| h.as_u64()).unwrap_or(0);
         let muts = v.pointer("/transition/mutations").and_then(|m| m.as_array()).cloned().unwrap_or_default();
+        if max_bytes != u64::MAX {
+            let kinds: Vec<String> = muts.iter().filter_map(|m| m.as_object().and_then(|o| o.keys().next().cloned())).collect();
+            eprintln!("record {i} h={height} {size} B: mutations {kinds:?}");
+        }
         let mut n = 0usize;
         for m in &muts {
             let body = m.get("ShieldedSpend").or_else(|| m.get("Unshield"));

@@ -691,7 +691,13 @@ function openNationRemembrance(){ nationTab='commons'; const w=openApp('nation',
 /* ============================ AI CONSOLE (wallet command layer over /v1) ============================ */
 function shortA(a){ a=String(a); return a.length>16? a.slice(0,8)+'…'+a.slice(-4) : a; }
 function extractAddr(s){ const m=s.match(/\b([a-fA-F0-9]{64}|qnk[a-zA-Z0-9]{6,})\b/); return m?m[1]:''; }
-function walletAddr(){ try{ return localStorage.getItem('sigil-wallet-address')||''; }catch(e){ return ''; } }
+function walletAddr(){ // osWallet-20261204: stored wallet, else the wallet page's OWN wallet ([W] keeps the key in sigil-top)
+  try{ const a=localStorage.getItem('sigil-wallet-address'); if(a) return a; }catch(e){}
+  try{ const p=window.parent; if(p && p!==window){
+    if(!p.__sigilWatching && typeof p.ADDR==='string' && /^[0-9a-fA-F]{64}$/.test(p.ADDR)) return p.ADDR;
+    if(Array.isArray(p.__SIGIL_OWN_WALLETS) && p.__SIGIL_OWN_WALLETS[0]) return String(p.__SIGIL_OWN_WALLETS[0]); } }catch(e){}
+  return ''; }
+function aiKeep(){ try{ sessionStorage.setItem('sigil-os-ai-history', JSON.stringify(aiHistory.slice(-40))); }catch(e){} }
 async function apiGet(path){ const r=await fetch(SIGIL_API+path,{cache:'no-store'}); if(!r.ok) throw new Error('API '+r.status); const j=await r.json(); if(j.ok===false) throw new Error(j.error||'api error'); return j; }
 // flux-moe: the user's OWN model. Default = local ollama; any endpoint the user trusts can be
 // chosen (e.g. their sigil-top node's tunnel). HTTPS pages may call http://localhost.
@@ -704,7 +710,7 @@ function aiPref(k,d){ try{ const v=localStorage.getItem('sigil-ai-'+k); return v
 function aiSave(k,v){ try{ localStorage.setItem('sigil-ai-'+k,v); }catch(e){} }
 let OLLAMA=aiPref('endpoint','http://localhost:11434');
 let ollamaModels=[], ollamaModel=aiPref('model',null);
-let aiHistory=[];             // [{role,content}] — the conversation the model remembers
+let aiHistory=(function(){ try{ const h=JSON.parse(sessionStorage.getItem('sigil-os-ai-history')||'[]'); return Array.isArray(h)?h:[]; }catch(e){ return []; } })();             // [{role,content}] — the conversation the model remembers
 let aiAbort=null;             // AbortController of the in-flight reply
 let aiAvgTok=0;               // running average reply length → ETA estimate
 async function detectOllama(){ try{ const r=await fetch(OLLAMA+'/api/tags',{cache:'no-store'}); if(!r.ok) return false;
@@ -895,9 +901,12 @@ function renderAI(body){
   const add=(cls,html)=>{ const d=document.createElement('div'); d.className='msg '+cls; d.innerHTML=html; msgs.appendChild(d); follow(true); return d; };
   const addCard=(html)=>{ const d=document.createElement('div'); d.className='card'; d.innerHTML=html; msgs.appendChild(d); follow(true); return d; };
   add('a','<b>SIGIL AI</b> — I run your wallet through the live chain. Try <b>balance</b>, <b>supply</b>, <b>height</b>, <b>pools</b>, <b>mining</b>, <b>nation</b>, or <b>send 1 to &lt;addr&gt;</b>. With a model connected, just ask in your own words — I can look things up myself.');
+  // osWallet-20261204: a reload (or reopening SIGIL OS) shows the conversation the model still remembers
+  if(aiHistory.length){ add('sys','continuing your conversation ('+aiHistory.length+' messages) · <b>new chat</b> starts over');
+    aiHistory.forEach(m=>{ if(m.role==='user') add('u',esc(String(m.content||''))); else if(m.role==='assistant'&&m.content) add('a',aiMd(stripThink(String(m.content)))); }); }
   const chipbar=body.querySelector('#aichips');
   ['balance','supply','height','pools','mining','nation','privacy','help','new chat'].forEach(c=>{ const el=document.createElement('div'); el.className='chip'; el.textContent=c;
-    el.onclick=()=>{ if(c==='new chat'){ aiHistory=[]; __veil=null; msgs.innerHTML=''; add('sys','new conversation — the model has forgotten the previous one'); return; } body.querySelector('#aiin').value=c; run(); }; chipbar.appendChild(el); });
+    el.onclick=()=>{ if(c==='new chat'){ aiHistory=[]; aiKeep(); __veil=null; msgs.innerHTML=''; add('sys','new conversation — the model has forgotten the previous one'); return; } body.querySelector('#aiin').value=c; run(); }; chipbar.appendChild(el); });
   const stat=body.querySelector('#aistat');
   const prog=body.querySelector('#aiprog'), bar=body.querySelector('#aibar'), progt=body.querySelector('#aiprogt');
   const inp=body.querySelector('#aiin'), sendBtn=body.querySelector('#aisend'), stopBtn=body.querySelector('#aistop');
@@ -922,8 +931,8 @@ function renderAI(body){
     add('u',esc(q)); await handle(q.toLowerCase(), q);
     while(queue.length && !aiAbort){ const n=queue.shift(); await handle(n.toLowerCase(), n); } }
   async function chat(raw){
-    aiHistory.push({role:'user',content:raw});
-    const msgsOut=[{role:'system',content:AI_SYS}].concat(aiHistory.slice(-16));
+    aiHistory.push({role:'user',content:raw}); aiKeep();
+    const msgsOut=[{role:'system',content:AI_SYS+(walletAddr()?(' The user is logged in; their own wallet is '+walletAddr()+'. Use it for "my balance" and as the sender, and never ask them for it.'):'')}].concat(aiHistory.slice(-16));
     const bubble=add('a','<span class="faint">· '+esc(ollamaModel)+' is thinking ·</span>');
     aiAbort=new AbortController(); busy(true);
     const t0=performance.now(); let first=0, toks=0, thinkChars=0, text='';
@@ -949,7 +958,7 @@ function renderAI(body){
           if(n) aiAvgTok=aiAvgTok? .7*aiAvgTok+.3*n : n;
           const final=stripThink(text)||'(no text — ask again)';
           bubble.innerHTML=aiMd(final)+'<div class="stats">⏱ '+n+' tok'+(rate? ' · '+rate.toFixed(1)+' tok/s':'')+' · '+((performance.now()-t0)/1000).toFixed(1)+' s</div>';
-          aiHistory.push({role:'assistant',content:final}); break;
+          aiHistory.push({role:'assistant',content:final}); aiKeep(); break;
         }
         msgsOut.push({role:'assistant',content:res.content,tool_calls:res.tool_calls});
         for(const c of res.tool_calls){
@@ -967,7 +976,7 @@ function renderAI(body){
         text=''; bubble.innerHTML='<span class="faint">· reading the results ·</span>';
       }
     }catch(err){
-      if(err&&err.name==='AbortError'){ bubble.innerHTML=aiMd(stripThink(text))+'<div class="stats">■ stopped</div>'; if(text) aiHistory.push({role:'assistant',content:stripThink(text)}); }
+      if(err&&err.name==='AbortError'){ bubble.innerHTML=aiMd(stripThink(text))+'<div class="stats">■ stopped</div>'; if(text){ aiHistory.push({role:'assistant',content:stripThink(text)}); aiKeep(); } }
       else if(err&&err.veil) bubble.innerHTML=esc(err.message);
       else bubble.innerHTML='⚠️ could not reach the model at <b>'+esc(OLLAMA)+'</b> ('+esc(err&&err.message||err)+'). If ollama runs there, restart it with <b>OLLAMA_ORIGINS=* ollama serve</b> so this page may call it.';
     }finally{ clearInterval(timer); aiAbort=null; busy(false); follow(false); }

@@ -160,6 +160,8 @@ pub(crate) fn draw_mining_tab(f: &mut Frame, app: &App, area: ratatui::layout::R
         dim(" coins go to "), Span::styled(sa(wallet_shown), Style::default().fg(C_NEON_GREEN).add_modifier(Modifier::BOLD)),
         dim(&format!("  {}   ", crate::payout::owner_text(custom))),
         Span::styled("[P]", Style::default().fg(C_NEON_GOLD).add_modifier(Modifier::BOLD)), dim(" change it"),
+        dim("   miner "), Span::styled(sa(crate::rig_name::current()), Style::default().fg(C_NEON_CYAN)),
+        dim(" "), Span::styled("[E]", Style::default().fg(C_NEON_GOLD).add_modifier(Modifier::BOLD)), dim(" rename"),
         Span::styled(if apply { "   a new setting waits: press M twice" } else { "" }, Style::default().fg(C_NEON_GOLD)),
     ])), payrow);
 
@@ -538,7 +540,9 @@ pub(crate) fn draw_mining_hero(f: &mut Frame, app: &App, area: ratatui::layout::
             dim("coins go to "),
             Span::styled(sa(crate::payout::short(&pays)), Style::default().fg(C_NEON_CYAN)),
             dim(&format!("  {}   ", crate::payout::owner_text(pays != miner_wallet()))),
-            dim("[P] change it"),
+            dim("[P] change it   miner "),
+            Span::styled(sa(crate::rig_name::current()), Style::default().fg(C_NEON_CYAN)),
+            dim(" [E] rename"),
         ]),
     ];
     f.render_widget(Paragraph::new(tlines), tele);

@@ -40,6 +40,7 @@ mod heroes;
 use heroes::*;
 mod mining_ui;  // LANE-U: mining tab + hero renderers
 mod payout;     // [P] — where your mined coins go (10.8.0)
+mod rig_name;   // [E] — this computer's miner name (10.8.3)
 mod forge_ui;   // 10.4.27: the seal + block belt card · 10.6.0: ◆ YOUR NODE, from own_node::status
 use mining_ui::*;
 mod sync_ui;    // LANE-U: sync hero + sync-log tab renderers
@@ -321,6 +322,9 @@ fn main() -> std::process::ExitCode {
     #[cfg(feature = "shield-register")]
     if argv.first().map(|s| s.as_str()) != Some("--selfcheck") { wallet_phrase::adopt_windows_home(); }
     if cli::dispatch(&argv) { return std::process::ExitCode::SUCCESS; }
+    // 10.8.3: the miner name chosen with [E] / `miner-name` — loaded before any mining starts (and after the
+    // updater's start-up probe in dispatch, which must touch nothing).
+    rig_name::apply_saved();
     // 10.6.0: the second implementation's sync-then-produce bootstrap thread (started here since 2026-08-24)
     // is gone — the node is sigil-node's own code now, started below: headless in this process, or as the
     // screen's child just before the TUI.

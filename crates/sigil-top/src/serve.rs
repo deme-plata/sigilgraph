@@ -42,6 +42,8 @@ pub fn start_with_api(
     let dir = PathBuf::from(static_dir); // may not exist — embedded wallet still serves
     let listener =
         TcpListener::bind(format!("127.0.0.1:{port}")).map_err(|e| format!("bind :{port}: {e}"))?;
+    // 10.8.3: the signer's session key exists from the start; a script of the owner's reads it here.
+    write_signer_key_file(listener.local_addr().map(|a| a.port()).unwrap_or(port));
     listener
         .set_nonblocking(true)
         .map_err(|e| format!("nonblocking: {e}"))?;
@@ -151,6 +153,94 @@ fn refuse_local_signing(req: &str) -> Option<&'static str> {
         return Some("host is not the loopback");
     }
     None
+}
+
+// ── 🔒 THE LOCAL SIGNER'S SESSION KEY (10.8.3, 2026-12-04) ───────────────────────────────────────
+//
+// Until 10.8.3 the signer trusted two callers it should not have (review 2026-10-18, still open on
+// 12-04): a request WITHOUT an Origin header — that is any program, or any other user, on this
+// computer: one POST and it spent, no phrase — and every page ever served from sigilgraph.org, so a
+// single bad script there could spend for every visitor who runs sigil-top. Now every signing request
+// must ALSO carry this process's session key: 32 random bytes made when sigil-top starts, from the same
+// generator that makes wallets. Only two places ever hold it:
+//   * the wallet page this server sends to the loopback address ([W]); that page is no longer readable
+//     by other websites, and a DNS-rebound host name is never sent the key;
+//   * `<home>/.flux/sigil-top-signer-<port>.token`, owner-only, for a script of your own.
+// The hosted sigilgraph.org page has no key, so its "sign with my local sigil-top" shortcut now falls
+// through to the recovery phrase — which that page already does on any failure.
+static SIGNER_KEY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// This process's signer session key (64 hex). Made once, on first use.
+pub(crate) fn signer_key() -> &'static str {
+    SIGNER_KEY.get_or_init(|| hex::encode(sigil_oauth::random_seed()))
+}
+
+/// Where a script of the owner's can read the key for the server on `port`.
+pub(crate) fn signer_key_path(port: u16) -> String {
+    format!("{}/.flux/sigil-top-signer-{port}.token", crate::flux_home())
+}
+
+/// Write the key file, owner-only on unix: written beside, then renamed into place.
+fn write_signer_key_file(port: u16) {
+    let p = signer_key_path(port);
+    if let Some(dir) = std::path::Path::new(&p).parent() { let _ = std::fs::create_dir_all(dir); }
+    let tmp = format!("{p}.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    #[cfg(unix)]
+    let opened = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&tmp)
+    };
+    #[cfg(not(unix))]
+    let opened = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp);
+    if let Ok(mut f) = opened {
+        use std::io::Write;
+        if f.write_all(signer_key().as_bytes()).is_ok() { let _ = std::fs::rename(&tmp, &p); }
+    }
+}
+
+/// True when the request carries this process's session key (`X-Sigil-Signer`), compared in constant time.
+fn carries_signer_key(req: &str) -> bool {
+    let Some(got) = request_header(req, "x-sigil-signer") else { return false };
+    let (got, want) = (got.as_bytes(), signer_key().as_bytes());
+    got.len() == want.len() && got.iter().zip(want).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+}
+
+/// True when the request's Host names the loopback (any port). A DNS-rebound name is not loopback.
+fn host_is_loopback(req: &str) -> bool {
+    let host = request_header(req, "host").unwrap_or_default().to_ascii_lowercase();
+    let hostname = if let Some(rest) = host.strip_prefix('[') {
+        rest.split(']').next().unwrap_or("")
+    } else {
+        host.rsplit_once(':').map(|(h, _)| h).unwrap_or(&host)
+    };
+    matches!(hostname, "127.0.0.1" | "localhost" | "::1")
+}
+
+/// The script that makes the [W] page's OWN signing calls carry the key. It touches only loopback URLs
+/// on the signing paths (and use-wallet); every other request goes out exactly as before.
+const SIGNER_SCRIPT_HEAD: &str = r#"<script>/* sigil-top 10.8.3: this page's own signing calls carry the local session key */(function(){var K=""#;
+const SIGNER_SCRIPT_TAIL: &str = r#"",P=/\/api\/v1\/(mine-sign|mine-shield|mine-send-private|pay(\/status)?|use-wallet)$/,L=/^(127\.0\.0\.1|localhost|\[::1\])$/,F=window.fetch;window.fetch=function(u,o){try{var s=typeof u==="string"?u:(u&&u.url)||"",x=new URL(s,location.href);if(L.test(x.hostname)&&P.test(x.pathname)){o=Object.assign({},o||{});var h=new Headers(o.headers||(typeof u!=="string"&&u.headers)||undefined);h.set("X-Sigil-Signer",K);o.headers=h;}}catch(e){}return F.call(this,u,o);};})();</script>"#;
+
+/// Put the key script right after `<head …>` so it runs before any script of the page. It also names this computer's
+/// own wallets (`window.__SIGIL_OWN_WALLETS`, public addresses only) so the page can tell "your wallet" from a public
+/// address someone linked with `?addr=` (the read-only view, 10.8.3).
+fn inject_signer_key(body: Vec<u8>, key: &str, own: &[String]) -> Vec<u8> {
+    let html = match String::from_utf8(body) { Ok(h) => h, Err(e) => return e.into_bytes() };
+    let own: Vec<String> = own.iter().filter(|a| a.len() == 64 && a.chars().all(|c| c.is_ascii_hexdigit()))
+        .map(|a| format!("\"{}\"", a.to_ascii_lowercase())).collect();
+    let script = format!("<script>window.__SIGIL_OWN_WALLETS=[{}];</script>{SIGNER_SCRIPT_HEAD}{key}{SIGNER_SCRIPT_TAIL}", own.join(","));
+    let at = html.find("<head").and_then(|i| html[i..].find('>').map(|j| i + j + 1)).unwrap_or(0);
+    let mut out = String::with_capacity(html.len() + script.len());
+    out.push_str(&html[..at]);
+    out.push_str(&script);
+    out.push_str(&html[at..]);
+    out.into_bytes()
+}
+
+/// The wallet pages that may carry the key (the ones `embedded_surface` builds from gui/).
+fn is_wallet_page(safe: &str) -> bool {
+    names(safe, "sigil-wallet-tron.html") || names(safe, "sigil-wallet-tron-embedded.html")
 }
 
 /// Largest request body the local server accepts. A private send is ~210 KB as JSON and
@@ -318,7 +408,7 @@ fn handle_conn(stream: &mut std::net::TcpStream, dir: &PathBuf, local_api: Optio
                  Access-Control-Allow-Origin: {origin}\r\n\
                  Vary: Origin\r\n\
                  Access-Control-Allow-Methods: POST, OPTIONS\r\n\
-                 Access-Control-Allow-Headers: content-type\r\n\
+                 Access-Control-Allow-Headers: content-type, x-sigil-signer\r\n\
                  Access-Control-Allow-Private-Network: true\r\n\
                  Access-Control-Max-Age: 600\r\n\
                  Content-Length: 0\r\nConnection: close\r\n\r\n"
@@ -348,6 +438,19 @@ fn handle_conn(stream: &mut std::net::TcpStream, dir: &PathBuf, local_api: Optio
             let body = format!("{{\"ok\":false,\"error\":\"{reason}\"}}");
             let resp = format!(
                 "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nVary: Origin\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            let _ = stream.flush();
+            return;
+        }
+        // 10.8.3: and it must carry this process's session key (see SIGNER_KEY). The allowlisted origin gets
+        // an answer it can read, so the hosted page falls through to the recovery phrase instead of hanging.
+        if !carries_signer_key(&req) {
+            let body = "{\"ok\":false,\"error\":\"no local wallet key: open the wallet from sigil-top ([W], or localhost:9800/w on this computer)\"}";
+            let acao = pna_allowed_origin(&req).map(|o| format!("Access-Control-Allow-Origin: {o}\r\n")).unwrap_or_default();
+            let resp = format!(
+                "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{acao}Vary: Origin\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             );
             let _ = stream.write_all(resp.as_bytes());
@@ -392,10 +495,28 @@ fn handle_conn(stream: &mut std::net::TcpStream, dir: &PathBuf, local_api: Optio
     // regardless of what sigil-api registers. This is the actual fix: forward /v1/*
     // through the exact same LOCAL-FIRST → proxy_api path /api/* already gets.
     if path.starts_with("/api/") || path.starts_with("/v1/") {
+        // 10.8.3: GET /api/v1/use-wallet CHANGES this computer's mining address, so it needs the same key as a
+        // signing call; mine-wallet/use-wallet name your wallet, so they no longer answer every website (`*`).
+        let wallet_pair = path.starts_with("/api/v1/mine-wallet") || path.starts_with("/api/v1/use-wallet");
+        if path.starts_with("/api/v1/use-wallet") && (refuse_local_signing(&req).is_some() || !carries_signer_key(&req)) {
+            let body = "{\"ok\":false,\"error\":\"no local wallet key\"}";
+            let resp = format!(
+                "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nVary: Origin\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            let _ = stream.flush();
+            return;
+        }
         if let Some(api) = local_api {
             if let Some(body) = api.handle(path) {
+                let acao = if wallet_pair {
+                    pna_allowed_origin(&req).map(|o| format!("Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\n")).unwrap_or_default()
+                } else {
+                    "Access-Control-Allow-Origin: *\r\n".to_string()
+                };
                 let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{acao}Connection: close\r\n\r\n",
                     body.len()
                 );
                 let _ = stream.write_all(resp.as_bytes());
@@ -456,8 +577,19 @@ fn handle_conn(stream: &mut std::net::TcpStream, dir: &PathBuf, local_api: Optio
         (status, body, ct)
     };
 
+    // 10.8.3: the [W] page carries the signer key — but only to a loopback Host (a DNS-rebound name gets the
+    // page without it), and no HTML goes out with `Access-Control-Allow-Origin: *`, so no other website can
+    // read the page (and with it the key).
+    let is_html = ct.starts_with("text/html");
+    let body = if is_html && status.starts_with("200") && is_wallet_page(&safe) && host_is_loopback(&req) {
+        let own: Vec<String> = std::iter::once(crate::miner_wallet()).chain(crate::payout::chosen()).collect();
+        inject_signer_key(body, signer_key(), &own)
+    } else {
+        body
+    };
+    let acao = if is_html { "" } else { "Access-Control-Allow-Origin: *\r\n" };
     let resp = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: {ct}\r\nContent-Length: {}\r\n{acao}Cache-Control: no-store\r\nConnection: close\r\n\r\n",
         body.len()
     );
     let _ = stream.write_all(resp.as_bytes());
@@ -2551,6 +2683,47 @@ mod tests {
         // Header-name case must not open a bypass.
         let shouty = "POST /api/v1/pay HTTP/1.1\r\nHOST: 127.0.0.1:9800\r\nORIGIN: https://evil.example\r\n\r\n{}";
         assert!(refuse_local_signing(shouty).is_some());
+    }
+
+    // ══ LOCAL SIGNER SESSION KEY (10.8.3, 2026-12-04) ═══════════════════════════════
+
+    #[test]
+    fn a_signing_request_needs_this_processes_key() {
+        let k = signer_key();
+        assert_eq!(k.len(), 64, "32 random bytes as hex");
+        let base = "POST /api/v1/pay HTTP/1.1\r\nHost: 127.0.0.1:9800\r\n";
+        // no key = the 10-18 hole (any local program, no Origin) -> refused now
+        assert!(!carries_signer_key(&format!("{base}\r\n{{}}")));
+        // a wrong key of the right length, and a truncated one
+        let wrong: String = k.chars().map(|c| if c == '0' { '1' } else { '0' }).collect();
+        assert!(!carries_signer_key(&format!("{base}X-Sigil-Signer: {wrong}\r\n\r\n{{}}")));
+        assert!(!carries_signer_key(&format!("{base}X-Sigil-Signer: {}\r\n\r\n{{}}", &k[..63])));
+        // the right key, any header-name case
+        assert!(carries_signer_key(&format!("{base}X-Sigil-Signer: {k}\r\n\r\n{{}}")));
+        assert!(carries_signer_key(&format!("{base}x-sigil-signer: {k}\r\n\r\n{{}}")));
+        // the key lives in the request HEAD; a body that mentions it does not count
+        assert!(!carries_signer_key(&format!("{base}\r\nX-Sigil-Signer: {k}")));
+    }
+
+    #[test]
+    fn the_wallet_page_gets_the_key_first_and_only_on_loopback() {
+        let html = "<!doctype html><html><head><meta charset=\"utf-8\"><script>window.x=1</script></head><body></body></html>";
+        let own = vec!["C4DFE8F9".repeat(8), "not-an-address\"<script>".into()];
+        let out = String::from_utf8(inject_signer_key(html.as_bytes().to_vec(), "ab".repeat(32).as_str(), &own)).unwrap();
+        assert!(out.contains(&format!("window.__SIGIL_OWN_WALLETS=[\"{}\"]", "c4dfe8f9".repeat(8))), "own wallets, lower-case, junk dropped");
+        let key_at = out.find("X-Sigil-Signer").expect("script injected");
+        assert!(key_at < out.find("window.x=1").unwrap(), "runs before the page's own scripts");
+        assert!(out.contains(&"ab".repeat(32)));
+        assert!(out.starts_with("<!doctype html><html><head><script>"));
+        // no <head> at all: still first
+        assert!(String::from_utf8(inject_signer_key(b"<p>x</p>".to_vec(), "k", &[])).unwrap().starts_with("<script>"));
+        assert!(host_is_loopback("GET / HTTP/1.1\r\nHost: 127.0.0.1:9800\r\n\r\n"));
+        assert!(host_is_loopback("GET / HTTP/1.1\r\nHost: localhost:9811\r\n\r\n"));
+        assert!(host_is_loopback("GET / HTTP/1.1\r\nHost: [::1]:9800\r\n\r\n"));
+        assert!(!host_is_loopback("GET / HTTP/1.1\r\nHost: evil.example:9800\r\n\r\n"), "DNS rebinding gets no key");
+        assert!(!host_is_loopback("GET / HTTP/1.1\r\n\r\n"));
+        assert!(is_wallet_page("sigil-wallet-tron.html") && is_wallet_page("sigil-wallet-tron-embedded.html"));
+        assert!(!is_wallet_page("enter-sigil.html"));
     }
 
     #[test]

@@ -39,6 +39,8 @@ pub(crate) fn dispatch(argv: &[String]) -> bool {
         // 2026-10-26: `sigil-top kgauge [URL]` — one K_fix + witness reading with every input, read
         // from the node's /v1 routes. No node, no screen: safe beside a running sigil-top.
         Some("kgauge") => { crate::kgauge_ui::run_cli(&argv[1..]); return true; }
+        // 10.8.3: `sigil-top miner-name [NAME | --reset]` — the name the network shows beside your mined coins.
+        Some("miner-name") => { crate::rig_name::run_cli(&argv[1..]); return true; }
         // Windows launch-at-login control: `sigil-top autostart on|off|status`. The TUI also
         // exposes this via the tray's "Start at login" checkbox.
         Some("autostart") => {
@@ -199,6 +201,7 @@ pub(crate) fn dispatch(argv: &[String]) -> bool {
         //   seed) still works exactly as before — nobody who was already mining is
         //   broken by this.
         Some("mine-rig") => {
+            crate::rig_name::apply_saved(); // 10.8.3: the [E] / miner-name choice
             use std::sync::atomic::{AtomicBool, Ordering};
             use std::sync::{Arc, Mutex};
             let url = argv.get(2).cloned()

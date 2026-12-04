@@ -1386,6 +1386,28 @@ mod tests {
         assert_eq!(keys.len(), G3_PROFILE.len(), "a key twice");
     }
 
+    /// 2026-12-04: what a downloaded node is told about post-quantum checkpoints agrees with the rule compiled into it,
+    /// so the day the rule activates every user's node follows the same checkpoints and trusts a block-maker.
+    #[test]
+    fn the_g3_profile_agrees_with_the_compiled_checkpoint_rule() {
+        let get = |k: &str| G3_PROFILE.iter().find(|(x, _)| *x == k).map(|(_, v)| *v);
+        let interval: u64 = get("SIGIL_HYBRID_CHECKPOINT_INTERVAL").unwrap().parse().unwrap();
+        if sigil_header::IS_G3 {
+            assert_eq!(interval, sigil_header::HYBRID_CHECKPOINT_INTERVAL_NETWORK);
+        }
+        let trusted = sigil_node::producer_signing::parse_trusted_producer_ids(DEFAULT_TRUSTED_PRODUCER_IDS);
+        assert!(!trusted.is_empty(), "a node with no trusted block-maker would refuse every checkpoint once active");
+        let lines = sigil_node::producer_signing::hybrid_rule_report(&sigil_node::producer_signing::HybridRuleView {
+            env_interval: get("SIGIL_HYBRID_CHECKPOINT_INTERVAL"),
+            compiled_interval: sigil_header::HYBRID_CHECKPOINT_INTERVAL_NETWORK,
+            activation: sigil_header::HYBRID_CHECKPOINT_REQUIRED_HEIGHT,
+            makes_blocks: false,
+            own_hybrid_id: None,
+            trusted: &trusted,
+        });
+        assert_eq!(lines.len(), 1, "a user's node starts with no checkpoint warning: {lines:?}");
+    }
+
     /// One identity per install: made once, read back the same, different in another folder, a damaged file replaced.
     #[test]
     fn each_install_has_its_own_lasting_identity() {

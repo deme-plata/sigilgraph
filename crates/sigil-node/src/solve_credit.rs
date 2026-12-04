@@ -89,10 +89,32 @@ pub fn take_creditable_solve(
     parent_hash: BlockHash,
     height: u64,
 ) -> Option<sigil_api::mining::AcceptedSolve> {
+    take_creditable_solve_from(|| mining_bridge.take_solve(), parent_hash, height)
+}
+
+/// [`take_creditable_solve`] over any source of queued solves (`next` pops the oldest one) — the test seam; the
+/// node passes `MiningBridge::take_solve`.
+///
+/// 2026-12-04, the post-quantum checkpoint rule (dormant until `sigil_header::HYBRID_CHECKPOINT_REQUIRED_HEIGHT`): at
+/// a height the rule requires, the block is the block-maker's own SQIsign + Ed25519 signed block, and a block that
+/// credits a solve names the MINER as `header.producer` — the block-maker cannot sign for it, and every node would
+/// refuse it. So at such a height NOTHING is taken: `next` is not called, every queued solve stays where it is, and the
+/// next height credits it. A solve's proof-of-work is bound to its own (parent, height), so one block later it is paid
+/// as a near-miss (PoW fields zeroed, same wallet and shares — the same payout). It is popped once, so it is paid once,
+/// and [`credit_age`] does not count the skipped checkpoint height against the credit window, so every solve keeps
+/// exactly the window it has today.
+pub fn take_creditable_solve_from(
+    mut next: impl FnMut() -> Option<sigil_api::mining::AcceptedSolve>,
+    parent_hash: BlockHash,
+    height: u64,
+) -> Option<sigil_api::mining::AcceptedSolve> {
+    if sigil_header::hybrid_checkpoint_required(height) {
+        return None; // deferred, not dropped — see above
+    }
     for _ in 0..SOLVE_SCAN_MAX {
-        match mining_bridge.take_solve() {
+        match next() {
             Some(s) if s.parent_hash == parent_hash && s.height == height => return Some(s),
-            Some(s) if height.saturating_sub(s.height) <= sigil_api::mining::credit_window() => {
+            Some(s) if credit_age(s.height, height) <= sigil_api::mining::credit_window() => {
                 return Some(near_miss_credit(s));
             }
             Some(_) => continue, // stale — drop it, keep scanning THIS tick
@@ -100,6 +122,13 @@ pub fn take_creditable_solve(
         }
     }
     None // scanned the cap without finding a creditable solve
+}
+
+/// How many blocks a solve made for `solved_at` has aged by `height`, for the credit window: the plain difference,
+/// minus the checkpoint heights in between at which no solve can be credited (2026-12-04 rule; 0 of them while the
+/// rule is dormant, so today this is exactly `height - solved_at`).
+pub fn credit_age(solved_at: u64, height: u64) -> u64 {
+    height.saturating_sub(solved_at).saturating_sub(sigil_header::hybrid_checkpoints_in(solved_at, height))
 }
 
 #[cfg(test)]

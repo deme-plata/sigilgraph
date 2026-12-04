@@ -599,6 +599,94 @@ pub fn pow_verify_required_with(height: u64, activation: u64) -> bool {
     height >= activation
 }
 
+/// POST-QUANTUM CHECKPOINT RULE (2026-12-04, Viktor: "enforce the SQIsign signature"). From this height,
+/// every block at a checkpoint height — a non-zero multiple of [`HYBRID_CHECKPOINT_INTERVAL_NETWORK`] — must be
+/// signed `HybridSqiEd25519` (SQIsign-L5 + Ed25519, both required) by a trusted block-maker identity and must not
+/// carry a mining solve. Every node refuses a checkpoint block that is not, whatever its `SIGIL_HYBRID_ENFORCE`
+/// says. Before this rule the post-quantum leg was checked only when a block CHOSE to carry it: a block signed
+/// Ed25519-only at a checkpoint height was never asked (`sigil-node` `check_hybrid_on_apply` passes any non-hybrid
+/// block). `u64::MAX` = dormant on EVERY network until an operator schedules a real future height, follower-first.
+/// A producer cannot be rolled back out of its own blocks: if this moves, move it BEFORE the tip reaches it.
+pub const HYBRID_CHECKPOINT_REQUIRED_HEIGHT: u64 = hybrid_checkpoint_required_for(&NETWORK_ID);
+const fn hybrid_checkpoint_required_for(net: &[u8; 8]) -> u64 {
+    // Scheduling = a multiple of the network interval, chosen far enough ahead that every node (block-maker,
+    // followers, users' sigil-top) runs a binary carrying it first. Per network, like the gates above.
+    let _ = net;
+    u64::MAX
+}
+// A checkpoint is the block-maker's own signed block; a block under [`POW_VERIFY_ACTIVATION_HEIGHT`] must carry a
+// miner's solve and names the MINER as producer. The two cannot both hold at a checkpoint height, so the build refuses
+// a network that schedules both (today the PoW gate is finite only on the r3 rehearsal build). E2-min (open block-
+// making) has to replace the trusted block-maker here — e.g. a finality-committee signature — before both can run.
+const _: () = assert!(
+    HYBRID_CHECKPOINT_REQUIRED_HEIGHT == u64::MAX || POW_VERIFY_ACTIVATION_HEIGHT == u64::MAX,
+    "the post-quantum checkpoint rule (trusted block-maker signs) and the PoW-verify rule (miner's block) conflict"
+);
+
+/// Which heights are post-quantum checkpoints, baked in per network: a consensus rule cannot depend on a per-node
+/// setting (`SIGIL_HYBRID_CHECKPOINT_INTERVAL` stays the block-maker's signing POLICY and may only agree with this).
+/// g3 family: 32,768 — what every g3 node runs today (measured 2026-12-04 on the block-maker, node-4..8 and the r3
+/// rehearsal), one checkpoint every ~68 min at 8 blk/s. Every other network: 0 = no compiled cadence, so the rule
+/// cannot be switched on there (the assertion below refuses that build).
+pub const HYBRID_CHECKPOINT_INTERVAL_NETWORK: u64 = hybrid_checkpoint_interval_for(&NETWORK_ID);
+const fn hybrid_checkpoint_interval_for(net: &[u8; 8]) -> u64 {
+    if g3_family(net) {
+        32_768
+    } else {
+        0
+    }
+}
+const _: () = assert!(
+    HYBRID_CHECKPOINT_REQUIRED_HEIGHT == u64::MAX || HYBRID_CHECKPOINT_INTERVAL_NETWORK != 0,
+    "the post-quantum checkpoint rule needs a compiled checkpoint interval for this network"
+);
+thread_local! {
+    // THREAD-LOCAL, like the gates above: a simulation lowers it on ITS thread only.
+    // `(activation, interval)`; activation `u64::MAX` = no override (the compiled values apply).
+    static HYBRID_CHECKPOINT_OVERRIDE: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((u64::MAX, 0)) };
+}
+/// The live activation height: [`HYBRID_CHECKPOINT_REQUIRED_HEIGHT`] unless a simulation lowered it on this thread.
+pub fn hybrid_checkpoint_required_height() -> u64 {
+    let (a, _) = HYBRID_CHECKPOINT_OVERRIDE.with(|c| c.get());
+    if a == u64::MAX { HYBRID_CHECKPOINT_REQUIRED_HEIGHT } else { a }
+}
+/// The live checkpoint interval: [`HYBRID_CHECKPOINT_INTERVAL_NETWORK`] unless a simulation set one on this thread.
+pub fn hybrid_checkpoint_interval_network() -> u64 {
+    let (a, i) = HYBRID_CHECKPOINT_OVERRIDE.with(|c| c.get());
+    if a == u64::MAX { HYBRID_CHECKPOINT_INTERVAL_NETWORK } else { i }
+}
+/// SIMULATION ONLY (tests, chronos): switch the rule on at `activation` with checkpoints every `interval` blocks, on
+/// THIS thread. Never called by a node. `activation = u64::MAX` restores the compiled-in values.
+#[doc(hidden)]
+pub fn override_hybrid_checkpoint_rule_for_simulation(activation: u64, interval: u64) {
+    HYBRID_CHECKPOINT_OVERRIDE.with(|c| c.set((activation, interval)));
+}
+/// Must the block at `height` be a post-quantum checkpoint signed by a trusted block-maker?
+pub fn hybrid_checkpoint_required(height: u64) -> bool {
+    hybrid_checkpoint_required_with(height, hybrid_checkpoint_required_height(), hybrid_checkpoint_interval_network())
+}
+/// Pure form of [`hybrid_checkpoint_required`]. Genesis (height 0) is the trusted root and is never a checkpoint.
+pub fn hybrid_checkpoint_required_with(height: u64, activation: u64, interval: u64) -> bool {
+    height != 0 && interval != 0 && height >= activation && height % interval == 0
+}
+/// How many heights `h` with `from <= h < to` are required checkpoints. A mining solve for height `from` cannot be
+/// credited at any of them, so the producer does not count them against the solve's credit window.
+pub fn hybrid_checkpoints_in(from: u64, to: u64) -> u64 {
+    hybrid_checkpoints_in_with(from, to, hybrid_checkpoint_required_height(), hybrid_checkpoint_interval_network())
+}
+/// Pure form of [`hybrid_checkpoints_in`] (closed form — no loop over the range).
+pub fn hybrid_checkpoints_in_with(from: u64, to: u64, activation: u64, interval: u64) -> u64 {
+    if interval == 0 {
+        return 0;
+    }
+    let lo = from.max(activation).max(1);
+    if to <= lo {
+        return 0;
+    }
+    let hi = to - 1; // inclusive
+    hi / interval - (lo - 1) / interval
+}
+
 /// V7 POOL ACTIVATION (2026-10-12): the block at which the shielded pool seals its 64-bit
 /// (v1, MiMC) epoch and opens a 256-bit (v7, Rescue-Prime) generation — see
 /// `sigil_state::shielded::ShieldedPool::activate_v7`. Per network, baked in at build time:
@@ -1160,6 +1248,55 @@ mod tests {
         } else {
             assert_eq!(POW_VERIFY_ACTIVATION_HEIGHT, u64::MAX, "every chain but r3 keeps PoW verification dormant");
         }
+    }
+
+    /// 2026-12-04: the post-quantum checkpoint rule is dormant in every build; g3 carries its interval.
+    #[test]
+    fn hybrid_checkpoint_rule_is_dormant_everywhere_and_g3_compiles_its_interval() {
+        assert_eq!(HYBRID_CHECKPOINT_REQUIRED_HEIGHT, u64::MAX, "no network enforces the rule until it is scheduled");
+        if IS_G3 {
+            assert_eq!(HYBRID_CHECKPOINT_INTERVAL_NETWORK, 32_768, "what every g3 node runs today");
+        } else {
+            assert_eq!(HYBRID_CHECKPOINT_INTERVAL_NETWORK, 0, "no compiled cadence off the g3 family");
+        }
+        for h in [0u64, 1, 32_768, 65_536, 31_883_264, u64::MAX - 1] {
+            assert!(!hybrid_checkpoint_required(h), "dormant: height {h} is never required");
+        }
+        // The pure rule.
+        assert!(!hybrid_checkpoint_required_with(0, 0, 4), "genesis is never a checkpoint");
+        assert!(hybrid_checkpoint_required_with(4, 4, 4));
+        assert!(hybrid_checkpoint_required_with(8, 4, 4));
+        assert!(!hybrid_checkpoint_required_with(5, 4, 4), "off the cadence");
+        assert!(!hybrid_checkpoint_required_with(4, 5, 4), "below activation");
+        assert!(!hybrid_checkpoint_required_with(8, 0, 0), "interval 0 = no checkpoints");
+        assert!(hybrid_checkpoint_required_with(32_768 * 973, 32_768 * 973, 32_768));
+    }
+
+    #[test]
+    fn hybrid_checkpoints_in_matches_counting_one_by_one() {
+        for (act, iv) in [(4u64, 4u64), (1, 3), (10, 4), (0, 5), (100, 100), (u64::MAX, 4), (3, 0)] {
+            for from in 0..40u64 {
+                for to in 0..45u64 {
+                    let slow = (from..to).filter(|&h| hybrid_checkpoint_required_with(h, act, iv)).count() as u64;
+                    assert_eq!(hybrid_checkpoints_in_with(from, to, act, iv), slow, "act {act} iv {iv} [{from},{to})");
+                }
+            }
+        }
+        assert_eq!(hybrid_checkpoints_in_with(0, u64::MAX, 32_768, 32_768), (u64::MAX - 1) / 32_768);
+        assert_eq!(hybrid_checkpoints_in(0, u64::MAX), 0, "dormant: nothing to skip");
+    }
+
+    #[test]
+    fn hybrid_checkpoint_simulation_override_is_thread_local_and_restorable() {
+        override_hybrid_checkpoint_rule_for_simulation(4, 4);
+        assert!(hybrid_checkpoint_required(8) && !hybrid_checkpoint_required(9));
+        assert_eq!(hybrid_checkpoints_in(3, 9), 2);
+        let other = std::thread::spawn(|| hybrid_checkpoint_required(8)).join().unwrap();
+        assert!(!other, "another thread still sees the compiled (dormant) rule");
+        override_hybrid_checkpoint_rule_for_simulation(u64::MAX, 0);
+        assert_eq!(hybrid_checkpoint_required_height(), HYBRID_CHECKPOINT_REQUIRED_HEIGHT);
+        assert_eq!(hybrid_checkpoint_interval_network(), HYBRID_CHECKPOINT_INTERVAL_NETWORK);
+        assert!(!hybrid_checkpoint_required(8));
     }
 
     #[test]

@@ -480,9 +480,30 @@ pub fn verify_spend_wire_v7(
     cm_outs: &[[u8; 32]],
     proof: &[u8],
 ) -> Result<(), WireVerifyError> {
-    use crate::spend_full_v7::{verify_spend_full_v7, SpendFullV7PublicInputs, N_OUTS, TRACE_LEN, WIDTH};
-    use crate::spend_full_v7_2::{verify_spend_full_v7x2, SpendFullV7x2PublicInputs, WIDTH as WIDTH_2};
-    use crate::spend_full_v7_k::{verify_spend_full_v7k, width as width_k, SpendFullV7kPublicInputs, ACCEPTED_WIDE};
+    verify_spend_wire_v7_with(
+        crate::spend_full_v7::V7ProofRule::MinConjecturedSecurity,
+        anchor,
+        nullifiers,
+        public_value,
+        cm_outs,
+        proof,
+    )
+}
+
+/// [`verify_spend_wire_v7`] under an explicit proof-parameter `rule` (2026-12-04). The node
+/// chooses the rule from the block height (`sigil_header::v7_proof_options_pinned`); every
+/// other check is identical, in the same order, for both rules.
+pub fn verify_spend_wire_v7_with(
+    rule: crate::spend_full_v7::V7ProofRule,
+    anchor: &[u8; 32],
+    nullifiers: &[[u8; 32]],
+    public_value: u128,
+    cm_outs: &[[u8; 32]],
+    proof: &[u8],
+) -> Result<(), WireVerifyError> {
+    use crate::spend_full_v7::{verify_spend_full_v7_with, SpendFullV7PublicInputs, N_OUTS, TRACE_LEN, WIDTH};
+    use crate::spend_full_v7_2::{verify_spend_full_v7x2_with, SpendFullV7x2PublicInputs, WIDTH as WIDTH_2};
+    use crate::spend_full_v7_k::{verify_spend_full_v7k_with, width as width_k, SpendFullV7kPublicInputs, ACCEPTED_WIDE};
 
     if cm_outs.len() != N_OUTS {
         return Err(WireVerifyError::WrongOutputCount { expected: N_OUTS, got: cm_outs.len() });
@@ -537,7 +558,7 @@ pub fn verify_spend_wire_v7(
             public_value: BaseElement::new(public_value as u64),
             cm_outs: outs,
         };
-        verify_spend_full_v7(p, pi).map_err(|e| WireVerifyError::VerifierRejected(format!("{e:?}")))
+        verify_spend_full_v7_with(p, pi, rule).map_err(|e| WireVerifyError::VerifierRejected(format!("{e:?}")))
     } else if nfs.len() == 2 {
         let pi = SpendFullV7x2PublicInputs {
             root: root.0,
@@ -546,7 +567,7 @@ pub fn verify_spend_wire_v7(
             public_value: BaseElement::new(public_value as u64),
             cm_outs: outs,
         };
-        verify_spend_full_v7x2(p, pi).map_err(|e| WireVerifyError::VerifierRejected(format!("{e:?}")))
+        verify_spend_full_v7x2_with(p, pi, rule).map_err(|e| WireVerifyError::VerifierRejected(format!("{e:?}")))
     } else {
         let pi = SpendFullV7kPublicInputs {
             root: root.0,
@@ -554,7 +575,7 @@ pub fn verify_spend_wire_v7(
             public_value: BaseElement::new(public_value as u64),
             cm_outs: outs,
         };
-        verify_spend_full_v7k(p, pi).map_err(|e| WireVerifyError::VerifierRejected(format!("{e:?}")))
+        verify_spend_full_v7k_with(p, pi, rule).map_err(|e| WireVerifyError::VerifierRejected(format!("{e:?}")))
     }
 }
 
@@ -569,9 +590,31 @@ pub fn verify_spend_wire_dual(
     cm_outs: &[[u8; 32]],
     proof: &[u8],
 ) -> Result<(), WireVerifyError> {
+    verify_spend_wire_dual_with(
+        crate::spend_full_v7::V7ProofRule::MinConjecturedSecurity,
+        generation,
+        anchor,
+        nullifiers,
+        public_value,
+        cm_outs,
+        proof,
+    )
+}
+
+/// [`verify_spend_wire_dual`] with the v7 proof-parameter `rule` the node chose for this
+/// height (2026-12-04). `rule` applies to the V7 generation only; V1 acceptance is untouched.
+pub fn verify_spend_wire_dual_with(
+    rule: crate::spend_full_v7::V7ProofRule,
+    generation: PoolGeneration,
+    anchor: &[u8; 32],
+    nullifiers: &[[u8; 32]],
+    public_value: u128,
+    cm_outs: &[[u8; 32]],
+    proof: &[u8],
+) -> Result<(), WireVerifyError> {
     match generation {
         PoolGeneration::V1 => crate::note_v1::verify_spend_wire_multi(anchor, nullifiers, public_value, cm_outs, proof),
-        PoolGeneration::V7 => verify_spend_wire_v7(anchor, nullifiers, public_value, cm_outs, proof),
+        PoolGeneration::V7 => verify_spend_wire_v7_with(rule, anchor, nullifiers, public_value, cm_outs, proof),
     }
 }
 
@@ -713,6 +756,90 @@ mod tests {
         // asserts the encoding USES the high bytes (v1 always left them zero)
         let high_nonzero = w[8..32].iter().any(|&b| b != 0);
         assert!(high_nonzero, "v7 must carry data beyond the first 8 bytes");
+    }
+
+    /// 2026-12-04, the v7 proof-options pin at the WIRE, for every accepted arity (1, 2, 4):
+    /// (a) a proof made with another option set verifies under today's rule and is refused
+    ///     under the pinned rule;
+    /// (b) an honest `v7_options()` proof passes both rules;
+    /// and a cubic-extension proof proves and verifies end to end under today's rule (the AIR
+    /// works over the cubic field), while the pin — which names only `v7_options()` — refuses it.
+    #[test]
+    #[cfg_attr(debug_assertions, ignore)]
+    fn v7_wire_options_pin_for_every_arity() {
+        use crate::spend_full_v7::{
+            build_spend_full_v7_trace_seeded, v7_options, v7_options_cubic, OutputV7, SpendFullV7Prover, V7ProofRule, DEPTH,
+        };
+        use crate::spend_full_v7_2::{build_spend_full_v7x2_trace_seeded, SpendFullV7x2Prover};
+        use crate::spend_full_v7_k::{build_spend_full_v7k_trace_seeded, SpendFullV7kProver};
+        use crate::zk_mask::HidingProver;
+        use winterfell::math::StarkField;
+        use winterfell::{FieldExtension, ProofOptions};
+
+        const SK: [u64; 4] = [0xAAAA, 0xBBBB, 0xCCCC, 0xDDDD];
+        let notes: Vec<NoteV7> = (0..4u64).map(|i| NoteV7::new(1_000_000 * (i + 1), [i + 1, 2, 3, 4], SK).unwrap()).collect();
+        let positions = [5usize, 300, 9_000, 21_845];
+        let mut leaves = vec![padding_leaf(); 1 << DEPTH];
+        for (n, &p) in notes.iter().zip(&positions) {
+            leaves[p] = n.commitment();
+        }
+        let tree = PoolTreeV7::new(leaves).unwrap();
+        let paths: Vec<MerklePathV7> = positions.iter().map(|&p| tree.path(p).unwrap()).collect();
+        let bob = NoteV7::new(0, [0; 4], [0xB0B; 4]).unwrap().owner_pk();
+        let fee = 7u64;
+        let anchor = tree.root().to_wire();
+
+        // One honest witness per arity, proven under `o`; returns (nullifiers, outputs, proof).
+        let make = |k: usize, o: ProofOptions| -> (Vec<[u8; 32]>, [[u8; 32]; 2], Vec<u8>) {
+            let total: u64 = notes[..k].iter().map(|n| n.value.as_int()).sum();
+            let outs = [
+                OutputV7::new(100_000, [5, 6, 7, 8], bob),
+                OutputV7::new(total - 100_000 - fee, [9, 10, 11, 12], notes[0].owner_pk()),
+            ];
+            let pv = BaseElement::new(fee);
+            let proof = match k {
+                1 => {
+                    let t = build_spend_full_v7_trace_seeded(&notes[0], &paths[0], pv, &outs, &o, [7u8; 32]);
+                    SpendFullV7Prover::new(o).prove_hiding(t).expect("1-input proves")
+                }
+                2 => {
+                    let t = build_spend_full_v7x2_trace_seeded(&[notes[0], notes[1]], &[paths[0].clone(), paths[1].clone()], pv, &outs, &o, [7u8; 32]);
+                    SpendFullV7x2Prover::new(o).prove_hiding(t).expect("2-input proves")
+                }
+                _ => {
+                    let t = build_spend_full_v7k_trace_seeded(&notes[..k], &paths[..k], pv, &outs, &o, [7u8; 32]);
+                    SpendFullV7kProver::new(o).prove_hiding(t).expect("wide merge proves")
+                }
+            };
+            let nfs = (0..k).map(|i| notes[i].nullifier(positions[i] as u64).to_wire()).collect();
+            (nfs, [outs[0].commitment().to_wire(), outs[1].commitment().to_wire()], proof.to_bytes())
+        };
+        let refused_by_pin = |r: Result<(), WireVerifyError>| {
+            matches!(&r, Err(WireVerifyError::VerifierRejected(m)) if m.contains("UnacceptableProofOptions"))
+        };
+        let other_set = ProofOptions::new(30, 8, 1, FieldExtension::Quadratic, 8, 31);
+
+        for k in [1usize, 2, 4] {
+            let check = |o: ProofOptions, rule: V7ProofRule| {
+                let (nfs, cms, proof) = make(k, o);
+                verify_spend_wire_v7_with(rule, &anchor, &nfs, fee as u128, &cms, &proof)
+            };
+            // (b) honest under both rules
+            check(v7_options(), V7ProofRule::MinConjecturedSecurity).unwrap_or_else(|e| panic!("k={k}: honest, today's rule: {e:?}"));
+            check(v7_options(), V7ProofRule::PinnedOptions).unwrap_or_else(|e| panic!("k={k}: honest, pinned rule: {e:?}"));
+            // (a) another option set: accepted today, refused when pinned
+            check(other_set.clone(), V7ProofRule::MinConjecturedSecurity)
+                .unwrap_or_else(|e| panic!("k={k}: today's rule accepts any set rated at or above the floor: {e:?}"));
+            assert!(refused_by_pin(check(other_set.clone(), V7ProofRule::PinnedOptions)), "k={k}: pinned rule refuses another set");
+            // cubic: the AIR proves and verifies over the cubic field; the pin refuses it
+            check(v7_options_cubic(), V7ProofRule::MinConjecturedSecurity).unwrap_or_else(|e| panic!("k={k}: cubic end to end: {e:?}"));
+            assert!(refused_by_pin(check(v7_options_cubic(), V7ProofRule::PinnedOptions)), "k={k}: the pin names only v7_options()");
+            // the old entry point is today's rule, unchanged
+            let (nfs, cms, proof) = make(k, other_set.clone());
+            verify_spend_wire_v7(&anchor, &nfs, fee as u128, &cms, &proof).expect("old entry point = today's rule");
+            verify_spend_wire_dual(PoolGeneration::V7, &anchor, &nfs, fee as u128, &cms, &proof).expect("old dual entry point = today's rule");
+            assert!(refused_by_pin(verify_spend_wire_dual_with(V7ProofRule::PinnedOptions, PoolGeneration::V7, &anchor, &nfs, fee as u128, &cms, &proof)));
+        }
     }
 }
 

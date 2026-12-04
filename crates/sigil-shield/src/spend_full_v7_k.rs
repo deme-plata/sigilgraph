@@ -41,7 +41,6 @@ use winterfell::{
     StarkDomain, TraceInfo, TracePolyTable, TraceTable, TransitionConstraintDegree,
 };
 
-use crate::mimc::ACCEPT_BITS;
 use crate::note_v7::{Digest4, MerklePathV7, NoteV7, DOM_NF, DOM_PK, DOM_VAL};
 pub use crate::spend_full_v7::OutputV7;
 use crate::spend_full_v7::{DEPTH, N_OUTS, RANGE_BITS, REAL_LEN, TRACE_LEN};
@@ -944,6 +943,16 @@ pub use crate::spend_full_v7::V7VerifyError;
 /// Verify a K-input merge. K is read from the public inputs; the proof's trace width must be
 /// exactly [`width`]`(K)`, checked BEFORE the AIR is built (winterfell asserts on width).
 pub fn verify_spend_full_v7k(proof: winterfell::Proof, pub_inputs: SpendFullV7kPublicInputs) -> Result<(), V7VerifyError> {
+    verify_spend_full_v7k_with(proof, pub_inputs, crate::spend_full_v7::V7ProofRule::MinConjecturedSecurity)
+}
+
+/// [`verify_spend_full_v7k`] under `rule` (today's rule is `MinConjecturedSecurity`; node paths
+/// choose by height).
+pub fn verify_spend_full_v7k_with(
+    proof: winterfell::Proof,
+    pub_inputs: SpendFullV7kPublicInputs,
+    rule: crate::spend_full_v7::V7ProofRule,
+) -> Result<(), V7VerifyError> {
     let k = pub_inputs.nfs.len();
     if !(2..=MAX_INS).contains(&k) {
         return Err(V7VerifyError::WrongTraceWidth { expected: width(2), got: 0 });
@@ -960,8 +969,7 @@ pub fn verify_spend_full_v7k(proof: winterfell::Proof, pub_inputs: SpendFullV7kP
     if (pub_inputs.public_value.as_int() as u128) >= (1u128 << RANGE_BITS) {
         return Err(V7VerifyError::PublicValueOutOfRange);
     }
-    let min = winterfell::AcceptableOptions::MinConjecturedSecurity(ACCEPT_BITS);
-    winterfell::verify::<SpendFullV7kAir, Blake3_256<BaseElement>, Coin>(proof, pub_inputs, &min)
+    winterfell::verify::<SpendFullV7kAir, Blake3_256<BaseElement>, Coin>(proof, pub_inputs, &rule.acceptable_options())
         .map_err(V7VerifyError::Verifier)
 }
 

@@ -50,10 +50,9 @@ use winterfell::{
     StarkDomain, TraceInfo, TracePolyTable, TraceTable, TransitionConstraintDegree,
 };
 
-use crate::mimc::ACCEPT_BITS;
 use crate::note_v7::{Digest4, MerklePathV7, NoteV7, DOM_NF, DOM_PK, DOM_VAL};
 pub use crate::spend_full_v7::OutputV7;
-use crate::spend_full_v7::{DEPTH, N_OUTS, RANGE_BITS, REAL_LEN, TRACE_LEN};
+use crate::spend_full_v7::{V7ProofRule, DEPTH, N_OUTS, RANGE_BITS, REAL_LEN, TRACE_LEN};
 #[cfg(test)]
 use crate::spend_full_v7::v7_options;
 use crate::zk_mask::{exemptions_for, fill_random_row, padded_len, zk_rows_for, HidingProver, Secret};
@@ -867,7 +866,18 @@ type Coin = DefaultRandomCoin<Blake3_256<BaseElement>>;
 
 pub use crate::spend_full_v7::V7VerifyError;
 
+/// Verify under [`V7ProofRule::MinConjecturedSecurity`] (today's rule). Node paths choose the
+/// rule by height through [`verify_spend_full_v7x2_with`].
 pub fn verify_spend_full_v7x2(proof: winterfell::Proof, pub_inputs: SpendFullV7x2PublicInputs) -> Result<(), V7VerifyError> {
+    verify_spend_full_v7x2_with(proof, pub_inputs, V7ProofRule::MinConjecturedSecurity)
+}
+
+/// Verify a 2-input v7 merge under `rule`.
+pub fn verify_spend_full_v7x2_with(
+    proof: winterfell::Proof,
+    pub_inputs: SpendFullV7x2PublicInputs,
+    rule: V7ProofRule,
+) -> Result<(), V7VerifyError> {
     let ti = proof.trace_info();
     let got = ti.main_trace_width();
     if got != WIDTH {
@@ -880,8 +890,7 @@ pub fn verify_spend_full_v7x2(proof: winterfell::Proof, pub_inputs: SpendFullV7x
     if (pub_inputs.public_value.as_int() as u128) >= (1u128 << RANGE_BITS) {
         return Err(V7VerifyError::PublicValueOutOfRange);
     }
-    let min = winterfell::AcceptableOptions::MinConjecturedSecurity(ACCEPT_BITS);
-    winterfell::verify::<SpendFullV7x2Air, Blake3_256<BaseElement>, Coin>(proof, pub_inputs, &min)
+    winterfell::verify::<SpendFullV7x2Air, Blake3_256<BaseElement>, Coin>(proof, pub_inputs, &rule.acceptable_options())
         .map_err(V7VerifyError::Verifier)
 }
 

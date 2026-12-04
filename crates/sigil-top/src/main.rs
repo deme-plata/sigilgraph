@@ -41,6 +41,8 @@ use heroes::*;
 mod mining_ui;  // LANE-U: mining tab + hero renderers
 mod payout;     // [P] — where your mined coins go (10.8.0)
 mod rig_name;   // [E] — this computer's miner name (10.8.3)
+mod claude_ai;  // Claude (Anthropic) as the AI tab's model, with a pasted key (10.8.4)
+mod ai_bridge;  // the SIGIL OS AI console runs on sigil-top's AI and shows in the AI tab (10.8.4)
 mod forge_ui;   // 10.4.27: the seal + block belt card · 10.6.0: ◆ YOUR NODE, from own_node::status
 use mining_ui::*;
 mod sync_ui;    // LANE-U: sync hero + sync-log tab renderers

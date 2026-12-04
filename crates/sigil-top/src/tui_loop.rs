@@ -548,6 +548,11 @@ pub(crate) fn run_tui(cfg: Config) -> std::io::Result<()> {
                             crate::rig_name::on_key(&mut app, k);
                             continue;
                         }
+                        // 10.8.4: the Claude key box (masked) takes every key while it is open.
+                        if app.claude_key_ui.is_some() {
+                            crate::claude_ai::on_key(&mut app, k);
+                            continue;
+                        }
                         match k.code {
                             // [A]I tab captures typing — these guarded arms MUST precede the
                             // global shortcuts so 'q'/Esc/digits type into the chat instead of
@@ -1027,6 +1032,7 @@ pub(crate) fn run_tui(cfg: Config) -> std::io::Result<()> {
             }
             // [A]I: the local model's reply lands here (computed off the UI thread)
             if app.ai_rx.is_some() { ai_drain(&mut app); }
+            crate::ai_bridge::tick(&mut app); // 10.8.4: web-console turns appear in the AI tab (🌐), key-check results
             mining_relay::set_node_verified(app.verify.as_ref().map(|v| v.ok).unwrap_or(false), app.target_height);
             // [A]I auto-setup progress (install / pull) — drain everything pending this frame
             if let Some(rx) = app.ai_setup_rx.as_ref() {
@@ -1299,6 +1305,22 @@ pub(crate) fn ai_submit(app: &mut App) {
         }
         return;
     }
+    // 10.8.4: `claude` / `claude key` / `claude forget` — Claude with a pasted Anthropic key.
+    if let Some(cmd) = crate::claude_ai::parse_command(&msg) {
+        match cmd {
+            crate::claude_ai::Cmd::Status => app.ai_msgs.push(("assistant".to_string(), crate::claude_ai::status_text(app.ai_model.as_deref()))),
+            crate::claude_ai::Cmd::Key => crate::claude_ai::open_key_box(app),
+            crate::claude_ai::Cmd::Forget => {
+                let t = match crate::claude_ai::forget_key_in(&crate::flux_home()) {
+                    Ok(true) => "✓ The saved Anthropic key is removed from this computer.".to_string(),
+                    Ok(false) => "There was no saved Anthropic key on this computer.".to_string(),
+                    Err(e) => format!("⚠ {e}"),
+                };
+                app.ai_msgs.push(("assistant".to_string(), t));
+            }
+        }
+        return;
+    }
     // `model` / `model <tag>` / `model auto`: which AI runs here.
     if let Some(cmd) = flux_moe::parse_model_command(&msg) {
         ai_model_command(app, cmd);
@@ -1355,7 +1377,11 @@ pub(crate) fn ai_submit(app: &mut App) {
     app.ai_load_stop = Some(stop.clone());
     let slot = app.ai_load.clone();
     std::thread::spawn(move || flux_moe::sample_load(slot, stop));
-    std::thread::spawn(move || ai_tools::chat_agent(&model, &history, &msg, &extra, &api_base, &tx));
+    if crate::claude_ai::is_claude_model(&model) {
+        std::thread::spawn(move || crate::claude_ai::chat_agent_claude(&model, &history, &msg, &extra, &api_base, &tx));
+    } else {
+        std::thread::spawn(move || ai_tools::chat_agent(&model, &history, &msg, &extra, &api_base, &tx));
+    }
 }
 
 /// Run an ACTION the user just confirmed with `yes`. Never reachable from the model alone.
@@ -1421,6 +1447,15 @@ fn ai_model_command(app: &mut App, cmd: flux_moe::ModelCommand) {
             return;
         }
     };
+    // 10.8.4: Claude runs at Anthropic with the pasted key: no download, no memory check.
+    if crate::claude_ai::is_claude_model(&tag) {
+        let tag = crate::claude_ai::resolve_alias(&tag);
+        if let Err(e) = flux_moe::save_model_choice(Some(&tag)) { app.ai_msgs.push(("assistant".to_string(), format!("⚠ {e}"))); return; }
+        app.ai_model = Some(tag.clone());
+        let key = match crate::claude_ai::key() { Some((k, _)) => format!("with your key {}", crate::claude_ai::mask(&k)), None => "but there is no key yet: type `claude key` and paste one".to_string() };
+        app.ai_msgs.push(("assistant".to_string(), format!("Switched to {tag} at Anthropic, {key}. Your words leave this computer only through SIGIL Veil; `claude` shows the details, `model auto` goes back to the local model.")));
+        return;
+    }
     if app.ai_model.as_deref().is_some_and(|m| m.eq_ignore_ascii_case(&tag)) {
         app.ai_msgs.push(("assistant".to_string(), format!("{tag} is already in use.")));
         return;
@@ -1543,7 +1578,7 @@ pub(crate) fn ai_enter_tab(app: &mut App) {
     let chosen = flux_moe::explicit_model_choice().map(|(tag, _)| tag);
     app.ai_model = flux_moe::model_on_open(app.ai_model.as_deref(), chosen.as_deref(), &app.ai_models);
     // A choice not on disk yet is a download someone said yes to and did not finish (ollama resumes it).
-    let chosen_missing = chosen.as_deref().is_some_and(|c| !ai_setup::have_model(&app.ai_models, c));
+    let chosen_missing = chosen.as_deref().is_some_and(|c| !ai_setup::have_model(&app.ai_models, c) && !crate::claude_ai::is_claude_model(c));
     if (app.ai_model.is_none() || chosen_missing) && flux_moe::autosetup_enabled() { ai_setup_start(app); }
     ai_skills_start(app); // flux-signed skills, off-thread
 }

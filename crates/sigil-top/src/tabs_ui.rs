@@ -151,21 +151,28 @@ pub(crate) fn draw_ai_tab(f: &mut Frame, app: &App, area: ratatui::layout::Rect)
 
     // status: connected model + count, or the setup hint
     let skills = if app.ai_skills_note.is_empty() { String::new() } else { format!("   ·   🔏 skills: {}", app.ai_skills_note) };
+    let is_claude = app.ai_model.as_deref().is_some_and(crate::claude_ai::is_claude_model);
     let status = match (&app.ai_model, app.ai_setup_running) {
         (_, true) => format!(" 🧠 setting up your local AI — progress below{skills}"),
+        // 10.8.4: Claude runs at Anthropic with the pasted key, not on this computer
+        (Some(m), false) if is_claude => format!(" 🧠 Claude at Anthropic: {m} (type `claude` for details, `model` to change)   ·   Enter sends · Tab leaves{skills}"),
         (Some(m), false) => format!(" 🧠 local model: {m} (type `model` to change)   ·   {} available{skills}   ·   Enter sends · F5 re-setup · F6 reload skills · Tab leaves",
                                     app.ai_models.len()),
         (None, false) => format!(" 🧠 no local model yet — auto-setup runs at start-up and when this tab opens; type `setup` + Enter (or F5) to run it again{skills}"),
     };
     // Second line (11-26): what the model in use can do with this node, from ollama's own report. "tools" decides
     // whether the SIGIL tools (the node's MCP surface, ai_tools) work at all.
-    let granted = crate::ai_tools::granted_scopes(!crate::flux_moe::ollama_is_local(), std::env::var("SIGIL_AI_REMOTE_SCOPES").ok().as_deref());
+    let granted = crate::ai_tools::granted_scopes(is_claude || !crate::flux_moe::ollama_is_local(), std::env::var("SIGIL_AI_REMOTE_SCOPES").ok().as_deref());
     let caps = match (&app.ai_model, app.ai_setup_running) {
-        (Some(m), false) => Some(crate::flux_moe::model_caps(m)),
+        (Some(m), false) if !is_claude => Some(crate::flux_moe::model_caps(m)),
         _ => None,
     };
-    let abilities = caps.as_ref().map(|c| crate::flux_moe::abilities_line(c, &granted)).unwrap_or_default();
-    let ab_color = match &caps { Some(c) if c.has("tools") => C_NEON_CYAN, Some(crate::flux_moe::Caps::Known(_)) => C_NEON_GOLD, _ => C_DIM };
+    let abilities = if is_claude {
+        let n = crate::ai_tools::tool_defs_for(&granted).as_array().map(|a| a.len()).unwrap_or(0);
+        let scopes = granted.iter().map(|s| crate::ai_tools::scope_label(*s)).collect::<Vec<_>>().join(", ");
+        format!(" 🔧 {n} SIGIL tools offered to Claude ({scopes}): it runs off this computer, so SIGIL_AI_REMOTE_SCOPES=wallet,payments grants more")
+    } else { caps.as_ref().map(|c| crate::flux_moe::abilities_line(c, &granted)).unwrap_or_default() };
+    let ab_color = match &caps { _ if is_claude => C_NEON_CYAN, Some(c) if c.has("tools") => C_NEON_CYAN, Some(crate::flux_moe::Caps::Known(_)) => C_NEON_GOLD, _ => C_DIM };
     f.render_widget(Paragraph::new(vec![
         Line::from(Span::styled(crate::flux_moe::sanitize_for_terminal(&status), Style::default().fg(C_DIM))),
         Line::from(Span::styled(crate::flux_moe::sanitize_for_terminal(&abilities), Style::default().fg(ab_color))),
@@ -595,6 +602,8 @@ pub(crate) fn draw_ui(f: &mut Frame, app: &App) {
     crate::payout::draw(f, app, area);
     // [E] the miner-name box
     crate::rig_name::draw(f, app, area);
+    // 10.8.4: the Claude key box
+    crate::claude_ai::draw(f, app, area);
 }
 
 pub(crate) fn render_fleet_card(app: &App) -> Paragraph<'static> {

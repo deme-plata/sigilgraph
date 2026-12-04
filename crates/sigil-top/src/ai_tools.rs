@@ -22,7 +22,7 @@ use serde_json::{json, Value};
 use std::sync::mpsc::Sender;
 
 const GLYPHS_PER_SIGIL: f64 = 1e10;
-const MAX_STEPS: usize = 4;
+pub(crate) const MAX_STEPS: usize = 4;
 
 fn tool(name: &str, desc: &str, props: Value, req: &[&str]) -> Value {
     json!({"type":"function","function":{"name":name,"description":desc,
@@ -167,7 +167,7 @@ fn short(a: &str) -> String {
 }
 
 /// At most this many tool calls run per model step (audit 11-26: nothing limited a runaway or hijacked model).
-const MAX_CALLS_PER_STEP: usize = 4;
+pub(crate) const MAX_CALLS_PER_STEP: usize = 4;
 
 /// True for a tool sigil-top actually offers. A name the model made up is refused and NEVER echoed: it used to be
 /// printed in a gold receipt row, so a model could fake a trusted-looking receipt (audit 11-26).

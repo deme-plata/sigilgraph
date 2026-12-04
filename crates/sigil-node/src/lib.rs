@@ -72,6 +72,8 @@ pub mod snapshot;
 /// live producer uses (see `solve_credit.rs`'s doc comment for the live money-loss bug
 /// this logic was tuned against) instead of a hand-ported duplicate that could drift.
 pub mod solve_credit;
+#[cfg(test)]
+mod hybrid_rule_tests; // 2026-12-04: the post-quantum checkpoint rule through the real minter + chokepoint
 
 pub use store::{BlockStore, PrunedHeader, RetentionMode};
 pub use block::Block;
@@ -1121,6 +1123,11 @@ fn run_start() -> Result<()> {
         let produce = std::env::var("SIGIL_PRODUCER")
             .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
             .unwrap_or(false);
+        // 2026-12-04: the post-quantum checkpoint rule — its state, and loud warnings when this node's settings
+        // disagree with the compiled network interval or could not follow / make checkpoints once it activates.
+        for line in crate::producer_signing::hybrid_rule_startup_lines(produce) {
+            eprintln!("{line}");
+        }
         let produce_ms: u64 = std::env::var("SIGIL_PRODUCE_MS")
             .ok().and_then(|v| v.parse().ok()).unwrap_or(100);
         // Sub-ms target: SIGIL_PRODUCE_US=200 → 5000 blocks/s setpoint.
@@ -2590,6 +2597,10 @@ fn run_start() -> Result<()> {
                     let solve: Option<sigil_api::mining::AcceptedSolve> = if mining_gated {
                         match take_creditable_solve(&mining_bridge, mint_ref.parent_hash(), mint_ref.height()) {
                             Some(s) => Some(s),
+                            // 2026-12-04: at a post-quantum checkpoint the rule requires, no solve is ever taken (the
+                            // picker defers it to the next height), so idling here would stop the chain for good:
+                            // make the block-maker's own signed checkpoint instead. Dormant: never true today.
+                            None if sigil_header::hybrid_checkpoint_required(mint_ref.height()) => None,
                             None => continue, // no creditable work this tick — the braid idles, as PoW should
                         }
                     } else {

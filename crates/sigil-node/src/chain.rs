@@ -253,6 +253,13 @@ pub struct RunOutcome {
 /// The checks a block passes before its transition touches any state (moved out of `apply_with_schedule` unchanged).
 fn check_block(block: &Block, expected_height: u64, parent_hash: BlockHash, schedule: &[(u64, WalletId)]) -> Result<()> {
     block.header.precheck().with_context(|| "header precheck failed")?;
+    // 2026-12-04: the post-quantum checkpoint RULE (dormant until `sigil_header::HYBRID_CHECKPOINT_REQUIRED_HEIGHT`).
+    // At a checkpoint height of the COMPILED network interval the block must be SQIsign-L5 + Ed25519 signed by a
+    // trusted block-maker and carry no mining solve — refused otherwise, whatever SIGIL_HYBRID_ENFORCE says. Closes
+    // the bypass where a block simply signed Ed25519-only was never asked. Every other height: untouched.
+    crate::producer_signing::check_hybrid_checkpoint_rule(&block.header).map_err(|e| {
+        anyhow!("post-quantum checkpoint rule refused the block at height {}: {}", block.header.height, e)
+    })?;
     // 2026-09-15: the post-quantum leg is finally CHECKED here, at the one chokepoint every
     // block passes (gossip, backfill, self-mined). Observe-only unless SIGIL_HYBRID_ENFORCE=1;
     // trusted ids are a list so retired producer keys keep verifying their own epoch.

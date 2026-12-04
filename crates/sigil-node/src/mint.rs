@@ -62,6 +62,16 @@ pub fn mint_next_block_with_schedule(
 ) -> Result<(Block, Vec<[u8; 32]>)> {
     let height = chain.height();
     let parent = chain.parent_hash();
+    // 2026-12-04: a height the post-quantum checkpoint rule requires is the block-maker's own signed block. A solve
+    // would name the MINER as `producer` (its work is bound to that wallet), which the block-maker cannot sign for,
+    // and every node would refuse the block. The solve picker never offers one here (it leaves the queue untouched
+    // and the solve is credited at the next height); refuse loudly if a caller does anyway. Dormant: never true today.
+    if solve.is_some() && sigil_header::hybrid_checkpoint_required(height) {
+        anyhow::bail!(
+            "height {height} is a post-quantum checkpoint: the block-maker signs it itself, a mining solve may not be \
+             credited here (take_creditable_solve defers it to the next height)"
+        );
+    }
     // P1 mining-onto-the-braid: when this block is minted for a verified
     // dual-lane solve, the 292-byte nonce field carries the winning
     // (nonce ‖ blake4_hash) — the same carrier layout the ledger header uses —
@@ -185,7 +195,7 @@ pub fn mint_next_block_with_schedule(
             // block silently unsigned. Falls to `[0u8;32]` — unchanged legacy
             // behavior — when nothing's opted in.
             None => {
-                if crate::producer_signing::is_hybrid_checkpoint(height) {
+                if crate::producer_signing::must_sign_hybrid(height) {
                     crate::producer_signing::configured_hybrid_producer_wallet()
                         .or_else(crate::producer_signing::configured_signing_wallet)
                         .unwrap_or([0u8; 32])
@@ -209,10 +219,15 @@ pub fn mint_next_block_with_schedule(
     // between the two. Each function is independently a no-op (byte-for-byte
     // unchanged header) unless its own env vars AND the producer match are
     // both right, so calling both in sequence is safe either way.
-    if crate::producer_signing::is_hybrid_checkpoint(height) {
+    if crate::producer_signing::must_sign_hybrid(height) {
         crate::producer_signing::maybe_sign_hybrid(&mut header);
     }
     crate::producer_signing::maybe_sign(&mut header);
+    // 2026-12-04: never let a checkpoint block the rule refuses leave this node (no SQIsign key, a key the network
+    // does not trust, or a failed sign) — say why instead, every tick, until it is fixed. The verdict is cached, so
+    // this node's own apply of the block does not verify it twice. Dormant: a no-op until the rule activates.
+    crate::producer_signing::check_hybrid_checkpoint_rule(&header)
+        .map_err(|e| anyhow::anyhow!("cannot make the post-quantum checkpoint block: {e}"))?;
     // Hashes of the txs that actually made it into `transition` (a STRICT
     // subset of the `txs` argument — build_block_body_for_shares silently
     // skips anything that failed apply_tx/commit_state_transition, e.g.

@@ -280,39 +280,17 @@ pub fn hybrid_enforce() -> bool {
 /// blocks are ALWAYS verified; in observe-only mode a failure is logged and
 /// the block is still applied, in enforce mode it is rejected.
 pub fn check_hybrid_on_apply(header: &SigilBlockHeaderV0) -> Result<(), String> {
+    // 2026-12-04: a height the post-quantum checkpoint RULE covers is judged by the rule alone (it never
+    // falls back to observe-only). Dormant until `sigil_header::HYBRID_CHECKPOINT_REQUIRED_HEIGHT`, so
+    // below activation this function is exactly what it was.
+    if sigil_header::hybrid_checkpoint_required(header.height) {
+        return check_hybrid_checkpoint_rule(header);
+    }
     if header.sig_scheme != SigScheme::HybridSqiEd25519 {
         return Ok(());
     }
-    // 2026-10-17: a producer rebuilds its frontier from the settled tip on every tick, so
-    // during a long stall the SAME checkpoint headers were re-verified many times a second
-    // (r1: 14 SQIsign checks per tick, production 8 → 0.3 blk/s, peers' requests timing
-    // out). A header that verified once verifies again: remember it. The key is the block
-    // hash, which covers `producer_sig` (a copy with a different signature is checked anew),
-    // plus the trusted-producer list the verdict depends on (a changed list re-checks).
-    let key: [u8; 32] = {
-        let mut k = blake3::Hasher::new();
-        k.update(&header.hash());
-        k.update(std::env::var(TRUSTED_PRODUCER_ID_ENV).unwrap_or_default().as_bytes());
-        *k.finalize().as_bytes()
-    };
-    if hybrid_verified_cache().lock().map(|c| c.contains(&key)).unwrap_or(false) {
-        return Ok(());
-    }
-    match verify_self_mined_hybrid(header) {
-        Ok(()) => {
-            if let Ok(mut c) = hybrid_verified_cache().lock() {
-                if c.len() >= HYBRID_VERIFIED_CACHE_MAX {
-                    c.clear();
-                }
-                c.insert(key);
-            }
-            eprintln!(
-                "🔏 hybrid checkpoint verified at height {} (producer {}…)",
-                header.height,
-                header.producer.iter().take(4).map(|b| format!("{b:02x}")).collect::<String>()
-            );
-            Ok(())
-        }
+    match verify_hybrid_cached(header) {
+        Ok(()) => Ok(()),
         Err(e) if hybrid_enforce() => Err(e),
         Err(e) => {
             eprintln!(
@@ -322,6 +300,89 @@ pub fn check_hybrid_on_apply(header: &SigilBlockHeaderV0) -> Result<(), String> 
             Ok(())
         }
     }
+}
+
+/// The post-quantum checkpoint RULE (2026-12-04, Viktor: "enforce the SQIsign signature"). From
+/// `sigil_header::HYBRID_CHECKPOINT_REQUIRED_HEIGHT` on, a block at a checkpoint height (a non-zero multiple of the
+/// COMPILED network interval, not this node's `SIGIL_HYBRID_CHECKPOINT_INTERVAL`) must:
+///   1. carry no mining solve — a solved block names the MINER as `header.producer` (the work is bound to it), and
+///      the block-maker cannot sign for the miner; the producer defers solves past checkpoint heights
+///      (`solve_credit::take_creditable_solve_from`), so an honest block-maker never makes one;
+///   2. be signed `HybridSqiEd25519` — an Ed25519-only block at a checkpoint height is REFUSED (before this rule
+///      `check_hybrid_on_apply` waved every non-hybrid block through, so `SIGIL_HYBRID_ENFORCE=1` alone could be
+///      bypassed by simply not signing with SQIsign);
+///   3. verify against the trusted block-maker list (`SIGIL_TRUSTED_PRODUCER_ID_HEX`, `@from` heights honoured, so a
+///      retired key keeps verifying its own epoch) — whatever `SIGIL_HYBRID_ENFORCE` says.
+/// Any other height: `Ok` without looking (not the rule's business). Called from `chain::check_block`, the one
+/// chokepoint every block passes (gossip, backfill, replay, self-mined), and from the minter before a checkpoint
+/// block leaves the node.
+pub fn check_hybrid_checkpoint_rule(header: &SigilBlockHeaderV0) -> Result<(), String> {
+    let h = header.height;
+    if !sigil_header::hybrid_checkpoint_required(h) {
+        return Ok(());
+    }
+    let every = sigil_header::hybrid_checkpoint_interval_network();
+    if header_carries_mining_solve(header) {
+        return Err(format!(
+            "height {h} is a post-quantum checkpoint (every {every} blocks): the block-maker signs it, so it may not \
+             carry a mining solve (difficulty {}, producer {}…)",
+            header.difficulty,
+            hex::encode(&header.producer[..4])
+        ));
+    }
+    if header.sig_scheme != SigScheme::HybridSqiEd25519 {
+        return Err(format!(
+            "height {h} is a post-quantum checkpoint (every {every} blocks): the block must be signed SQIsign-L5 + \
+             Ed25519 by a trusted block-maker, it is signed {:?}",
+            header.sig_scheme
+        ));
+    }
+    verify_hybrid_cached(header)
+        .map_err(|e| format!("height {h} is a post-quantum checkpoint (every {every} blocks): {e}"))
+}
+
+/// Does this header carry (or credit) a mining solve? An exact solve fills the nonce carrier and the VDF proof; a
+/// near-miss credit zeroes those but keeps the solve's difficulty `bits`; a self-made block has all of them zero.
+pub fn header_carries_mining_solve(header: &SigilBlockHeaderV0) -> bool {
+    header.difficulty != 0
+        || header.nonce_sqisign.as_bytes().iter().any(|b| *b != 0)
+        || !header.vdf_proof.y.is_empty()
+        || !header.vdf_proof.pi.is_empty()
+        || header.vdf_proof.t != 0
+}
+
+/// Verify a `HybridSqiEd25519` header ([`verify_self_mined_hybrid`]) once and remember the success.
+///
+/// 2026-10-17: a producer rebuilds its frontier from the settled tip on every tick, so
+/// during a long stall the SAME checkpoint headers were re-verified many times a second
+/// (r1: 14 SQIsign checks per tick, production 8 → 0.3 blk/s, peers' requests timing
+/// out). A header that verified once verifies again: remember it. The key is the block
+/// hash, which covers `producer_sig` (a copy with a different signature is checked anew),
+/// plus the trusted-producer list the verdict depends on (a changed list re-checks).
+/// Failures are never remembered.
+fn verify_hybrid_cached(header: &SigilBlockHeaderV0) -> Result<(), String> {
+    let key: [u8; 32] = {
+        let mut k = blake3::Hasher::new();
+        k.update(&header.hash());
+        k.update(std::env::var(TRUSTED_PRODUCER_ID_ENV).unwrap_or_default().as_bytes());
+        *k.finalize().as_bytes()
+    };
+    if hybrid_verified_cache().lock().map(|c| c.contains(&key)).unwrap_or(false) {
+        return Ok(());
+    }
+    verify_self_mined_hybrid(header)?;
+    if let Ok(mut c) = hybrid_verified_cache().lock() {
+        if c.len() >= HYBRID_VERIFIED_CACHE_MAX {
+            c.clear();
+        }
+        c.insert(key);
+    }
+    eprintln!(
+        "🔏 hybrid checkpoint verified at height {} (producer {}…)",
+        header.height,
+        header.producer.iter().take(4).map(|b| format!("{b:02x}")).collect::<String>()
+    );
+    Ok(())
 }
 
 /// Headers whose hybrid signature already verified (by block hash). One checkpoint per
@@ -381,6 +442,10 @@ pub const HYBRID_CHECKPOINT_INTERVAL: u64 = 128;
 /// interval changes no acceptance rule anywhere. Set it so that
 /// interval / rate ≫ sign cost (e.g. 8192 at 100 blk/s → one stall per 82 s).
 /// Read once per process (the produce loop calls this per block).
+///
+/// 2026-12-04: the CONSENSUS side is separate and compiled in — `sigil_header::HYBRID_CHECKPOINT_INTERVAL_NETWORK`
+/// (32,768 on g3) behind `HYBRID_CHECKPOINT_REQUIRED_HEIGHT` (dormant). This setting stays policy and may only agree
+/// with it; the minter signs [`must_sign_hybrid`] heights, and the node warns at start when the two disagree.
 pub fn hybrid_checkpoint_interval() -> u64 {
     static INTERVAL: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     *INTERVAL.get_or_init(|| {
@@ -398,6 +463,113 @@ pub fn hybrid_checkpoint_interval() -> u64 {
 /// hybrid signing path for this block, before touching `header.producer`.
 pub fn is_hybrid_checkpoint(height: u64) -> bool {
     height % hybrid_checkpoint_interval() == 0
+}
+
+/// 2026-12-04: must the block-maker sign the block at `height` with the hybrid scheme? Its own POLICY
+/// ([`is_hybrid_checkpoint`], from `SIGIL_HYBRID_CHECKPOINT_INTERVAL`) OR a height the consensus rule requires
+/// (`sigil_header::hybrid_checkpoint_required`, the COMPILED network interval). The rule is dormant, so today this is
+/// exactly [`is_hybrid_checkpoint`]; once it activates, a node whose setting disagrees still signs every height the
+/// network requires.
+pub fn must_sign_hybrid(height: u64) -> bool {
+    is_hybrid_checkpoint(height) || sigil_header::hybrid_checkpoint_required(height)
+}
+
+/// What a node knows at startup about the post-quantum checkpoint rule — the inputs of [`hybrid_rule_report`].
+pub struct HybridRuleView<'a> {
+    /// The raw `SIGIL_HYBRID_CHECKPOINT_INTERVAL` setting, if set.
+    pub env_interval: Option<&'a str>,
+    /// The network's compiled interval (`sigil_header::HYBRID_CHECKPOINT_INTERVAL_NETWORK`; 0 = none).
+    pub compiled_interval: u64,
+    /// The compiled activation height (`u64::MAX` = dormant).
+    pub activation: u64,
+    /// This node makes blocks (`SIGIL_PRODUCER=1`).
+    pub makes_blocks: bool,
+    /// This node's own hybrid block-making identity, if both key halves are configured.
+    pub own_hybrid_id: Option<[u8; 32]>,
+    /// The parsed trusted block-maker list.
+    pub trusted: &'a [([u8; 32], u64)],
+}
+
+/// Startup lines about the post-quantum checkpoint rule (pure; see [`hybrid_rule_startup_lines`]). Says loudly when
+/// this node's `SIGIL_HYBRID_CHECKPOINT_INTERVAL` disagrees with the compiled network interval, and — once an
+/// activation height is compiled in — when this node would refuse every checkpoint (no trusted list) or could not
+/// make one (no hybrid keys, or an identity the list does not trust). Warnings only: nothing here stops the node.
+pub fn hybrid_rule_report(v: &HybridRuleView) -> Vec<String> {
+    let mut out = Vec::new();
+    let ci = v.compiled_interval;
+    let dormant = v.activation == u64::MAX;
+    out.push(match (ci, dormant) {
+        (0, _) => "🔏 post-quantum checkpoints: this network has no compiled checkpoint interval — the rule that \
+                   requires them cannot activate here"
+            .to_string(),
+        (_, true) => format!(
+            "🔏 post-quantum checkpoints: every {ci} blocks on this network; the rule that REQUIRES them is dormant \
+             (no activation height compiled in), so until then {HYBRID_ENFORCE_ENV} decides what a failed check does"
+        ),
+        (_, false) => format!(
+            "🔏 post-quantum checkpoint rule ACTIVE from height {}: every {ci}th block must be SQIsign-L5 + Ed25519 \
+             signed by a trusted block-maker and carry no mining solve ({HYBRID_ENFORCE_ENV} cannot loosen it)",
+            v.activation
+        ),
+    });
+    let parsed = v.env_interval.map(|raw| raw.trim().parse::<u64>().ok().filter(|&n| n >= 1));
+    match parsed {
+        Some(None) => out.push(format!(
+            "⚠ SIGIL_HYBRID_CHECKPOINT_INTERVAL={:?} is not a whole number ≥ 1 — ignored; this node would sign a \
+             post-quantum checkpoint every {HYBRID_CHECKPOINT_INTERVAL} blocks",
+            v.env_interval.unwrap_or_default()
+        )),
+        Some(Some(n)) if ci != 0 && n != ci => out.push(format!(
+            "⚠ SIGIL_HYBRID_CHECKPOINT_INTERVAL={n} disagrees with this network's compiled checkpoint interval {ci}. \
+             The setting only decides which blocks THIS node signs with SQIsign when it makes blocks; once the rule \
+             activates, every node requires a checkpoint every {ci} blocks whatever it says — set it to {ci}"
+        )),
+        None if v.makes_blocks && ci != 0 && ci != HYBRID_CHECKPOINT_INTERVAL => out.push(format!(
+            "⚠ SIGIL_HYBRID_CHECKPOINT_INTERVAL is unset: this block-maker signs a post-quantum checkpoint every \
+             {HYBRID_CHECKPOINT_INTERVAL} blocks, the network's compiled interval is {ci} — set it to {ci}"
+        )),
+        _ => {}
+    }
+    if !dormant && ci != 0 {
+        if v.trusted.is_empty() {
+            out.push(format!(
+                "🔴 {TRUSTED_PRODUCER_ID_ENV} is unset or malformed: from height {} this node will REFUSE every \
+                 post-quantum checkpoint block and stop following the chain there",
+                v.activation
+            ));
+        }
+        if v.makes_blocks {
+            match v.own_hybrid_id {
+                None => out.push(format!(
+                    "🔴 this node makes blocks but has no SQIsign + Ed25519 key pair: from height {} it cannot make \
+                     the post-quantum checkpoint blocks (it stops at each one)",
+                    v.activation
+                )),
+                Some(id) if !v.trusted.iter().any(|(t, _)| *t == id) => out.push(format!(
+                    "🔴 this node's block-making identity {}… is not in {TRUSTED_PRODUCER_ID_ENV}: from height {} every \
+                     node refuses its checkpoint blocks, so it will not make them",
+                    hex::encode(&id[..4]),
+                    v.activation
+                )),
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// [`hybrid_rule_report`] for this process: reads the environment and the compiled constants. Printed once at start.
+pub fn hybrid_rule_startup_lines(makes_blocks: bool) -> Vec<String> {
+    let env = std::env::var("SIGIL_HYBRID_CHECKPOINT_INTERVAL").ok();
+    let trusted = trusted_producer_ids();
+    hybrid_rule_report(&HybridRuleView {
+        env_interval: env.as_deref(),
+        compiled_interval: sigil_header::HYBRID_CHECKPOINT_INTERVAL_NETWORK,
+        activation: sigil_header::HYBRID_CHECKPOINT_REQUIRED_HEIGHT,
+        makes_blocks,
+        own_hybrid_id: if makes_blocks { configured_hybrid_producer_wallet() } else { None },
+        trusted: &trusted,
+    })
 }
 
 /// Sign `header` with the REAL post-quantum-safe hybrid scheme in place, if
@@ -968,5 +1140,89 @@ mod tests {
         assert!(check_hybrid_on_apply(&h_old).is_err(), "enforce: rejected block is refused");
         std::env::remove_var(HYBRID_ENFORCE_ENV);
         clear_hybrid_env();
+    }
+
+    /// 2026-12-04: the rule tells a solved (or solve-crediting) header from a block-maker's own by its PoW fields.
+    #[test]
+    fn a_mining_solve_is_read_from_the_pow_fields() {
+        let own = fake_header([0x11; 32]);
+        assert!(!header_carries_mining_solve(&own), "a self-made block: all PoW fields zero");
+        let mut near_miss = own.clone();
+        near_miss.difficulty = 16; // a near-miss credit keeps only the solve's bits
+        assert!(header_carries_mining_solve(&near_miss));
+        let mut exact = own.clone();
+        let mut carrier = [0u8; SQISIGN_L5_LEN];
+        carrier[3] = 7;
+        exact.nonce_sqisign = SqiSignature::from_array(carrier);
+        assert!(header_carries_mining_solve(&exact), "a filled nonce carrier");
+        let mut vdf = own.clone();
+        vdf.vdf_proof.t = 8;
+        assert!(header_carries_mining_solve(&vdf), "a VDF proof");
+        let mut vdf_y = own;
+        vdf_y.vdf_proof.y = vec![1];
+        assert!(header_carries_mining_solve(&vdf_y));
+    }
+
+    /// The rule is dormant in this build: the check passes any header, and `check_hybrid_on_apply` keeps its old
+    /// observe-only behaviour (the bypass the rule closes is still open below activation — by design, until scheduled).
+    #[test]
+    fn the_dormant_rule_changes_nothing() {
+        let _guard = locked();
+        clear_hybrid_env();
+        std::env::remove_var(HYBRID_ENFORCE_ENV);
+        let mut h = fake_header([0x22; 32]);
+        for height in [0u64, 1, 128, 32_768, 65_536, 31_883_264] {
+            h.height = height;
+            assert!(check_hybrid_checkpoint_rule(&h).is_ok(), "dormant at {height}");
+            assert!(check_hybrid_on_apply(&h).is_ok(), "non-hybrid block, today's gate: untouched at {height}");
+            assert_eq!(must_sign_hybrid(height), is_hybrid_checkpoint(height), "the minter signs what it signed before");
+        }
+    }
+
+    #[test]
+    fn the_startup_report_says_when_settings_disagree_or_would_stop_the_node() {
+        let id = [0xAB; 32];
+        let other = [0xCD; 32];
+        let trusted = vec![(id, 0u64)];
+        let g3_today = HybridRuleView {
+            env_interval: Some("32768"),
+            compiled_interval: 32_768,
+            activation: u64::MAX,
+            makes_blocks: false,
+            own_hybrid_id: None,
+            trusted: &trusted,
+        };
+        let r = hybrid_rule_report(&g3_today);
+        assert_eq!(r.len(), 1, "a g3 node as configured today: one status line, no warning: {r:?}");
+        assert!(r[0].contains("dormant"));
+        let r = hybrid_rule_report(&HybridRuleView { makes_blocks: true, own_hybrid_id: Some(id), ..g3_today });
+        assert_eq!(r.len(), 1, "the block-maker as configured today: {r:?}");
+
+        let r = hybrid_rule_report(&HybridRuleView { env_interval: Some("128"), ..g3_today });
+        assert!(r.iter().any(|l| l.contains("disagrees") && l.contains("32768")), "{r:?}");
+        let r = hybrid_rule_report(&HybridRuleView { env_interval: Some(" soon "), ..g3_today });
+        assert!(r.iter().any(|l| l.contains("not a whole number")), "{r:?}");
+        let r = hybrid_rule_report(&HybridRuleView { env_interval: None, makes_blocks: true, ..g3_today });
+        assert!(r.iter().any(|l| l.contains("is unset")), "a block-maker without the setting: {r:?}");
+        let r = hybrid_rule_report(&HybridRuleView { env_interval: None, ..g3_today });
+        assert_eq!(r.len(), 1, "a follower without the setting: the setting is never read: {r:?}");
+
+        let active = HybridRuleView { activation: 40_000_000, ..g3_today };
+        let r = hybrid_rule_report(&active);
+        assert!(r[0].contains("ACTIVE from height 40000000"), "{r:?}");
+        assert_eq!(r.len(), 1);
+        let r = hybrid_rule_report(&HybridRuleView { trusted: &[], ..active });
+        assert!(r.iter().any(|l| l.contains("REFUSE every")), "{r:?}");
+        let r = hybrid_rule_report(&HybridRuleView { makes_blocks: true, ..active });
+        assert!(r.iter().any(|l| l.contains("no SQIsign")), "{r:?}");
+        let r = hybrid_rule_report(&HybridRuleView { makes_blocks: true, own_hybrid_id: Some(other), ..active });
+        assert!(r.iter().any(|l| l.contains("is not in")), "{r:?}");
+        let r = hybrid_rule_report(&HybridRuleView { makes_blocks: true, own_hybrid_id: Some(id), ..active });
+        assert_eq!(r.len(), 1, "a trusted block-maker with both keys: {r:?}");
+
+        let other_net = HybridRuleView { compiled_interval: 0, env_interval: Some("128"), ..g3_today };
+        let r = hybrid_rule_report(&other_net);
+        assert_eq!(r.len(), 1, "no compiled cadence: nothing to disagree with: {r:?}");
+        assert!(r[0].contains("no compiled checkpoint interval"));
     }
 }

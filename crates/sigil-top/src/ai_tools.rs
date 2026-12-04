@@ -33,7 +33,10 @@ fn tool(name: &str, desc: &str, props: Value, req: &[&str]) -> Value {
 pub(crate) fn tool_defs() -> Value {
     let w = json!({"type":"string","description":"64-hex SIGIL wallet id. Omit to use this node's own wallet."});
     json!([
-        tool("sigil_balance", "Live transparent balance of a SIGIL wallet, in SIGIL.", json!({"wallet": w}), &[]),
+        // aiBalance-20261204: the old text said "transparent balance" only, so the model treated the public part as the whole.
+        tool("sigil_balance", "Live balance of a SIGIL wallet. For this node's own wallet it returns the PUBLIC part, the PRIVATE \
+             part (shielded coins) and the TOTAL, which is the number the screen's wallet line shows. For any other wallet only \
+             the public part is visible.", json!({"wallet": w}), &[]),
         tool("sigil_network_status", "Live SIGIL chain height, native supply and node health.", json!({}), &[]),
         tool("sigil_pools", "Live DEX liquidity pools on SIGIL.", json!({}), &[]),
         tool("sigil_shielded_status", "Live shielded pool: note count (the real privacy number), nullifiers, capacity.", json!({}), &[]),
@@ -46,7 +49,10 @@ pub(crate) fn tool_defs() -> Value {
             json!({"to":{"type":"string","description":"64-hex wallet or sigil1s:… shielded address, exactly as the user wrote it"},
                    "amount":{"type":"number","description":"amount in SIGIL, as the user said it"},
                    "memo":{"type":"string","description":"optional private memo"}}), &["to","amount"]),
-        tool("sigil_create_wallet", "ACTION: create a new SIGIL wallet on this node (the user confirms; the seed is saved to a private file, never shown to you).", json!({}), &[]),
+        tool("sigil_create_wallet", "ACTION: create this node's wallet, ONLY when sigil_my_wallet says this node has none. \
+             sigil-top keeps exactly ONE wallet per install and refuses a second, so never tell the user they can make several \
+             here: another wallet is made on sigilgraph.org or in the phone app, and [P] on the screen points mining at it. \
+             The user confirms; the seed is saved to a private file, never shown to you.", json!({}), &[]),
         tool("sigil_start_mining", "ACTION: start mining SIGIL on this node to this node's wallet (the user confirms).", json!({}), &[]),
         tool("sigil_stop_mining", "ACTION: stop mining on this node (the user confirms).", json!({}), &[]),
     ])
@@ -56,7 +62,10 @@ pub(crate) const TOOLS_SYSTEM: &str = "\n\nTOOLS: you can call SIGIL wallet tool
 (balance, height, supply, pools, mining, privacy pool). Never invent a number. If the user's request is missing a \
 wallet address or an amount, ASK — never guess, never use a placeholder. Copy addresses exactly, every character. \
 Actions (create wallet, start/stop mining) are confirmed by the user, so just call them when asked. Never ask for, \
-accept or repeat a seed or secret key.";
+accept or repeat a seed or secret key. A balance has a public part and a private part: report the total and say which \
+part is which. If the user's screen shows a different number, name the wallet and the part each number belongs to and \
+say you cannot tell which is right; never call your number 'the real balance' and never blame the screen without a tool \
+result that shows it. This node has exactly one wallet: never promise the user more.";
 
 // ── Scopes: least privilege for the AI, the GrapheneOS way ─────────────────
 //
@@ -295,6 +304,70 @@ fn pushed_balance(data: &str, wallet: &str) -> Option<u64> {
     .flatten()
 }
 
+// aiBalance-20261204
+#[cfg(test)]
+mod balance_reply_tests {
+    use super::{balance_reply, host_of, glyphs_u128, tool_defs, TOOLS_SYSTEM};
+    const U: u128 = 10_000_000_000;
+    const W: &str = "6877484f00000000000000000000000000000000000000000000000000ab800c";
+
+    #[test]
+    fn own_wallet_reports_public_private_and_total_exactly() {
+        // 613.1132583507 public + 1,000.5 private, in glyphs: no float anywhere
+        let public = 6_131_132_583_507u128;
+        let private = 10_005 * U / 10;
+        let (v, line) = balance_reply(W, public, Some(private), true, None, "sigilgraph.org");
+        assert_eq!(v["public_sigil"], "613.1132583507");
+        assert_eq!(v["private_sigil"], "1000.5000000000");
+        assert_eq!(v["total_sigil"], "1613.6132583507");
+        assert_eq!(v["read_from"], "sigilgraph.org");
+        assert!(line.contains("public 613.1132583507 + private 1000.5000000000 = 1613.6132583507"), "{line}");
+        assert!(v.get("mined_coins_go_to").is_none());
+    }
+
+    #[test]
+    fn another_wallet_is_public_only_and_says_so() {
+        let (v, line) = balance_reply(W, 5 * U, None, false, None, "127.0.0.1:18209");
+        assert!(v["private_sigil"].is_null() && v.get("total_sigil").is_none());
+        assert!(v["note"].as_str().unwrap().contains("PUBLIC part only"));
+        assert!(line.contains("private: not visible") && line.contains("from 127.0.0.1:18209"), "{line}");
+    }
+
+    #[test]
+    fn a_scan_in_progress_never_gives_a_total() {
+        let (v, line) = balance_reply(W, 5 * U, None, true, None, "sigilgraph.org");
+        assert!(v.get("total_sigil").is_none());
+        assert!(line.contains("still scanning"), "{line}");
+    }
+
+    #[test]
+    fn a_payout_wallet_elsewhere_is_named() {
+        let other = "c4".repeat(32);
+        let (v, _) = balance_reply(W, U, Some(0), true, Some(&other), "sigilgraph.org");
+        assert_eq!(v["mined_coins_go_to"], other.as_str());
+        assert!(v["mined_note"].as_str().unwrap().contains("[P]"));
+    }
+
+    #[test]
+    fn hosts_and_glyphs_parse() {
+        assert_eq!(host_of("https://sigilgraph.org"), "sigilgraph.org");
+        assert_eq!(host_of("http://127.0.0.1:18209/v1"), "127.0.0.1:18209");
+        assert_eq!(glyphs_u128(&serde_json::json!("6131132583507")), Some(6_131_132_583_507));
+        assert_eq!(glyphs_u128(&serde_json::json!(7)), Some(7));
+        assert_eq!(glyphs_u128(&serde_json::json!("x")), None);
+    }
+
+    #[test]
+    fn the_model_is_told_one_wallet_and_no_real_balance_claims() {
+        let defs = tool_defs().to_string();
+        assert!(defs.contains("exactly ONE wallet per install"), "create_wallet must state the one-wallet rule");
+        assert!(defs.contains("PRIVATE"), "balance must mention the private part");
+        assert!(!defs.contains("Live transparent balance"), "the old public-only wording is gone");
+        assert!(TOOLS_SYSTEM.contains("never call your number 'the real balance'"));
+        assert!(TOOLS_SYSTEM.contains("never promise the user more"));
+    }
+}
+
 #[cfg(test)]
 mod balance_push_tests {
     use super::pushed_balance;
@@ -334,6 +407,52 @@ fn glyphs_to_sigil(v: &Value) -> Option<f64> {
     v.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| v.as_f64()).map(|g| g / GLYPHS_PER_SIGIL)
 }
 
+/// aiBalance-20261204: a balance in glyphs, read exactly (no f64 on the way to the number the user sees).
+fn glyphs_u128(v: &Value) -> Option<u128> {
+    v.as_str().and_then(|s| s.trim().parse::<u128>().ok()).or_else(|| v.as_u64().map(u128::from))
+}
+
+/// The host part of a node URL, for "read from …" (no scheme, no path).
+fn host_of(url: &str) -> &str {
+    let s = url.split("://").nth(1).unwrap_or(url);
+    s.split('/').next().unwrap_or(s)
+}
+
+/// This node's private (shielded) coins, from the same background scan the screen's wallet line adds in.
+#[cfg(feature = "shield-register")]
+fn own_private_glyphs() -> Option<u128> { crate::shield_setup::latest_shielded().map(|s| s.balance) }
+#[cfg(not(feature = "shield-register"))]
+fn own_private_glyphs() -> Option<u128> { None }
+
+/// The balance answer, shaped like the screen's wallet line (public + private = total), so the model can never
+/// mistake the public part for the whole balance again (2026-12-04: it called 613.11 public "the real balance").
+pub(crate) fn balance_reply(wallet: &str, public: u128, private: Option<u128>, own: bool,
+                            coins_go_to: Option<&str>, from: &str) -> (Value, String) {
+    let s = |g: u128| crate::mining_ui::fmt_glyphs(g, 10);
+    let mut v = json!({"wallet": wallet, "read_from": from, "public_sigil": s(public)});
+    let receipt = if !own {
+        v["private_sigil"] = Value::Null;
+        v["note"] = json!("PUBLIC part only: the private coins of another wallet are invisible to everyone except its owner. \
+                           Do not call this the wallet's balance.");
+        format!("🔧 balance {} → public {} SIGIL (private: not visible) · from {from}", short(wallet), s(public))
+    } else if let Some(p) = private {
+        let total = public.saturating_add(p);
+        v["private_sigil"] = json!(s(p));
+        v["total_sigil"] = json!(s(total));
+        v["note"] = json!("total = public + private. The screen's wallet line shows this total, with the private part in brackets.");
+        format!("🔧 balance {} → public {} + private {} = {} SIGIL · from {from}", short(wallet), s(public), s(p), s(total))
+    } else {
+        v["private_sigil"] = Value::Null;
+        v["note"] = json!("private coins are still being scanned, so the total is not known yet: say exactly that.");
+        format!("🔧 balance {} → public {} SIGIL (private: still scanning) · from {from}", short(wallet), s(public))
+    };
+    if let Some(p) = coins_go_to {
+        v["mined_coins_go_to"] = json!(p);
+        v["mined_note"] = json!("mining pays a DIFFERENT wallet (chosen with [P] on the screen); its coins are not in this balance.");
+    }
+    (v, receipt)
+}
+
 /// This node's own wallet, if it has a real key (seed-derived) — never the hostname fallback.
 fn own_wallet() -> Option<String> { crate::miner_keypair().map(|kp| kp.pubkey_hex()) }
 
@@ -346,11 +465,20 @@ pub(crate) fn run_read(name: &str, args: &Value, base: &str) -> (Value, String) 
             let wallet = if is_wallet(&arg) { arg } else if arg.is_empty() || arg.contains(' ') || arg.contains('_') {
                 match own_wallet() { Some(w) => w, None => return err("no wallet given and this node has none — ask the user for their 64-hex address".into()) }
             } else { return err(format!("'{arg}' is not a 64-hex wallet ({} chars) — ask the user to paste the full address", arg.len())) };
-            match get(base, &format!("/v1/balance?wallet={wallet}")) {
+            // aiBalance-20261204 (Viktor: the AI said 613.11, the screen 27.262): read where the screen's wallet line
+            // reads (your own node when caught up, else the network), say who answered, add this node's private coins.
+            let read = crate::top_core::wallet_read_url(base);
+            let read = read.trim_end_matches('/').to_string();
+            match get(&read, &format!("/v1/balance?wallet={wallet}")) {
                 Ok(j) => {
-                    let bal = j.pointer("/data/balance").and_then(glyphs_to_sigil).unwrap_or(0.0);
-                    (json!({"wallet": wallet, "balance_sigil": bal, "note": "transparent balance; shielded notes are private and not shown here"}),
-                     format!("🔧 balance {} → {bal} SIGIL", short(&wallet)))
+                    let public = j.pointer("/data/balance").and_then(glyphs_u128).unwrap_or(0);
+                    let own = own_wallet().is_some_and(|w| w.eq_ignore_ascii_case(&wallet));
+                    let elsewhere = if own {
+                        let p = crate::payout::mining_wallet();
+                        (is_wallet(&p) && !p.eq_ignore_ascii_case(&wallet)).then_some(p)
+                    } else { None };
+                    balance_reply(&wallet, public, if own { own_private_glyphs() } else { None }, own,
+                                  elsewhere.as_deref(), host_of(&read))
                 }
                 Err(e) => err(e),
             }
@@ -393,7 +521,9 @@ pub(crate) fn run_read(name: &str, args: &Value, base: &str) -> (Value, String) 
             Err(e) => err(e),
         },
         "sigil_my_wallet" => match own_wallet() {
-            Some(w) => (json!({"wallet": w}), format!("🔧 my wallet → {}", short(&w))),
+            Some(w) => (json!({"wallet": w, "note": "sigil-top keeps ONE wallet per install. Another wallet is made on \
+                                sigilgraph.org or in the phone app; [P] on the screen points mining at it."}),
+                        format!("🔧 my wallet → {}", short(&w))),
             None => (json!({"wallet": null, "hint": "no wallet on this node yet — offer sigil_create_wallet"}), "🔧 my wallet → none yet".into()),
         },
         "sigil_propose_private_send" => {

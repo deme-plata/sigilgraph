@@ -593,6 +593,8 @@ pub(crate) fn run_tui(cfg: Config) -> std::io::Result<()> {
                             KeyCode::Char('m') | KeyCode::Char('M') => { app.toggle_engine_mining(); }
                             KeyCode::Char('p') | KeyCode::Char('P') => { crate::payout::open(&mut app); }
                             KeyCode::Char('e') | KeyCode::Char('E') => { crate::rig_name::open(&mut app); }
+                            // 10.8.4: [Z] on the map tab zooms out to machines + every block-maker and signer, and back
+                            KeyCode::Char('z') | KeyCode::Char('Z') if app.tab == Tab::Map => { app.netmap_overview = !app.netmap_overview; }
                             KeyCode::Char('g') | KeyCode::Char('G') if app.tab == Tab::Mining => {
                                 // [G] gates GPU use: GPU mining is OFF by default and only
                                 // engages on an explicit opt-in here (and only on a -gpu

@@ -99,6 +99,11 @@ pub(crate) struct NetMap {
     /// The places came from the answering node's own socket table (`places.method == "socket table"`),
     /// not from addresses.
     pub proven: bool,
+    /// [Z] overview: each block-maker's id (8 hex) and its blocks among the recent ones, most first.
+    pub maker_list: Vec<(String, usize)>,
+    /// [Z] overview: the keys (8 hex) that signed the last finality certificate, and the quorum it needed.
+    pub signers: Vec<String>,
+    pub quorum: Option<u64>,
 }
 
 #[derive(Default)]
@@ -206,15 +211,21 @@ pub(crate) fn build(topology: &Value, cert: Option<&Value>, recent: Option<&Valu
         peers.push(PeerNode { label: node_label(name, &id), id, local, via_relay, machine_unknown, state, height, frac, age_s, stale: age_s.map(|a| a > STALE_SECS).unwrap_or(false) });
     }
     let (mut makers, mut blocks, mut rig_blocks) = (0, 0, 0);
+    let mut maker_list: Vec<(String, usize)> = Vec::new();
     if let Some(r) = recent {
         let d = data(r);
         if let Some(items) = d.as_array().or_else(|| d.get("blocks").and_then(Value::as_array)) {
             let mut by_id: BTreeMap<String, usize> = BTreeMap::new();
             for p in items.iter().filter_map(|b| b.get("producer")) { *by_id.entry(p.to_string()).or_default() += 1; }
             blocks = items.len();
-            for n in by_id.values() {
-                if n * MAKER_SHARE >= blocks { makers += 1; } else { rig_blocks += n; }
+            for (k, n) in &by_id {
+                if n * MAKER_SHARE >= blocks {
+                    makers += 1;
+                    let v: Value = serde_json::from_str(k).unwrap_or(Value::String(k.clone()));
+                    maker_list.push((short_producer(&v), *n));
+                } else { rig_blocks += n; }
             }
+            maker_list.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
         }
     }
     let c = cert.map(data).map(|d| d.get("certificate").unwrap_or(d));
@@ -236,6 +247,10 @@ pub(crate) fn build(topology: &Value, cert: Option<&Value>, recent: Option<&Valu
         via_relay: peers.iter().filter(|p| p.via_relay).count(),
         machine_unknown: peers.iter().filter(|p| p.machine_unknown).count(),
         proven,
+        maker_list,
+        signers: c.and_then(|c| c.get("votes")).and_then(Value::as_array).map(|a| a.iter()
+            .filter_map(|v| v.get("validator_id").and_then(Value::as_str)).map(|s| s.chars().take(8).collect()).collect()).unwrap_or_default(),
+        quorum: c.and_then(|c| c.get("quorum")).and_then(Value::as_u64),
         peers,
     }
 }
@@ -502,7 +517,125 @@ fn rows(m: &NetMap) -> Vec<Line<'static>> {
 }
 
 /// Tab 6.
-pub(crate) fn draw_map_tab(f: &mut Frame, _app: &crate::App, area: Rect) {
+
+// ── [Z] OVERVIEW: machines, block-makers, finality signers (2026-12-04) ─────────────────────────────────
+//
+// The node map above is drawn around the answering node. Zoomed out, the question is the network's shape: how many
+// machines, which block-makers made the recent blocks, which keys signed finality, and what is still missing before
+// "decentralized" is true. Same readings as the node map; machines are still named by their node, never by address.
+
+/// Public finality keys whose owner is a published fact (CLAUDE.md, 2026-10-19 / 11-12). Anything else shows its key.
+const KNOWN_SIGNERS: &[(&str, &str)] = &[("6d517c79", "Epsilon"), ("4950e874", "Stockholm")];
+
+/// A producer id from `/v1/dagknight/recent` (a 32-byte list, or text) as 8 hex characters.
+pub(crate) fn short_producer(v: &Value) -> String {
+    match v {
+        Value::Array(a) => a.iter().take(4).filter_map(|b| b.as_u64()).map(|b| format!("{:02x}", b & 0xff)).collect(),
+        Value::String(s) => s.chars().take(8).collect(),
+        other => other.to_string().chars().take(8).collect(),
+    }
+}
+
+pub(crate) fn signer_label(short: &str) -> String {
+    match KNOWN_SIGNERS.iter().find(|(k, _)| short.starts_with(k)) {
+        Some((_, who)) => format!("{short} ({who})"),
+        None => short.to_string(),
+    }
+}
+
+/// One bubble per machine: (label, colour, nodes on it, is the answering machine).
+fn machines_of(m: &NetMap) -> Vec<(String, Color, usize, bool)> {
+    let mut out = vec![(m.self_label.clone(), if m.is_maker { C_GOLD } else { C_NEON_CYAN }, 1 + m.on_box, true)];
+    for p in m.peers.iter().filter(|p| !p.local && !p.via_relay && !p.machine_unknown) {
+        out.push((format!("{} {}", p.label, state_mark(p.state)), state_color(p.state), 1, false));
+    }
+    if m.via_relay > 0 { out.push((format!("{} via relay (machine hidden)", m.via_relay), C_DIM, m.via_relay, false)); }
+    if m.machine_unknown > 0 { out.push((format!("{} machine not decided", m.machine_unknown), C_DIM, m.machine_unknown, false)); }
+    out
+}
+
+fn draw_overview(f: &mut Frame, m: &NetMap, area: Rect) {
+    let block = card_block(if ui_ascii() { "NETWORK OVERVIEW" } else { "◈ NETWORK OVERVIEW · machines" }, C_NEON_CYAN);
+    let inner = block.inner(area);
+    let (xmax, ymax) = (inner.width.max(8) as f64, inner.height.max(4) as f64 * 2.0);
+    let ms = machines_of(m);
+    let others = ms.len().saturating_sub(1).max(1) as f64;
+    let r_ring = (ymax * 0.70).min(xmax * 0.50);
+    let sx = (xmax * 0.50 / r_ring).clamp(1.0, 1.9);
+    let size = |n: usize| 2.0 + (n as f64).sqrt() * 2.2;
+    let canvas = Canvas::default()
+        .block(block)
+        .marker(if ui_ascii() { Marker::Dot } else { Marker::Braille })
+        .x_bounds([-xmax, xmax])
+        .y_bounds([-ymax, ymax])
+        .paint(|ctx| {
+            let pos: Vec<(f64, f64)> = ms.iter().enumerate().map(|(i, _)| if i == 0 { (0.0, 0.0) } else {
+                let a = std::f64::consts::TAU * (i as f64 - 1.0) / others + std::f64::consts::FRAC_PI_2;
+                (r_ring * sx * a.cos(), r_ring * a.sin())
+            }).collect();
+            for (i, (_, c, _, _)) in ms.iter().enumerate().skip(1) {
+                ctx.draw(&CLine { x1: 0.0, y1: 0.0, x2: pos[i].0, y2: pos[i].1, color: *c });
+            }
+            ctx.layer();
+            for (i, (label, c, n, here)) in ms.iter().enumerate() {
+                let r = size(*n);
+                let pts: Vec<(f64, f64)> = (0..48).map(|k| { let a = std::f64::consts::TAU * k as f64 / 48.0; (pos[i].0 + r * sx * a.cos(), pos[i].1 + r * a.sin()) }).collect();
+                ctx.draw(&Points { coords: &pts, color: *c });
+                let text = if *here { format!("{label} · this machine · {n} node{}{}", if *n == 1 { "" } else { "s" }, if m.is_maker { " · ◆ block-maker" } else { "" }) }
+                           else { label.clone() };
+                label_at(ctx, pos[i].0, pos[i].1 - r - 2.0, text, *c, xmax);
+            }
+            // missing independent finality signers, as placeholders outside every machine
+            let ghosts = m.missing_signers();
+            for g in 0..ghosts {
+                let x = (g as f64 - (ghosts as f64 - 1.0) / 2.0) * 8.0;
+                ctx.print(x, ymax - 2.0, Line::from(Span::styled(if ui_ascii() { "<>" } else { "◇" }, Style::default().fg(C_PURPLE))));
+            }
+        });
+    f.render_widget(canvas, area);
+}
+
+/// The overview's panel: every block-maker, every finality signer, every machine, and the checklist.
+pub(crate) fn overview_rows(m: &NetMap) -> Vec<Line<'static>> {
+    let head = |t: &str| Line::from(Span::styled(t.to_string(), Style::default().fg(Color::White).add_modifier(Modifier::BOLD)));
+    let mut out = vec![head(&format!("BLOCK-MAKERS · last {} blocks", m.blocks))];
+    if m.blocks == 0 { out.push(Line::from(dim("  not read".to_string()))); }
+    for (id, n) in &m.maker_list {
+        let pct = *n as f64 * 100.0 / m.blocks.max(1) as f64;
+        let bar = "█".repeat(((pct / 5.0).round() as usize).clamp(1, 20));
+        let who = if m.is_maker && m.maker_list.len() == 1 { format!("  = {} (answering)", m.self_label) } else { String::new() };
+        out.push(Line::from(vec![Span::styled(if ui_ascii() { "  @ " } else { "  ◆ " }, Style::default().fg(C_GOLD)),
+            Span::styled(format!("{id}  {pct:>5.1} %  "), Style::default().fg(Color::White)), Span::styled(bar, Style::default().fg(C_GOLD)), dim(who)]));
+    }
+    if m.rig_blocks > 0 { out.push(Line::from(dim(format!("  ⛏ {} block{} won by mining rigs (a rig is not a block-maker)", m.rig_blocks, if m.rig_blocks == 1 { "" } else { "s" })))); }
+    out.push(Line::from(""));
+    out.push(head("FINALITY · last certificate"));
+    out.push(Line::from(dim(match m.committee {
+        Some(n) => format!("  committee {n} · quorum {} · {} gate · BFT {}", m.quorum.map(|q| q.to_string()).unwrap_or("?".into()), m.gate, if m.bft == Some(true) { "on" } else { "off" }),
+        None => "  not read".into(),
+    })));
+    for s in &m.signers {
+        out.push(Line::from(vec![Span::styled(if ui_ascii() { "  + " } else { "  🔏 " }, Style::default().fg(C_GREEN)), Span::styled(signer_label(s), Style::default().fg(Color::White)), dim("  signed")]));
+    }
+    let ghosts = m.missing_signers();
+    if ghosts > 0 { out.push(Line::from(Span::styled(format!("  ◇ {ghosts} more independent signer{} needed for BFT ({BFT_SIGNERS})", if ghosts == 1 { "" } else { "s" }), Style::default().fg(C_PURPLE)))); }
+    out.push(Line::from(""));
+    out.push(head("MACHINES"));
+    for (label, c, n, here) in machines_of(m) {
+        out.push(Line::from(vec![Span::styled(if here { "  ◆ " } else { "  ● " }, Style::default().fg(c)), Span::styled(label, Style::default().fg(c)),
+            dim(if here { format!("  this machine · {n} node{}{}", if n == 1 { "" } else { "s" }, if m.is_maker { " · block-maker" } else { "" }) } else if n > 1 { format!("  {n} nodes") } else { "  own machine".into() })]));
+    }
+    out.push(Line::from(""));
+    out.push(head("DECENTRALIZED NEEDS"));
+    let check = |ok: bool, t: String| Line::from(vec![Span::styled(if ok { "  ✓ " } else { "  ✗ " }, Style::default().fg(if ok { C_GREEN } else { C_GOLD })), dim(t)]);
+    out.push(check(m.makers >= 2, format!("≥ 2 block-makers (now {})", m.makers)));
+    out.push(check(m.committee.unwrap_or(0) >= BFT_SIGNERS && m.bft == Some(true), format!("≥ {BFT_SIGNERS} finality signers with BFT (now {} · BFT {})", m.committee.unwrap_or(0), if m.bft == Some(true) { "on" } else { "off" })));
+    out.push(check(m.machines >= 4, format!("≥ 4 machines (now {}{})", if m.proven { "at least " } else { "" }, m.machines)));
+    out
+}
+
+/// Tab 6.
+pub(crate) fn draw_map_tab(f: &mut Frame, app: &crate::App, area: Rect) {
     let (map, source, fetched, err) = snapshot();
     let Some(m) = map else {
         let msg = err.unwrap_or_else(|| "reading /v1/network/topology …".into());
@@ -526,7 +659,19 @@ pub(crate) fn draw_map_tab(f: &mut Frame, _app: &crate::App, area: Rect) {
     ];
     f.render_widget(Paragraph::new(head).wrap(Wrap { trim: true }), verdict_area);
 
-    if body_area.width >= 110 {
+    if app.netmap_overview {
+        // [Z] zoomed out: machines on the left, every block-maker / signer / machine + the checklist on the right
+        if body_area.width >= 110 {
+            let [map_area, rows_area] = Layout::horizontal([Constraint::Percentage(55), Constraint::Percentage(45)]).areas(body_area);
+            draw_overview(f, &m, map_area);
+            f.render_widget(Paragraph::new(overview_rows(&m)).block(card_block("BLOCK-MAKERS · FINALITY · MACHINES", C_GOLD)), rows_area);
+        } else {
+            let want = (overview_rows(&m).len() as u16 + 2).min(body_area.height.saturating_sub(8));
+            let [map_area, rows_area] = Layout::vertical([Constraint::Min(6), Constraint::Length(want)]).areas(body_area);
+            draw_overview(f, &m, map_area);
+            f.render_widget(Paragraph::new(overview_rows(&m)).block(card_block("BLOCK-MAKERS · FINALITY · MACHINES", C_GOLD)), rows_area);
+        }
+    } else if body_area.width >= 110 {
         let [map_area, rows_area] = Layout::horizontal([Constraint::Percentage(58), Constraint::Percentage(42)]).areas(body_area);
         draw_canvas(f, &m, map_area);
         f.render_widget(Paragraph::new(rows(&m)).block(card_block("NODES & DATA INTEGRITY", C_GREEN)), rows_area);
@@ -546,7 +691,7 @@ pub(crate) fn draw_map_tab(f: &mut Frame, _app: &crate::App, area: Rect) {
     legend.extend(key(state_mark(PeerState::Syncing), C_BLUE, " syncing   "));
     legend.extend(key("?", C_DIM, " no view   "));
     legend.extend(key(if ui_ascii() { "<>" } else { "◇" }, C_PURPLE, " missing signer   "));
-    legend.push(dim("dashed ring = one machine"));
+    legend.push(dim(if app.netmap_overview { "one circle = one machine   [Z] back to the node map" } else { "dashed ring = one machine   [Z] overview: machines + block-makers" }));
     f.render_widget(Paragraph::new(Line::from(legend)), legend_area);
 }
 
@@ -554,6 +699,29 @@ pub(crate) fn draw_map_tab(f: &mut Frame, _app: &crate::App, area: Rect) {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn the_overview_names_every_block_maker_and_signer_and_the_checklist() {
+        let recent = json!({"data": {"blocks": (0..200).map(|i| json!({"producer": if i == 7 { json!([1,2,3,4,5]) } else { json!([0x7a,0x65,0xc8,0xa9,9,9]) }})).collect::<Vec<_>>()}});
+        let cert = json!({"certificate": {"committee_size": 2, "quorum": 2, "gate": "solo", "bft": false,
+            "votes": [{"validator_id": "6d517c7907c2c279824300", "signature": "x"}, {"validator_id": "4950e874cc77c2d6d7f8", "signature": "y"}]}});
+        let mut streak = BTreeMap::new();
+        let m = build(&topo(Some(true)), Some(&cert), Some(&recent), &mut streak);
+        assert_eq!(m.maker_list, vec![("7a65c8a9".to_string(), 199)]);
+        assert_eq!(m.rig_blocks, 1);
+        assert_eq!(m.signers, vec!["6d517c79".to_string(), "4950e874".to_string()]);
+        assert_eq!(m.quorum, Some(2));
+        let text: String = overview_rows(&m).iter().map(|l| l.spans.iter().map(|s| s.content.to_string()).collect::<String>() + "\n").collect();
+        assert!(text.contains("7a65c8a9") && text.contains("99.5 %"), "{text}");
+        assert!(text.contains("6d517c79 (Epsilon)") && text.contains("4950e874 (Stockholm)"));
+        assert!(text.contains("committee 2 · quorum 2 · solo gate · BFT off"));
+        assert!(text.contains("2 more independent signers needed for BFT (4)"));
+        assert!(text.contains("✗ ≥ 2 block-makers (now 1)") && text.contains("✗ ≥ 4 finality signers with BFT (now 2 · BFT off)"));
+        assert!(text.contains("1 block won by mining rigs"));
+        assert!(!text.contains("203.0.113"), "machines are named by node, never by address");
+        assert_eq!(short_producer(&json!("abcdef0123")), "abcdef01");
+        assert_eq!(signer_label("deadbeef"), "deadbeef");
+    }
 
     fn topo(root_c: Option<bool>) -> Value {
         json!({"data": {

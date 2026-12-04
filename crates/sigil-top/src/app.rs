@@ -157,6 +157,8 @@ pub(crate) struct App {
     pub(crate) claude_key_ui: Option<crate::claude_ai::KeyUi>,
     /// 10.8.4: the AI-tab message a web-console answer is streaming into.
     pub(crate) web_ai_idx: Option<usize>,
+    /// 10.8.4: tab 6 shows the zoomed-out overview ([Z]).
+    pub(crate) netmap_overview: bool,
     /// The wallet the RUNNING miner credits — what the Mining tab shows, so the screen can never name a wallet
     /// other than the one being mined to.
     pub(crate) mine_active_wallet: Option<String>,
@@ -261,6 +263,7 @@ impl App {
               rig_ui: None,
               claude_key_ui: None,
               web_ai_idx: None,
+              netmap_overview: false,
               mine_active_wallet: None,
         }
     }

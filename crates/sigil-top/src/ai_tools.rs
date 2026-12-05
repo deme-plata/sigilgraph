@@ -67,6 +67,44 @@ part is which. If the user's screen shows a different number, name the wallet an
 say you cannot tell which is right; never call your number 'the real balance' and never blame the screen without a tool \
 result that shows it. This node has exactly one wallet: never promise the user more.";
 
+// aiMcp-20261205: the screen calls these "MCP tools"; the model's instructions never did, so qwen3:4b answered
+// "which mcp control can we take advantage of?" with "That does not exist in SIGIL." while holding 11 tools.
+// The menu names the word and lists exactly the tools this model was given (scope-filtered), in plain words.
+pub(crate) const TOOLS_MENU_HEAD: &str = "\n\nYOUR TOOLS: the screen calls them your MCP tools (MCP, Model Context \
+Protocol, is the standard way an AI model uses tools). When the user asks which tools, MCP tools, controls or actions \
+you have, answer from this list in plain words: read tools run at once, a payment is only prepared for the user to \
+sign, and an action waits for the user's yes.";
+
+/// One plain line per tool for [`tools_menu`]. A tool without a line is left out (a test keeps the two in step).
+pub(crate) fn plain_line(tool: &str) -> &'static str {
+    match tool {
+        "sigil_balance" => "reads a wallet's balance: public part, private part and total (runs at once)",
+        "sigil_network_status" => "reads the chain height, the supply and this node's health (runs at once)",
+        "sigil_pools" => "reads the exchange's liquidity pools (runs at once)",
+        "sigil_shielded_status" => "reads the private pool: how many private coins exist and how many are spent (runs at once)",
+        "sigil_mining_network" => "reads the mining network: live miners, hashrate, blocks (runs at once)",
+        "sigil_nation_status" => "reads SIGIL Nation: welfare treasury and stipend (runs at once)",
+        "sigil_my_wallet" => "shows this node's own wallet address and whether it is mining (runs at once)",
+        "sigil_propose_private_send" => "prepares a private payment for the user to sign in the wallet [W]; it never sends money itself",
+        "sigil_create_wallet" => "creates this node's one wallet when it has none (waits for the user's yes)",
+        "sigil_start_mining" => "starts mining to this node's wallet (waits for the user's yes)",
+        "sigil_stop_mining" => "stops mining on this node (waits for the user's yes)",
+        _ => "",
+    }
+}
+
+/// Pure: the menu of the tools this model was granted, appended to its system prompt.
+pub(crate) fn tools_menu(granted: &[Scope]) -> String {
+    let mut out = String::from(TOOLS_MENU_HEAD);
+    for t in tool_defs_for(granted).as_array().into_iter().flatten() {
+        if let Some(n) = t.pointer("/function/name").and_then(|n| n.as_str()) {
+            let line = plain_line(n);
+            if !line.is_empty() { out.push_str(&format!("\n- {n}: {line}")); }
+        }
+    }
+    out
+}
+
 // ── Scopes: least privilege for the AI, the GrapheneOS way ─────────────────
 //
 // GrapheneOS's strength is that an app only gets the scopes the user grants. Here
@@ -305,6 +343,31 @@ fn pushed_balance(data: &str, wallet: &str) -> Option<u64> {
 }
 
 // aiBalance-20261204
+#[cfg(test)]
+mod tools_menu_tests {
+    use super::{plain_line, tool_defs, tools_menu, Scope};
+
+    #[test]
+    fn every_tool_has_a_plain_line() {
+        for t in tool_defs().as_array().unwrap() {
+            let n = t.pointer("/function/name").and_then(|n| n.as_str()).unwrap();
+            assert!(!plain_line(n).is_empty(), "{n} has no line in the MCP tools menu");
+        }
+    }
+
+    #[test]
+    fn the_menu_names_mcp_and_lists_exactly_the_granted_tools() {
+        // aiMcp-20261205: Viktor asked "which mcp control can we take advantage of" and the model denied MCP existed.
+        let all = tools_menu(&[Scope::Network, Scope::Wallet, Scope::Payments, Scope::Actions]);
+        assert!(all.contains("MCP tools") && all.contains("Model Context Protocol"), "{all}");
+        assert_eq!(all.matches("\n- sigil_").count(), 11, "{all}");
+        let net = tools_menu(&[Scope::Network]);
+        assert_eq!(net.matches("\n- sigil_").count(), 5, "{net}");
+        assert!(!net.contains("sigil_balance") && !net.contains("sigil_start_mining"),
+            "an off-device model must not be told about tools it cannot call: {net}");
+    }
+}
+
 #[cfg(test)]
 mod balance_reply_tests {
     use super::{balance_reply, host_of, glyphs_u128, tool_defs, TOOLS_SYSTEM};
@@ -621,8 +684,9 @@ pub(crate) fn chat_agent_at(model: &str, history: &[(String, String)], user: &st
     // What the USER typed in this conversation: the only source a payment proposal may take its address and amount from.
     let mut user_texts: Vec<String> = history.iter().filter(|(r, _)| r == "user").map(|(_, c)| c.clone()).collect();
     user_texts.push(user.to_string());
-    let system = format!("{}{}{}", flux_moe::system_prompt(), extra_system, TOOLS_SYSTEM);
     let remote = !matches!(route, flux_moe::AiRoute::Local);
+    let granted = granted_scopes(remote, std::env::var("SIGIL_AI_REMOTE_SCOPES").ok().as_deref());
+    let system = format!("{}{}{}{}", flux_moe::system_prompt(), extra_system, TOOLS_SYSTEM, tools_menu(&granted));
     // L4: an off-box model gets ONE de-identified question rewritten on this device —
     // no history, not the user's own wording. Shown in the transcript, then gated as usual.
     let rewritten = if remote && mode != flux_moe::RewriteMode::Off {
@@ -656,7 +720,6 @@ pub(crate) fn chat_agent_at(model: &str, history: &[(String, String)], user: &st
     } else { None };
     let http = match flux_moe::chat_client(route) { Ok(c) => c, Err(e) => { let _ = tx.send(StreamEv::Whole(e)); return; } };
     let url = format!("{}/api/chat", ollama_base);
-    let granted = granted_scopes(remote, std::env::var("SIGIL_AI_REMOTE_SCOPES").ok().as_deref());
     let tools = tool_defs_for(&granted);
     // One window for the whole turn, sized once with room for the tool results (flux_moe::chat_options, 11-26):
     // without it ollama cut the prompt to 4096 tokens and the tool definitions fell off the front.

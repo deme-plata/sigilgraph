@@ -408,10 +408,107 @@ pub(crate) fn approx_model_bytes(tag: &str) -> Option<u64> {
 fn measured_weights_gib(tag: &str) -> Option<f64> {
     match tag.trim().to_ascii_lowercase().as_str() {
         "gpt-oss:120b" => Some(60.9),
+        // aiRegistry-20261205: qwen4 = qwen4:35b-a3b-q4_K_M = 36,981,025,185 B (registry manifest, 2026-12-05); the name
+        // rule read "35b" and said 23.8, and `qwen4` alone has no number. It also needs ollama 0.40.21 or newer.
+        "qwen4" | "qwen4:latest" | "qwen4:35b-a3b" | "qwen4:35b-a3b-q4_k_m" => Some(34.4),
         // measured 2026-11-26: the repaired file is 5,629,110,496 B, the upload it is built from 5,780,092,000 B
         t if t == MYTHOS_TAG => Some(5.24),
         t if t == MYTHOS_SOURCE => Some(5.38),
         _ => None,
+    }
+}
+
+// ── aiRegistry-20261205: ask Ollama's registry before a download ─────────────────────────────────────
+// Measured 2026-12-05 after Viktor pasted Ollama's qwen4 page: the registry knows a model's exact size and the oldest
+// ollama that runs it (config blob "requires"); the name rule guessed qwen4:35b-a3b 12 GiB short, and the ollama the
+// signed manifest installs (0.33.2) predates qwen4 (0.40.21). `ollama pull` downloads from the same registry.
+
+/// What Ollama's registry says about a tag before anything downloads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RegistryFacts {
+    /// Sum of the manifest's layers = what `ollama pull` downloads.
+    pub bytes: u64,
+    /// The oldest ollama that can run it (the config blob's `requires`), when the model names one.
+    pub requires: Option<String>,
+}
+
+fn registry_base() -> String {
+    std::env::var("SIGIL_OLLAMA_REGISTRY").ok().map(|s| s.trim().trim_end_matches('/').to_string())
+        .filter(|s| !s.is_empty()).unwrap_or_else(|| "https://registry.ollama.ai".to_string())
+}
+
+/// Pure: the registry repository and tag for a model name, as `ollama pull` resolves it: `qwen4` →
+/// (`library/qwen4`, `latest`), `user/model:tag` → (`user/model`, `tag`). None for a name with a host (`hf.co/…`),
+/// a port, a path or odd characters. The registry ignores letter case (checked 12-05), so names are lower-cased.
+pub(crate) fn registry_ref(tag: &str) -> Option<(String, String)> {
+    let t = tag.trim().to_ascii_lowercase();
+    let (name, version) = match t.rsplit_once(':') { Some((n, v)) => (n.to_string(), v.to_string()), None => (t.clone(), "latest".to_string()) };
+    let ok = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    let repo = match name.split('/').collect::<Vec<_>>().as_slice() {
+        [m] if ok(m) && !m.starts_with('.') => format!("library/{m}"),
+        [u, m] if ok(u) && ok(m) && !u.contains('.') && !m.starts_with('.') => format!("{u}/{m}"),
+        _ => return None,
+    };
+    if !ok(&version) { return None; }
+    Some((repo, version))
+}
+
+/// Pure: a registry manifest's total bytes (all layers) and its config blob digest.
+pub(crate) fn parse_registry_manifest(body: &str) -> Option<(u64, Option<String>)> {
+    let j: serde_json::Value = serde_json::from_str(body).ok()?;
+    let bytes: u64 = j.get("layers")?.as_array()?.iter().filter_map(|l| l.get("size").and_then(|s| s.as_u64())).sum();
+    if bytes == 0 { return None; }
+    let config = j.pointer("/config/digest").and_then(|d| d.as_str())
+        .filter(|d| d.len() == 71 && d.starts_with("sha256:") && d[7..].chars().all(|c| c.is_ascii_hexdigit()))
+        .map(String::from);
+    Some((bytes, config))
+}
+
+/// Pure: the oldest ollama a model's config blob asks for (`"requires"`), when it names a plain version.
+pub(crate) fn parse_registry_requires(body: &str) -> Option<String> {
+    let j: serde_json::Value = serde_json::from_str(body).ok()?;
+    j.get("requires")?.as_str().map(str::trim)
+        .filter(|v| !v.is_empty() && v.len() <= 32 && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+')))
+        .map(String::from)
+}
+
+/// Ask the registry for a tag's size and minimum ollama. Called from the background pull thread only; a few seconds
+/// at most; None on any failure (then the name rule guesses, as before).
+pub(crate) fn registry_facts(tag: &str) -> Option<RegistryFacts> {
+    let (repo, version) = registry_ref(tag)?;
+    let base = registry_base();
+    let http = client_with_timeout(6);
+    let r = http.get(format!("{base}/v2/{repo}/manifests/{version}"))
+        .header("Accept", "application/vnd.docker.distribution.manifest.v2+json").send().ok()?;
+    if !r.status().is_success() || r.content_length().is_some_and(|n| n > 256 * 1024) { return None; }
+    let (bytes, config) = parse_registry_manifest(&r.text().ok()?)?;
+    let requires = config.and_then(|d| {
+        let r = http.get(format!("{base}/v2/{repo}/blobs/{d}")).send().ok()?;
+        // a config blob is a few hundred bytes; never read a big one
+        if !r.status().is_success() || r.content_length().is_some_and(|n| n > 64 * 1024) { return None; }
+        parse_registry_requires(&r.text().ok()?)
+    });
+    Some(RegistryFacts { bytes, requires })
+}
+
+/// Pure: the refusal when the ollama that would load the model is older than the model needs; None when it is new
+/// enough or either version is unknown (a check that cannot measure does not refuse).
+pub(crate) fn ollama_too_old_text(tag: &str, requires: Option<&str>, running: Option<&str>) -> Option<String> {
+    let (req, run) = (requires?, running?);
+    if !crate::ai_setup::version_older(run, req) { return None; }
+    Some(format!("`{tag}` needs ollama {req} or newer, and the ollama here is {run}, so it could not load it. \
+                  Nothing was downloaded. Upgrade ollama from https://ollama.com, then ask again."))
+}
+
+/// Pure: the memory a download needs before it starts. Registry facts win over the name rule (same + 1 GiB overhead
+/// as [`approx_model_bytes`]); Err = refuse before downloading; Ok(None) = size unknown, let ollama decide.
+pub(crate) fn pre_pull_need(tag: &str, reg: Option<&RegistryFacts>, running_ollama: Option<&str>) -> Result<Option<u64>, String> {
+    match reg {
+        Some(f) => match ollama_too_old_text(tag, f.requires.as_deref(), running_ollama) {
+            Some(why) => Err(why),
+            None => Ok(Some(f.bytes.saturating_add(GIB))),
+        },
+        None => Ok(approx_model_bytes(tag)),
     }
 }
 
@@ -431,7 +528,7 @@ fn mythos_alias(w: &str) -> bool { matches!(w.trim().to_ascii_lowercase().as_str
 /// What the `model` command offers, largest first. These are CHOICES ONLY: auto-setup reads the signed
 /// manifest's ladder and never this list, so a 61 GiB download can only ever start from a user's `yes`.
 /// Any other tag works too (`model <tag>`); models already installed are added to the list.
-pub(crate) const MODEL_OPTIONS: &[&str] = &["gpt-oss:120b", "qwen3.8:27b", "qwen3.5:9b", MYTHOS_TAG, "qwen3:8b", "qwen3:4b", "qwen3:1.7b"];
+pub(crate) const MODEL_OPTIONS: &[&str] = &["gpt-oss:120b", "qwen4", "qwen3.8:27b", "qwen3.5:9b", MYTHOS_TAG, "qwen3:8b", "qwen3:4b", "qwen3:1.7b"];
 
 /// What the user typed in the AI tab about the model.
 #[derive(Debug, PartialEq, Eq)]
@@ -702,7 +799,7 @@ pub(crate) fn model_too_big_text(tag: &str, need: u64, hw: &Hardware, free_ram: 
 /// The question before a download.
 pub(crate) fn model_download_question(tag: &str, need: Option<u64>, fit: ModelFit) -> String {
     let cost = need.map_or_else(
-        || "I cannot tell its size from the name.".to_string(),
+        || "I cannot tell its size from the name; before downloading, sigil-top asks Ollama's registry for the real size and stops if it does not fit.".to_string(),
         |n| format!("It is a ~{} download and needs ~{} of memory to run.", gib_text(n.saturating_sub(GIB)), gib_text(n)),
     );
     let speed = match fit {
@@ -1026,6 +1123,8 @@ pub(crate) fn conversation_only(history: &[(String, String)]) -> Vec<(String, St
     out
 }
 
+// aiMcp-20261205: no quoted refusal in here. The old text said do not stop at 'that does not exist', and
+// qwen3:4b answered a question about its own MCP tools with exactly that sentence (Viktor's AI tab, 12-05).
 pub(crate) fn system_prompt() -> &'static str {
     "You are flux-moe, the on-device AI inside the SIGIL sigil-top node. You know the SIGIL \
      whitepaper well — the block header and its commitments, dual-lane mining (Φ proof-of-work \
@@ -1044,7 +1143,7 @@ pub(crate) fn system_prompt() -> &'static str {
        and cannot help with. Just help.\n\
      • Define any abbreviation the first time you use it, every time.\n\
      • If a number matters, show where it comes from, so they can check it.\n\n\
-     WHEN YOU DO NOT RECOGNISE SOMETHING: do not stop at 'that does not exist'. Say briefly \
+     WHEN YOU DO NOT RECOGNISE SOMETHING: do not stop at a refusal. Say briefly \
      that the name is not one you know in SIGIL, then answer the question underneath it and \
      ask one short question to confirm you understood. A person asking about 'emission' wants \
      to know how new SIGIL is created — tell them that.\n\n\
@@ -2356,6 +2455,13 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn system_prompt_quotes_no_refusal_for_the_model_to_copy() {
+        // aiMcp-20261205: small models repeat quoted text, even text quoted as the thing not to say.
+        let p = system_prompt().to_lowercase();
+        assert!(!p.contains("does not exist"), "a quoted refusal gets copied word for word");
+    }
+
+    #[test]
     fn system_prompt_knows_the_whitepaper_vocabulary() {
         let p = system_prompt().to_lowercase();
         for term in ["whitepaper", "proof-of-work", "proof-of-time", "halving", "shielded"] {
@@ -2642,5 +2748,83 @@ mod stream_tests {
     fn garbage_and_blank_lines_are_ignored_not_fatal() {
         assert!(parse_stream_line("").is_empty());
         assert!(parse_stream_line("not json").is_empty());
+    }
+}
+
+#[cfg(test)]
+mod registry_tests {
+    // aiRegistry-20261205: the real qwen4:latest manifest + config blob, fetched from registry.ollama.ai on 2026-12-05.
+    use super::*;
+    const QWEN4_MANIFEST: &str = r#"{"schemaVersion":2,"mediaType":"application/vnd.docker.distribution.manifest.v2+json","config":{"mediaType":"application/vnd.docker.container.image.v1+json","digest":"sha256:8115ca07fd44ac710963c7365d61228472817ef81fc0676258218c05ec44eab3","size":179},"layers":[{"mediaType":"application/vnd.ollama.image.projector","digest":"sha256:fa3362663e3f003bf4b5af85b263beab3f9ca2deb1375b4237445cba3e159b2e","size":902822112,"from":"mmproj-qwen4-35b-a3b-bf16.gguf"},{"mediaType":"application/vnd.ollama.image.model","digest":"sha256:daea797ee6a0390bb39e5326cc8655400d2adaff038a9ef663991723546af1f5","size":36078191648,"from":"qwen4-35b-a3b-q4_K_M.gguf"},{"mediaType":"application/vnd.ollama.image.license","digest":"sha256:a77197ae634a2711833136677536249134808a6e35137a028ffc384bb5ea7998","size":11311},{"mediaType":"application/vnd.ollama.image.params","digest":"sha256:906ee87bde6cff7bf3c3b1550f55cbbec261e027187fbb9f511f908ffc418334","size":114}],"runner":"llamacpp","format":"gguf"}"#;
+    const QWEN4_CONFIG: &str = r#"{"model_format":"gguf","model_family":"qwen4exp","model_families":["qwen4exp"],"model_type":"56.4B","file_type":"Q4_K_M","renderer":"qwen4","parser":"qwen4","requires":"0.40.21"}"#;
+
+    #[test]
+    fn registry_ref_maps_names_like_ollama_pull() {
+        assert_eq!(registry_ref("qwen4"), Some(("library/qwen4".into(), "latest".into())));
+        assert_eq!(registry_ref(" qwen4:35b-a3b-q4_K_M "), Some(("library/qwen4".into(), "35b-a3b-q4_k_m".into())));
+        assert_eq!(registry_ref(MYTHOS_SOURCE), Some(("chatgpt1/qwythos-9b-claude-mythos-5-1m-abliterated".into(), "latest".into())));
+        for bad in ["hf.co/u/m:q4", "localhost:5000/m:t", "a/b/c", "", "m:", "../x", "..", "m:t/../x", "m t"] {
+            assert_eq!(registry_ref(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_measured_qwen4_manifest_and_config_parse() {
+        let (bytes, cfg) = parse_registry_manifest(QWEN4_MANIFEST).unwrap();
+        assert_eq!(bytes, 36981025185);
+        assert_eq!(cfg.as_deref(), Some("sha256:8115ca07fd44ac710963c7365d61228472817ef81fc0676258218c05ec44eab3"));
+        assert_eq!(parse_registry_requires(QWEN4_CONFIG).as_deref(), Some("0.40.21"));
+        assert_eq!(parse_registry_requires(r#"{"requires":"0.40.21; rm -rf /"}"#), None);
+        assert_eq!(parse_registry_requires(r#"{"model_format":"gguf"}"#), None);
+        assert_eq!(parse_registry_manifest(r#"{"layers":[]}"#), None);
+        // the name rule's 12 GiB shortfall is gone for the qwen4 tags
+        for t in ["qwen4", "qwen4:latest", "qwen4:35b-a3b", "QWEN4:35B-A3B-Q4_K_M"] {
+            let n = approx_model_bytes(t).unwrap();
+            assert!(n as f64 / GIB as f64 > 35.0, "{t}: {n}");
+        }
+        assert!(MODEL_OPTIONS.contains(&"qwen4"));
+    }
+
+    #[test]
+    fn an_old_ollama_is_refused_before_the_download_and_unknowns_never_refuse() {
+        let f = RegistryFacts { bytes: 36981025185, requires: Some("0.40.21".into()) };
+        let e = pre_pull_need("qwen4", Some(&f), Some("0.33.2")).unwrap_err();
+        assert!(e.contains("0.40.21") && e.contains("0.33.2") && e.contains("Nothing was downloaded"), "{e}");
+        for ok in ["0.40.21", "0.41.0", "1.0.0"] {
+            assert_eq!(pre_pull_need("qwen4", Some(&f), Some(ok)), Ok(Some(36981025185 + GIB)), "{ok}");
+        }
+        assert_eq!(pre_pull_need("qwen4", Some(&f), None), Ok(Some(36981025185 + GIB)), "unknown running version must not refuse");
+        let no_req = RegistryFacts { bytes: 5, requires: None };
+        assert_eq!(pre_pull_need("x", Some(&no_req), Some("0.1.0")), Ok(Some(5 + GIB)));
+        // no registry answer: the old name rule, unchanged
+        assert_eq!(pre_pull_need("qwen3:8b", None, Some("0.1.0")), Ok(approx_model_bytes("qwen3:8b")));
+        assert_eq!(pre_pull_need("nonumber", None, None), Ok(None));
+    }
+
+    #[test]
+    fn registry_facts_reads_size_and_requires_from_a_stand_in_registry() {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen2 = seen.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming().take(2) {
+                let mut s = s.unwrap();
+                let mut buf = [0u8; 8192];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let line = req.lines().next().unwrap_or("").to_string();
+                let body = if line.starts_with("GET /v2/library/qwen4/manifests/latest ") { QWEN4_MANIFEST }
+                    else if line.starts_with("GET /v2/library/qwen4/blobs/sha256:") { QWEN4_CONFIG } else { "" };
+                seen2.lock().unwrap().push(line);
+                let status = if body.is_empty() { "404 Not Found" } else { "200 OK" };
+                let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        std::env::set_var("SIGIL_OLLAMA_REGISTRY", format!("http://127.0.0.1:{port}"));
+        let f = registry_facts("qwen4");
+        std::env::remove_var("SIGIL_OLLAMA_REGISTRY");
+        assert_eq!(f, Some(RegistryFacts { bytes: 36981025185, requires: Some("0.40.21".into()) }), "requests: {:?}", seen.lock().unwrap());
     }
 }

@@ -713,14 +713,31 @@ pub(crate) fn pull_model(model: &str, tx: &Sender<SetupEvent>) -> Result<(), Str
         };
         return install_repaired_at(&crate::flux_moe::ollama_base(), &MYTHOS, tx, &pull);
     }
+    // aiRegistry-20261205: ask Ollama's registry (where `ollama pull` downloads from) for the REAL size and the oldest
+    // ollama that runs the model, before downloading. Without an answer the name rule guesses, as before.
+    let reg = crate::flux_moe::registry_facts(model);
+    match &reg {
+        Some(f) => emit(tx, format!("  · Ollama's registry: {model} is a {:.1} GB download{}", f.bytes as f64 / 1e9,
+            f.requires.as_ref().map(|r| format!(" and needs ollama {r} or newer")).unwrap_or_default())),
+        None => emit(tx, format!("  · no answer from Ollama's registry for {model}; its size is a guess from the name")),
+    }
+    let need = crate::flux_moe::pre_pull_need(model, reg.as_ref(), crate::flux_moe::ollama_version().as_deref())?;
+    // SIGIL_AI_MODEL=<this model> is the documented way to skip the memory check (model_too_big_text says so): honour it.
+    let forced = matches!(crate::flux_moe::env_model_choice(), Some(t) if t.eq_ignore_ascii_case(model));
+    if let (Some(n), Some(_), false) = (need, &reg, forced) {
+        let (hw, free) = (crate::flux_moe::detect_hardware(), crate::flux_moe::free_ram_bytes());
+        if crate::flux_moe::model_fit(Some(n), hw, free) == crate::flux_moe::ModelFit::TooBig {
+            return Err(crate::flux_moe::model_too_big_text(model, n, hw, free));
+        }
+    }
     // Check the disk BEFORE downloading gigabytes onto a filesystem that cannot
     // hold them — a full root partition breaks far more than this tab.
-    check_disk_for(model, tx)?;
+    match need { Some(n) => check_disk_need(model, n, tx)?, None => check_disk_for(model, tx)? }
     emit(tx, format!("  ⬇ pulling model {model} (this is a multi-GB download; progress below)"));
     let url = format!("{}/api/pull", crate::flux_moe::ollama_base());
     let body = serde_json::json!({ "name": model, "stream": true });
     // Budget at 1 MB/s or 4 h, whichever is longer: 4 h flat cut gpt-oss:120b off on any line under ~40 Mbit/s.
-    let budget = crate::flux_moe::approx_model_bytes(model).map_or(4 * 3600, |b| (b / 1_000_000).max(4 * 3600));
+    let budget = need.map_or(4 * 3600, |b| (b / 1_000_000).max(4 * 3600));
     let resp = client(budget)
         .post(&url)
         .json(&body)

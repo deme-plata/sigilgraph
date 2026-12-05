@@ -387,6 +387,28 @@ pub enum SigilEvent {
         /// BLAKE3 of the published `latest.json` the reading came from.
         attest_blake3: [u8; 32],
     },
+    /// UsdsIssue (usdsIssuer-20261205): on an issuer-mode chain the master created USDS for `to`.
+    UsdsIssued {
+        /// The chain's master wallet (the only issuer).
+        authority: WalletId,
+        /// Who received the new USDS.
+        to: WalletId,
+        /// USDS base units (1e8 = $1).
+        #[serde(with = "u128_str")]
+        amount: u128,
+        /// The public purpose text (policy P2).
+        purpose: String,
+    },
+    /// UsdsRetire (usdsIssuer-20261205): the master destroyed USDS from its own balance.
+    UsdsRetired {
+        /// The chain's master wallet.
+        authority: WalletId,
+        /// USDS base units destroyed.
+        #[serde(with = "u128_str")]
+        amount: u128,
+        /// The public purpose text.
+        purpose: String,
+    },
 }
 
 impl SigilEvent {
@@ -417,6 +439,8 @@ impl SigilEvent {
             SigilEvent::CitizenAttested { .. } => 20,
             SigilEvent::WelfareClaimed  { .. } => 21,
             SigilEvent::GaugePushed     { .. } => 22,
+            SigilEvent::UsdsIssued      { .. } => 23,
+            SigilEvent::UsdsRetired     { .. } => 24,
         }
     }
 

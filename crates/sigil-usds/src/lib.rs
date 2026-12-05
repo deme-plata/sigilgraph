@@ -93,6 +93,29 @@ pub const USDS_CONTRACT: ContractId = [0x0D; 32];
 /// the balance writes — so it can never drift from the balances it counts.
 pub const SUPPLY_SLOT: SlotId = [0x01; 32];
 
+// ── Issuer mode (usdsIssuer-20261205, option A of the 2026-12-04 brief) ─────────────────────────────────
+// Viktor 12-04/05: the master dev wallet holds UNLIMITED USDS. An unlimited issuer and a vault that redeems USDS
+// for SIGIL cannot both exist (the issuer could empty the vault other people funded), so on an issuer-mode chain
+// the master ISSUES and RETIRES USDS by signed transaction and the vault path is closed. The mode is part of a
+// chain's GENESIS ([`issuer_mode_genesis_mutation`]); no transaction writes the flag, so a running chain such as
+// g3 can never be switched into it under its users. Every live chain today (g2, g3) has it unset = unchanged.
+
+/// Issuer-mode flag (first byte `1` = on). Written only by a chain's genesis.
+pub const ISSUER_MODE_SLOT: SlotId = [0x02; 32];
+/// Total USDS ever issued by the master (LE u128) — the public running total of policy P2.
+pub const ISSUED_SLOT: SlotId = [0x03; 32];
+/// Total USDS ever retired by the master (LE u128).
+pub const RETIRED_SLOT: SlotId = [0x04; 32];
+/// Longest purpose text an issue or retire may carry (policy P2: every issue says what it is for).
+pub const MAX_PURPOSE_BYTES: usize = 140;
+
+/// From this height the vault's 0.3 % fee goes to the chain's CURRENT master ([`SigilState::master_wallet`], which
+/// follows rotations) instead of the genesis master hard-coded as `sigil_bank::DEV_MASTER_WALLET` (g3's master
+/// rotated to 78dc76f2… at 6,591,477 and this fee never followed). DORMANT (`u64::MAX`) on every chain: paying the
+/// fee to a different wallet is a consensus change, so scheduling it is Viktor's call, followers first. No USDS has
+/// ever been minted on g3 (supply 0, no price), so no past block reads differently either way.
+pub const USDS_FEE_TO_CHAIN_MASTER_HEIGHT: u64 = u64::MAX;
+
 /// The block from which USDS is LIVE: token transfers, oracle delegation,
 /// height-stamped pushes, supply tracking and the freshness rule all switch
 /// on here, on every node at once. Chosen 2026-09-11 at height 6,027,010
@@ -142,6 +165,18 @@ pub enum UsdsError {
     VaultUnderfunded,
     #[error("welfare payer holds {have} glyphs but the mint needs {need} (collateral + fee)")]
     WelfarePayerUnderfunded { have: u128, need: u128 },
+    /// usdsIssuer-20261205: issue/retire on a chain whose genesis did not switch USDS to issuer mode (g2, g3).
+    #[error("USDS issue/retire is not part of this chain: its genesis did not switch USDS to issuer mode")]
+    IssuerModeOff,
+    /// usdsIssuer-20261205: issue/retire signed by anyone but the chain's state-committed master.
+    #[error("only the chain's master wallet may issue or retire USDS")]
+    NotIssuer,
+    /// usdsIssuer-20261205: mint/redeem/welfare-mint (or an issue INTO the vault) on an issuer-mode chain.
+    #[error("this chain issues USDS from its master only; the SIGIL vault (mint and redeem against SIGIL) is closed")]
+    VaultClosed,
+    /// usdsIssuer-20261205: the purpose text is missing, too long or carries control characters.
+    #[error("purpose text refused: {0}")]
+    BadPurpose(&'static str),
     #[error("arithmetic overflow")]
     Overflow,
     #[error("protocol fee split: {0}")]
@@ -163,6 +198,129 @@ fn supply_mutation(new_supply: u128) -> StateMutation {
     let mut value = [0u8; 32];
     value[..16].copy_from_slice(&new_supply.to_le_bytes());
     StateMutation::SetContractSlot { contract: USDS_CONTRACT, slot: SUPPLY_SLOT, value }
+}
+
+fn read_u128_slot(state: &SigilState, slot: &SlotId) -> u128 {
+    let v = state.contract_slot(&USDS_CONTRACT, slot);
+    let mut b = [0u8; 16];
+    b.copy_from_slice(&v[..16]);
+    u128::from_le_bytes(b)
+}
+
+fn u128_slot_mutation(slot: SlotId, n: u128) -> StateMutation {
+    let mut value = [0u8; 32];
+    value[..16].copy_from_slice(&n.to_le_bytes());
+    StateMutation::SetContractSlot { contract: USDS_CONTRACT, slot, value }
+}
+
+/// Is this chain in issuer mode (usdsIssuer-20261205)? Only a genesis sets it; g2 and g3 read `false`.
+pub fn issuer_mode(state: &SigilState) -> bool {
+    state.contract_slot(&USDS_CONTRACT, &ISSUER_MODE_SLOT)[0] == 1
+}
+
+/// The genesis line that starts a chain in issuer mode. For a NEW chain's block 0 only (the 12-18 test chain is the
+/// candidate); nothing else in the code base emits it.
+pub fn issuer_mode_genesis_mutation() -> StateMutation {
+    let mut value = [0u8; 32];
+    value[0] = 1;
+    StateMutation::SetContractSlot { contract: USDS_CONTRACT, slot: ISSUER_MODE_SLOT, value }
+}
+
+/// Total USDS the master ever issued (0 on a chain that never did).
+pub fn read_issued(state: &SigilState) -> u128 { read_u128_slot(state, &ISSUED_SLOT) }
+/// Total USDS the master ever retired.
+pub fn read_retired(state: &SigilState) -> u128 { read_u128_slot(state, &RETIRED_SLOT) }
+
+/// The wallet the vault's fee is paid to at `at_height` (see [`USDS_FEE_TO_CHAIN_MASTER_HEIGHT`]).
+pub fn fee_wallet(state: &SigilState, at_height: u64) -> WalletId {
+    fee_wallet_gated(state, at_height, USDS_FEE_TO_CHAIN_MASTER_HEIGHT)
+}
+
+fn fee_wallet_gated(state: &SigilState, at_height: u64, gate: u64) -> WalletId {
+    if at_height >= gate { state.master_wallet().unwrap_or(DEV_MASTER_WALLET) } else { DEV_MASTER_WALLET }
+}
+
+/// The user's credit and the fee's credit as balance writes. Once the fee follows the chain's master, the master can
+/// use the vault itself; then both credits land on ONE wallet, and two absolute writes to one key are last-write-wins
+/// (the user's share would vanish), so they become one write. With the gate closed the old two-write shape is kept
+/// byte for byte.
+fn pay_pair(user: WalletId, user_new: u128, fee_to: WalletId, fee_new: u128, fee_add: u128, token: TokenId, gate_open: bool) -> Vec<StateMutation> {
+    if gate_open && user == fee_to {
+        vec![StateMutation::SetBalance { wallet: user, token, amount: user_new + fee_add }]
+    } else {
+        vec![
+            StateMutation::SetBalance { wallet: user, token, amount: user_new },
+            StateMutation::SetBalance { wallet: fee_to, token, amount: fee_new },
+        ]
+    }
+}
+
+/// Policy P2's purpose text: present, at most [`MAX_PURPOSE_BYTES`], no control or direction-changing characters
+/// (it is shown on explorers and in the disclosure log, where a hidden character could change what a reader sees).
+pub fn check_purpose(purpose: &str) -> Result<(), UsdsError> {
+    if purpose.trim().is_empty() {
+        return Err(UsdsError::BadPurpose("empty: say what this USDS is for"));
+    }
+    if purpose.len() > MAX_PURPOSE_BYTES {
+        return Err(UsdsError::BadPurpose("longer than 140 bytes"));
+    }
+    if purpose.chars().any(|c| c.is_control() || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}')) {
+        return Err(UsdsError::BadPurpose("control or direction-changing characters"));
+    }
+    Ok(())
+}
+
+/// Plan an issue (usdsIssuer-20261205): the master creates `amount` USDS for `to`. No collateral, no limit but u128.
+/// Refused unless the chain is in issuer mode, the signer is the state-committed master, the purpose is valid and
+/// `to` is not the vault. Read-only, same "pure planner, caller commits" shape as [`plan_mint`].
+pub fn plan_issue(state: &SigilState, authority: WalletId, to: WalletId, amount: u128, purpose: &str) -> Result<Vec<StateMutation>, UsdsError> {
+    if !issuer_mode(state) {
+        return Err(UsdsError::IssuerModeOff);
+    }
+    if state.master_wallet() != Some(authority) {
+        return Err(UsdsError::NotIssuer);
+    }
+    check_purpose(purpose)?;
+    if amount == 0 {
+        return Err(UsdsError::ZeroAmount);
+    }
+    if to == VAULT {
+        return Err(UsdsError::VaultClosed);
+    }
+    let supply = read_supply(state).checked_add(amount).ok_or(UsdsError::Overflow)?;
+    let issued = read_issued(state).checked_add(amount).ok_or(UsdsError::Overflow)?;
+    let balance = state.balance_of(&to, &USDS).checked_add(amount).ok_or(UsdsError::Overflow)?;
+    Ok(vec![
+        supply_mutation(supply),
+        u128_slot_mutation(ISSUED_SLOT, issued),
+        StateMutation::SetBalance { wallet: to, token: USDS, amount: balance },
+    ])
+}
+
+/// Plan a retire: the master destroys `amount` of its OWN USDS (it can never burn anyone else's).
+pub fn plan_retire(state: &SigilState, authority: WalletId, amount: u128, purpose: &str) -> Result<Vec<StateMutation>, UsdsError> {
+    if !issuer_mode(state) {
+        return Err(UsdsError::IssuerModeOff);
+    }
+    if state.master_wallet() != Some(authority) {
+        return Err(UsdsError::NotIssuer);
+    }
+    check_purpose(purpose)?;
+    if amount == 0 {
+        return Err(UsdsError::ZeroAmount);
+    }
+    let have = state.balance_of(&authority, &USDS);
+    if have < amount {
+        return Err(UsdsError::InsufficientUsds);
+    }
+    // every USDS in a wallet was counted into the supply on the way in, so this cannot go below zero
+    let supply = read_supply(state).checked_sub(amount).ok_or(UsdsError::Overflow)?;
+    let retired = read_retired(state).checked_add(amount).ok_or(UsdsError::Overflow)?;
+    Ok(vec![
+        supply_mutation(supply),
+        u128_slot_mutation(RETIRED_SLOT, retired),
+        StateMutation::SetBalance { wallet: authority, token: USDS, amount: have - amount },
+    ])
 }
 
 /// The oracle price usable at `at_height`, or the exact reason it is not.
@@ -203,6 +361,15 @@ pub struct MintPlan {
 /// commits, for direct/standalone callers (tests, tools) that aren't routing
 /// through a `SigilTx`.
 pub fn plan_mint(state: &SigilState, user: WalletId, sigil_amount: u128, at_height: u64) -> Result<MintPlan, UsdsError> {
+    plan_mint_gated(state, user, sigil_amount, at_height, USDS_FEE_TO_CHAIN_MASTER_HEIGHT)
+}
+
+/// [`plan_mint`] with the fee-recipient gate injected, so tests run both sides of it.
+fn plan_mint_gated(state: &SigilState, user: WalletId, sigil_amount: u128, at_height: u64, fee_gate: u64) -> Result<MintPlan, UsdsError> {
+    // usdsIssuer-20261205: on an issuer-mode chain the vault is closed (an unlimited issuer could otherwise empty it).
+    if issuer_mode(state) {
+        return Err(UsdsError::VaultClosed);
+    }
     if sigil_amount == 0 {
         return Err(UsdsError::ZeroAmount);
     }
@@ -223,31 +390,26 @@ pub fn plan_mint(state: &SigilState, user: WalletId, sigil_amount: u128, at_heig
     if usds_gross == 0 {
         return Err(UsdsError::ZeroAmount);
     }
-    // The protocol fee: same split every DEX swap already pays.
-    let split = split_swap_output(usds_gross, Some(DEV_MASTER_WALLET))?;
+    // The protocol fee: same split every DEX swap already pays; its wallet per [`fee_wallet`].
+    let fee_to = fee_wallet_gated(state, at_height, fee_gate);
+    let split = split_swap_output(usds_gross, Some(fee_to))?;
 
     let vault_sigil = state.balance_of(&VAULT, &NATIVE);
     let user_usds = state.balance_of(&user, &USDS);
-    let master_usds = state.balance_of(&DEV_MASTER_WALLET, &USDS);
+    let master_usds = state.balance_of(&fee_to, &USDS);
     let new_supply = read_supply(state).checked_add(usds_gross).ok_or(UsdsError::Overflow)?;
-    Ok(MintPlan {
-        usds_to_user: split.user_share,
-        mutations: vec![
-            // total USDS in existence, committed alongside the balances it counts.
-            supply_mutation(new_supply),
-            // lock collateral: user → vault (NATIVE conserved), FULL amount —
-            // the buffer is what's NOT minted back out as USDS, not a bigger lock.
-            StateMutation::SetBalance { wallet: user, token: NATIVE, amount: user_sigil - sigil_amount },
-            StateMutation::SetBalance { wallet: VAULT, token: NATIVE, amount: vault_sigil + sigil_amount },
-            // mint USDS: user's share, plus the protocol's fee share.
-            StateMutation::SetBalance { wallet: user, token: USDS, amount: user_usds + split.user_share },
-            StateMutation::SetBalance {
-                wallet: DEV_MASTER_WALLET,
-                token: USDS,
-                amount: master_usds + split.master_share,
-            },
-        ],
-    })
+    let mut mutations = vec![
+        // total USDS in existence, committed alongside the balances it counts.
+        supply_mutation(new_supply),
+        // lock collateral: user → vault (NATIVE conserved), FULL amount —
+        // the buffer is what's NOT minted back out as USDS, not a bigger lock.
+        StateMutation::SetBalance { wallet: user, token: NATIVE, amount: user_sigil - sigil_amount },
+        StateMutation::SetBalance { wallet: VAULT, token: NATIVE, amount: vault_sigil + sigil_amount },
+    ];
+    // mint USDS: user's share, plus the protocol's fee share (one write if they are the same wallet, see pay_pair).
+    mutations.extend(pay_pair(user, user_usds + split.user_share, fee_to, master_usds + split.master_share,
+        split.master_share, USDS, at_height >= fee_gate));
+    Ok(MintPlan { usds_to_user: split.user_share, mutations })
 }
 
 /// A planned welfare stipend mint — see [`plan_welfare_mint`].
@@ -285,6 +447,11 @@ pub fn plan_welfare_mint(
     native_fee_burn: u128,
     at_height: u64,
 ) -> Result<WelfareMintPlan, UsdsError> {
+    // usdsIssuer-20261205: the welfare mint locks treasury SIGIL in the vault, which an issuer-mode chain keeps closed
+    // (it could never come out again). How the stipend is paid there is an open decision (brief P3: from issued USDS).
+    if issuer_mode(state) {
+        return Err(UsdsError::VaultClosed);
+    }
     if usds_target == 0 {
         return Err(UsdsError::ZeroAmount);
     }
@@ -371,6 +538,15 @@ pub struct RedeemPlan {
 /// from the vault at the current price minus the protocol fee — read-only,
 /// same "plan then commit" split as [`plan_mint`]/[`mint`].
 pub fn plan_redeem(state: &SigilState, user: WalletId, usds_amount: u128, at_height: u64) -> Result<RedeemPlan, UsdsError> {
+    plan_redeem_gated(state, user, usds_amount, at_height, USDS_FEE_TO_CHAIN_MASTER_HEIGHT)
+}
+
+/// [`plan_redeem`] with the fee-recipient gate injected, so tests run both sides of it.
+fn plan_redeem_gated(state: &SigilState, user: WalletId, usds_amount: u128, at_height: u64, fee_gate: u64) -> Result<RedeemPlan, UsdsError> {
+    // usdsIssuer-20261205: on an issuer-mode chain no USDS — issued or not — is ever turned into vault SIGIL.
+    if issuer_mode(state) {
+        return Err(UsdsError::VaultClosed);
+    }
     if usds_amount == 0 {
         return Err(UsdsError::ZeroAmount);
     }
@@ -382,35 +558,30 @@ pub fn plan_redeem(state: &SigilState, user: WalletId, usds_amount: u128, at_hei
     // USD-e8 → glyphs: multiply by GLYPHS_PER_SIGIL (g2 10-dp), NOT PRICE_SCALE.
     let sigil_gross =
         usds_amount.checked_mul(GLYPHS_PER_SIGIL).ok_or(UsdsError::Overflow)? / price;
-    let split = split_swap_output(sigil_gross, Some(DEV_MASTER_WALLET))?;
+    let fee_to = fee_wallet_gated(state, at_height, fee_gate);
+    let split = split_swap_output(sigil_gross, Some(fee_to))?;
 
     let vault_sigil = state.balance_of(&VAULT, &NATIVE);
     if vault_sigil < sigil_gross {
         return Err(UsdsError::VaultUnderfunded);
     }
     let user_sigil = state.balance_of(&user, &NATIVE);
-    let master_sigil = state.balance_of(&DEV_MASTER_WALLET, &NATIVE);
+    let master_sigil = state.balance_of(&fee_to, &NATIVE);
     // Supply can never go below what is being burned: every USDS in a wallet
     // was counted in on the way in. Saturating anyway so a (never expected)
     // pre-tracking balance cannot underflow the counter into u128::MAX.
     let new_supply = read_supply(state).saturating_sub(usds_amount);
-    Ok(RedeemPlan {
-        sigil_to_user: split.user_share,
-        mutations: vec![
-            supply_mutation(new_supply),
-            // burn USDS
-            StateMutation::SetBalance { wallet: user, token: USDS, amount: user_usds - usds_amount },
-            // release collateral: vault → user's share + master's fee share
-            // (NATIVE conserved throughout — just reassigned).
-            StateMutation::SetBalance { wallet: VAULT, token: NATIVE, amount: vault_sigil - sigil_gross },
-            StateMutation::SetBalance { wallet: user, token: NATIVE, amount: user_sigil + split.user_share },
-            StateMutation::SetBalance {
-                wallet: DEV_MASTER_WALLET,
-                token: NATIVE,
-                amount: master_sigil + split.master_share,
-            },
-        ],
-    })
+    let mut mutations = vec![
+        supply_mutation(new_supply),
+        // burn USDS
+        StateMutation::SetBalance { wallet: user, token: USDS, amount: user_usds - usds_amount },
+        // release collateral: vault → user's share + master's fee share
+        // (NATIVE conserved throughout — just reassigned).
+        StateMutation::SetBalance { wallet: VAULT, token: NATIVE, amount: vault_sigil - sigil_gross },
+    ];
+    mutations.extend(pay_pair(user, user_sigil + split.user_share, fee_to, master_sigil + split.master_share,
+        split.master_share, NATIVE, at_height >= fee_gate));
+    Ok(RedeemPlan { sigil_to_user: split.user_share, mutations })
 }
 
 /// Redeem `usds_amount` USDS for SIGIL from the vault, committing
@@ -673,5 +844,132 @@ mod tests {
             plan_welfare_mint(&s, VAULT, CITIZEN, 100_000_000, 0, H),
             Err(UsdsError::InsufficientSigil)
         ));
+    }
+}
+
+#[cfg(test)]
+mod issuer_tests {
+    //! usdsIssuer-20261205 — option A: unlimited issue/retire by the master on an issuer-mode chain, the vault closed
+    //! there, live chains unchanged, and the vault fee following the chain's master once its (dormant) gate opens.
+    use super::*;
+    use sigil_oracle::{update_price, ORACLE_AUTHORITY};
+
+    const MASTER: WalletId = [0x4D; 32];
+    const ALICE: WalletId = [0x11; 32];
+    const H: u64 = 1_000;
+    /// 10^15 dollars of USDS (1e8 base per $1) — "unlimited" in practice.
+    const HUGE: u128 = 1_000_000_000_000_000 * 100_000_000;
+
+    fn chain(issuer: bool) -> SigilState {
+        let mut s = SigilState::new();
+        let mut m = vec![
+            StateMutation::SetMasterWallet { wallet: MASTER },
+            StateMutation::SetBalance { wallet: ALICE, token: NATIVE, amount: 21 * GLYPHS_PER_SIGIL },
+            StateMutation::SetBalance { wallet: MASTER, token: NATIVE, amount: 21 * GLYPHS_PER_SIGIL },
+        ];
+        if issuer {
+            m.push(issuer_mode_genesis_mutation());
+        }
+        commit_state_transition(&mut s, &StateTransition { at_height: 0, mutations: m }, 0).unwrap();
+        update_price(&mut s, H - 1, ORACLE_AUTHORITY, PRICE_SCALE).unwrap(); // $1 / SIGIL, fresh at H
+        s
+    }
+
+    fn commit(s: &mut SigilState, m: Vec<StateMutation>) {
+        commit_state_transition(s, &StateTransition { at_height: H, mutations: m }, H).unwrap();
+    }
+
+    #[test]
+    fn a_live_chain_is_unchanged_issue_refused_vault_open_fee_to_the_old_master() {
+        let mut s = chain(false);
+        assert!(!issuer_mode(&s));
+        assert!(matches!(plan_issue(&s, MASTER, MASTER, 1, "faucet"), Err(UsdsError::IssuerModeOff)));
+        assert!(matches!(plan_retire(&s, MASTER, 1, "x"), Err(UsdsError::IssuerModeOff)));
+        // the vault works as before, and with the gate closed the fee still goes to the hard-coded genesis master
+        let plan = plan_mint(&s, ALICE, 21 * GLYPHS_PER_SIGIL, H).unwrap();
+        let fee_writes: Vec<_> = plan.mutations.iter().filter(|m| matches!(m,
+            StateMutation::SetBalance { wallet, token, .. } if *wallet == DEV_MASTER_WALLET && *token == USDS)).collect();
+        assert_eq!(fee_writes.len(), 1, "old shape: one fee write to DEV_MASTER_WALLET");
+        assert_eq!(plan.mutations.len(), 5, "old shape: supply + 2 locks + user + fee");
+        commit(&mut s, plan.mutations);
+        assert_eq!(s.balance_of(&MASTER, &USDS), 0, "the chain master gets nothing while the gate is closed");
+    }
+
+    #[test]
+    fn the_master_issues_without_limit_and_retires_only_its_own() {
+        let mut s = chain(true);
+        assert!(issuer_mode(&s));
+        { let m = plan_issue(&s, MASTER, MASTER, HUGE, "issuer float for the test chain").unwrap(); commit(&mut s, m); }
+        { let m = plan_issue(&s, MASTER, ALICE, 500, "faucet").unwrap(); commit(&mut s, m); }
+        assert_eq!(s.balance_of(&MASTER, &USDS), HUGE);
+        assert_eq!(s.balance_of(&ALICE, &USDS), 500);
+        assert_eq!((read_supply(&s), read_issued(&s), read_retired(&s)), (HUGE + 500, HUGE + 500, 0));
+        // nobody else issues, not even a holder of issued USDS; never into the vault; never zero
+        assert!(matches!(plan_issue(&s, ALICE, ALICE, 1, "me"), Err(UsdsError::NotIssuer)));
+        assert!(matches!(plan_issue(&s, MASTER, VAULT, 1, "vault"), Err(UsdsError::VaultClosed)));
+        assert!(matches!(plan_issue(&s, MASTER, ALICE, 0, "zero"), Err(UsdsError::ZeroAmount)));
+        // policy P2: a purpose, short, nothing hidden
+        assert!(matches!(plan_issue(&s, MASTER, ALICE, 1, "  "), Err(UsdsError::BadPurpose(_))));
+        assert!(matches!(plan_issue(&s, MASTER, ALICE, 1, &"x".repeat(141)), Err(UsdsError::BadPurpose(_))));
+        assert!(matches!(plan_issue(&s, MASTER, ALICE, 1, "pay \u{202E}evil"), Err(UsdsError::BadPurpose(_))));
+        assert!(plan_issue(&s, MASTER, ALICE, 1, &"x".repeat(140)).is_ok());
+        // overflow is refused, never wrapped
+        assert!(matches!(plan_issue(&s, MASTER, ALICE, u128::MAX, "too much"), Err(UsdsError::Overflow)));
+        // retire: only the master, only its own, never more than it holds
+        assert!(matches!(plan_retire(&s, ALICE, 1, "mine"), Err(UsdsError::NotIssuer)));
+        assert!(matches!(plan_retire(&s, MASTER, HUGE + 1, "too much"), Err(UsdsError::InsufficientUsds)));
+        { let m = plan_retire(&s, MASTER, 1_000, "retire test").unwrap(); commit(&mut s, m); }
+        assert_eq!(s.balance_of(&MASTER, &USDS), HUGE - 1_000);
+        assert_eq!(s.balance_of(&ALICE, &USDS), 500, "a retire never touches anyone else's USDS");
+        assert_eq!((read_supply(&s), read_issued(&s), read_retired(&s)), (HUGE + 500 - 1_000, HUGE + 500, 1_000));
+        assert_eq!(read_supply(&s), read_issued(&s) - read_retired(&s), "supply = issued - retired on an issuer chain");
+    }
+
+    #[test]
+    fn an_unlimited_issuer_can_never_reach_the_vault() {
+        let mut s = chain(true);
+        // SIGIL sitting in the vault (as if someone had locked it): it must stay out of the issuer's reach
+        commit(&mut s, vec![StateMutation::SetBalance { wallet: VAULT, token: NATIVE, amount: 100 * GLYPHS_PER_SIGIL }]);
+        { let m = plan_issue(&s, MASTER, MASTER, HUGE, "float").unwrap(); commit(&mut s, m); }
+        assert!(matches!(plan_redeem(&s, MASTER, HUGE, H), Err(UsdsError::VaultClosed)));
+        assert!(matches!(plan_redeem(&s, MASTER, 1, H), Err(UsdsError::VaultClosed)));
+        assert!(matches!(plan_redeem_gated(&s, MASTER, 1, H, 0), Err(UsdsError::VaultClosed)));
+        assert!(matches!(plan_mint(&s, ALICE, GLYPHS_PER_SIGIL, H), Err(UsdsError::VaultClosed)));
+        assert!(matches!(plan_welfare_mint(&s, MASTER, ALICE, 100_000_000, 0, H), Err(UsdsError::VaultClosed)));
+        assert_eq!(s.balance_of(&VAULT, &NATIVE), 100 * GLYPHS_PER_SIGIL);
+    }
+
+    #[test]
+    fn the_fee_follows_the_chain_master_once_its_gate_opens() {
+        let mut s = chain(false);
+        // gate open: the fee is written to the CHAIN's master, not the genesis master
+        let open = plan_mint_gated(&s, ALICE, 21 * GLYPHS_PER_SIGIL, H, 0).unwrap();
+        commit(&mut s, open.mutations);
+        let gross = 20 * 100_000_000u128;
+        let split = split_swap_output(gross, Some(MASTER)).unwrap();
+        assert_eq!(s.balance_of(&ALICE, &USDS), split.user_share);
+        assert_eq!(s.balance_of(&MASTER, &USDS), split.master_share);
+        assert_eq!(s.balance_of(&DEV_MASTER_WALLET, &USDS), 0);
+        // a gate at a later height is still closed at H
+        assert_eq!(fee_wallet_gated(&s, H, H + 1), DEV_MASTER_WALLET);
+        assert_eq!(fee_wallet_gated(&s, H, H), MASTER);
+        // redeem with the gate open pays the SIGIL fee to the chain master too
+        let before = s.balance_of(&MASTER, &NATIVE);
+        let half = s.balance_of(&ALICE, &USDS) / 2;
+        { let m = plan_redeem_gated(&s, ALICE, half, H, 0).unwrap().mutations; commit(&mut s, m); }
+        assert!(s.balance_of(&MASTER, &NATIVE) > before);
+    }
+
+    #[test]
+    fn the_master_using_the_vault_itself_keeps_both_shares() {
+        // the trap pay_pair exists for: user == fee wallet → one write, or the user's share vanishes
+        let mut s = chain(false);
+        let plan = plan_mint_gated(&s, MASTER, 21 * GLYPHS_PER_SIGIL, H, 0).unwrap();
+        let writes = plan.mutations.iter().filter(|m| matches!(m,
+            StateMutation::SetBalance { wallet, token, .. } if *wallet == MASTER && *token == USDS)).count();
+        assert_eq!(writes, 1);
+        commit(&mut s, plan.mutations);
+        assert_eq!(s.balance_of(&MASTER, &USDS), 20 * 100_000_000, "user share + fee share, all of the gross");
+        assert_eq!(read_supply(&s), s.balance_of(&MASTER, &USDS));
     }
 }

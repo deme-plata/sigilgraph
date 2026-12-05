@@ -592,6 +592,39 @@ pub enum SigilTx {
         fee: u128,
     },
 
+    /// usdsIssuer-20261205 (option A of the 2026-12-04 brief): on a chain whose GENESIS switched USDS to issuer mode,
+    /// the state-committed master creates `amount` USDS for `to`, with a short public purpose. No collateral and no
+    /// limit; on such a chain the vault (mint/redeem against SIGIL) is closed, so issued USDS can never be turned
+    /// into anyone's SIGIL. Refused on every chain whose genesis did not switch it on (g2, g3).
+    /// Appended LAST (tag 25): an older binary decodes it as [`SigilTx::Unknown`] and refuses it by name.
+    UsdsIssue {
+        /// The chain's master wallet; the only wallet that may issue.
+        authority: WalletId,
+        /// Who receives the new USDS (never the vault).
+        to: WalletId,
+        /// USDS base units (1e8 = $1).
+        #[serde(with = "u128_str")]
+        amount: u128,
+        /// What it is for, ≤ 140 bytes, shown publicly (policy P2).
+        purpose: String,
+        /// Fee in native SIGIL, paid by the authority (burns).
+        #[serde(with = "u128_str")]
+        fee: u128,
+    },
+    /// usdsIssuer-20261205: the master destroys `amount` of its OWN USDS (never anyone else's). Tag 26.
+    UsdsRetire {
+        /// The chain's master wallet.
+        authority: WalletId,
+        /// USDS base units to destroy.
+        #[serde(with = "u128_str")]
+        amount: u128,
+        /// Why, ≤ 140 bytes, shown publicly.
+        purpose: String,
+        /// Fee in native SIGIL, paid by the authority (burns).
+        #[serde(with = "u128_str")]
+        fee: u128,
+    },
+
     /// A kind this binary does not know (2026-10-19, sigil-g3) — sent by a NEWER wallet or
     /// node. It decodes into this variant instead of failing to decode, so every entry point
     /// can refuse it by name ("this node is older than the transaction — upgrade") rather than
@@ -633,6 +666,8 @@ impl SigilTx {
             SigilTx::OraclePush      { .. } => 22,
             SigilTx::OracleDelegate  { .. } => 23,
             SigilTx::GaugePush       { .. } => 24,
+            SigilTx::UsdsIssue       { .. } => 25,
+            SigilTx::UsdsRetire      { .. } => 26,
             // never stored: an unknown kind is refused before anything indexes it
             SigilTx::Unknown => u8::MAX,
         }
@@ -666,7 +701,9 @@ impl SigilTx {
             SigilTx::WelfareClaim    { fee, .. } |
             SigilTx::OraclePush      { fee, .. } |
             SigilTx::OracleDelegate  { fee, .. } |
-            SigilTx::GaugePush       { fee, .. } => *fee,
+            SigilTx::GaugePush       { fee, .. } |
+            SigilTx::UsdsIssue       { fee, .. } |
+            SigilTx::UsdsRetire      { fee, .. } => *fee,
             SigilTx::Unknown => 0,
         }
     }
@@ -707,6 +744,8 @@ impl SigilTx {
             SigilTx::OraclePush { authority, .. } => *authority,
             SigilTx::OracleDelegate { authority, .. } => *authority,
             SigilTx::GaugePush { authority, .. } => *authority,
+            SigilTx::UsdsIssue { authority, .. } => *authority,
+            SigilTx::UsdsRetire { authority, .. } => *authority,
             SigilTx::Unknown => [0u8; 32],
         }
     }
@@ -2537,6 +2576,38 @@ fn apply_tx_inner(
             let evt = SigilEvent::ValidatorLeft {
                 validator: *validator, refunded_stake: 0,
             };
+            out.mutations.push(StateMutation::PushEventHash(evt.leaf_hash()));
+            out.events.push(evt);
+        }
+        // usdsIssuer-20261205: only on an issuer-mode chain (genesis), only the state-committed master, purpose text
+        // required — sigil_usds::plan_issue / plan_retire refuse everything else. The fee burns, as for GaugePush.
+        SigilTx::UsdsIssue { authority, to, amount, purpose, fee } => {
+            let _height = usds_height_gate(at_height)?;
+            let plan = sigil_usds::plan_issue(state, *authority, *to, *amount, purpose)?;
+            let have = state.balance_of(authority, &NATIVE);
+            if have < *fee {
+                return Err(TxApplyError::InsufficientBalance { have, need: *fee });
+            }
+            if *fee > 0 {
+                out.mutations.push(StateMutation::SetBalance { wallet: *authority, token: NATIVE, amount: have - *fee });
+            }
+            out.mutations.extend(plan);
+            let evt = SigilEvent::UsdsIssued { authority: *authority, to: *to, amount: *amount, purpose: purpose.clone() };
+            out.mutations.push(StateMutation::PushEventHash(evt.leaf_hash()));
+            out.events.push(evt);
+        }
+        SigilTx::UsdsRetire { authority, amount, purpose, fee } => {
+            let _height = usds_height_gate(at_height)?;
+            let plan = sigil_usds::plan_retire(state, *authority, *amount, purpose)?;
+            let have = state.balance_of(authority, &NATIVE);
+            if have < *fee {
+                return Err(TxApplyError::InsufficientBalance { have, need: *fee });
+            }
+            if *fee > 0 {
+                out.mutations.push(StateMutation::SetBalance { wallet: *authority, token: NATIVE, amount: have - *fee });
+            }
+            out.mutations.extend(plan);
+            let evt = SigilEvent::UsdsRetired { authority: *authority, amount: *amount, purpose: purpose.clone() };
             out.mutations.push(StateMutation::PushEventHash(evt.leaf_hash()));
             out.events.push(evt);
         }
@@ -4700,6 +4771,47 @@ mod nation_welfare_tests {
         assert_eq!(sigil_oracle::read_feeder(&s), None);
         let fp = signed(SigilTx::OraclePush { authority: FEEDER, price_usd_e8: 1, fee: 0 });
         assert!(matches!(apply_tx_at(&s, &fp, H + 4).unwrap_err(), TxApplyError::NotOracleAuthority));
+    }
+
+    #[test]
+    fn usds_issue_and_retire_only_on_an_issuer_chain_and_only_by_the_master() {
+        // usdsIssuer-20261205, through the real apply path (the one the block-maker runs).
+        let mut s = nation_state(0);
+        let issue = |authority, to, amount: u128, purpose: &str| SigilTx::UsdsIssue { authority, to, amount, purpose: purpose.into(), fee: 0 };
+        // g2/g3 today: no issuer mode — refused by name, nothing written
+        assert!(matches!(apply_tx_at(&s, &signed(issue(MASTER, ALICE, 5, "faucet")), H).unwrap_err(),
+            TxApplyError::Usds(sigil_usds::UsdsError::IssuerModeOff)));
+        assert_eq!(issue(MASTER, ALICE, 5, "f").tag(), 25);
+        assert_eq!(SigilTx::UsdsRetire { authority: MASTER, amount: 1, purpose: "r".into(), fee: 0 }.tag(), 26);
+        assert_eq!(issue(MASTER, ALICE, 5, "f").fee_payer(), MASTER);
+        // a NEW chain's genesis switches it on
+        commit_state_transition(&mut s, &StateTransition { at_height: 0, mutations: vec![sigil_usds::issuer_mode_genesis_mutation()] }, 0).unwrap();
+        let huge: u128 = 1_000_000_000_000_000 * 100_000_000; // 10^15 dollars
+        apply_commit(&mut s, issue(MASTER, MASTER, huge, "issuer float"), H).unwrap();
+        apply_commit(&mut s, issue(MASTER, ALICE, 500, "faucet"), H + 1).unwrap();
+        assert_eq!(sigil_usds::read_supply(&s), huge + 500);
+        assert_eq!(s.balance_of(&ALICE, &sigil_usds::USDS), 500);
+        // anyone else is refused, even signing as themselves with a valid tx
+        assert!(matches!(apply_tx_at(&s, &signed(issue(ALICE, ALICE, 1, "me")), H + 2).unwrap_err(),
+            TxApplyError::Usds(sigil_usds::UsdsError::NotIssuer)));
+        // the vault is closed both ways: issued USDS never becomes anyone's SIGIL
+        commit_state_transition(&mut s, &StateTransition { at_height: H + 2, mutations: vec![
+            StateMutation::SetBalance { wallet: sigil_usds::VAULT, token: NATIVE, amount: 7 * sigil_usds::GLYPHS_PER_SIGIL },
+        ] }, H + 2).unwrap();
+        assert!(matches!(apply_tx_at(&s, &signed(SigilTx::UsdsRedeem { from: MASTER, usds_amount: huge, fee: 0 }), H + 2).unwrap_err(),
+            TxApplyError::Usds(sigil_usds::UsdsError::VaultClosed)));
+        assert!(matches!(apply_tx_at(&s, &signed(SigilTx::UsdsMint { from: ALICE, sigil_amount: 1, fee: 0 }), H + 2).unwrap_err(),
+            TxApplyError::Usds(sigil_usds::UsdsError::VaultClosed)));
+        assert_eq!(s.balance_of(&sigil_usds::VAULT, &NATIVE), 7 * sigil_usds::GLYPHS_PER_SIGIL);
+        // retire: the master's own USDS only, and the event carries the purpose
+        let out = apply_tx_at(&s, &signed(SigilTx::UsdsRetire { authority: MASTER, amount: 1_000, purpose: "retire test".into(), fee: 0 }), H + 3).unwrap();
+        assert!(out.events.iter().any(|e| matches!(e, SigilEvent::UsdsRetired { amount: 1_000, purpose, .. } if purpose == "retire test")));
+        apply_commit(&mut s, SigilTx::UsdsRetire { authority: MASTER, amount: 1_000, purpose: "retire test".into(), fee: 0 }, H + 3).unwrap();
+        assert_eq!(sigil_usds::read_supply(&s), huge + 500 - 1_000);
+        assert_eq!(s.balance_of(&ALICE, &sigil_usds::USDS), 500);
+        // the purpose is required
+        assert!(matches!(apply_tx_at(&s, &signed(issue(MASTER, ALICE, 1, "")), H + 4).unwrap_err(),
+            TxApplyError::Usds(sigil_usds::UsdsError::BadPurpose(_))));
     }
 
     #[test]

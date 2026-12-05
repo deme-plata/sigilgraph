@@ -391,6 +391,11 @@ pub fn involvement(e: &SigilEvent, s: &WalletId) -> Option<&'static str> {
         SigilEvent::BankApproved { approver, .. } => eq(approver).then_some("approver"),
         SigilEvent::MandateCreated { agent, .. } | SigilEvent::MandateClosed { agent, .. } => eq(agent).then_some("agent"),
         SigilEvent::UsdsMinted { wallet, .. } | SigilEvent::UsdsRedeemed { wallet, .. } => eq(wallet).then_some("vault-user"),
+        // usdsIssuer-20261205: the issuer (master) and the receiver of issued USDS are the parties.
+        SigilEvent::UsdsIssued { authority, to, .. } => {
+            if eq(authority) { Some("issuer") } else if eq(to) { Some("recipient") } else { None }
+        }
+        SigilEvent::UsdsRetired { authority, .. } => eq(authority).then_some("issuer"),
         SigilEvent::TokenDeployed { creator, .. } | SigilEvent::ContractDeploy { creator, .. } => eq(creator).then_some("creator"),
         SigilEvent::ValidatorJoined { validator, .. } | SigilEvent::ValidatorLeft { validator, .. } => eq(validator).then_some("validator"),
         SigilEvent::HonorConferred { recipient, conferred_by, .. } => {
@@ -443,6 +448,9 @@ fn kind_name(e: &SigilEvent) -> &'static str {
         SigilEvent::CitizenAttested { .. } => "CitizenAttested",
         SigilEvent::WelfareClaimed { .. } => "WelfareClaimed",
         SigilEvent::GaugePushed { .. } => "GaugePushed",
+        // usdsIssuerCourt-20261205
+        SigilEvent::UsdsIssued { .. } => "UsdsIssued",
+        SigilEvent::UsdsRetired { .. } => "UsdsRetired",
     }
 }
 
@@ -500,6 +508,15 @@ fn fields_of(e: &SigilEvent) -> (BTreeMap<String, String>, Vec<&'static str>, Ve
         SigilEvent::UsdsMinted { wallet, sigil_locked, usds_minted } => {
             f.insert("wallet".into(), hx(wallet)); f.insert("sigil_locked".into(), sigil_locked.to_string()); f.insert("usds_minted".into(), usds_minted.to_string()); f.insert("token".into(), hx(&NATIVE));
             (vec!["wallet"], vec!["sigil_locked", "usds_minted"])
+        }
+        // usdsIssuerCourt-20261205: issued/retired USDS; token = sigil_usds::USDS ([0xD5; 32], no crate dependency for one id).
+        SigilEvent::UsdsIssued { authority, to, amount, purpose } => {
+            f.insert("authority".into(), hx(authority)); f.insert("to".into(), hx(to)); f.insert("amount".into(), amount.to_string()); f.insert("purpose".into(), purpose.clone()); f.insert("token".into(), hx(&[0xD5u8; 32]));
+            (vec!["authority", "to"], vec!["amount"])
+        }
+        SigilEvent::UsdsRetired { authority, amount, purpose } => {
+            f.insert("authority".into(), hx(authority)); f.insert("amount".into(), amount.to_string()); f.insert("purpose".into(), purpose.clone()); f.insert("token".into(), hx(&[0xD5u8; 32]));
+            (vec!["authority"], vec!["amount"])
         }
         SigilEvent::UsdsRedeemed { wallet, usds_burned, sigil_released } => {
             f.insert("wallet".into(), hx(wallet)); f.insert("usds_burned".into(), usds_burned.to_string()); f.insert("sigil_released".into(), sigil_released.to_string()); f.insert("token".into(), hx(&NATIVE));

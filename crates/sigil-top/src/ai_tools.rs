@@ -735,6 +735,13 @@ pub(crate) fn chat_agent_at(model: &str, history: &[(String, String)], user: &st
                 let _ = tx.send(StreamEv::ToolRan(no_tools_notice(model, &body)));
                 return flux_moe::chat_stream(model, history, user, extra_system, tx);
             }
+            // aiBareTimeout-20261205: a timeout or refused connection is not "this model cannot use tools": asking the
+            // same thing again without tools only doubles the wait (Viktor 12-05: 973.8 s for 64 tokens = the 900 s
+            // limit + a silent second try). Say what happened instead.
+            Err(e) if step == 0 && (e.is_timeout() || e.is_connect()) => {
+                let _ = tx.send(StreamEv::Whole(format!("⚠ {}", flux_moe::transport_error_message(&e))));
+                return;
+            }
             _ if step == 0 => return flux_moe::chat_stream(model, history, user, extra_system, tx),
             Ok(r) => { let _ = tx.send(StreamEv::Whole(format!("⚠ model error {} after a tool call", r.status()))); return; }
             Err(e) => { let _ = tx.send(StreamEv::Whole(format!("⚠ {e}"))); return; }
@@ -931,6 +938,20 @@ mod tests {
         assert!(events.iter().any(|e| matches!(e, StreamEv::ToolRan(t) if t.contains("refused") && t.contains("wallet"))));
         assert!(!events.iter().any(|e| matches!(e, StreamEv::ToolRan(t) if t.contains("balance") && t.contains("SIGIL"))), "and it never ran");
         assert!(bodies[1].contains("not permitted"), "the model is told why");
+    }
+
+    #[test]
+    fn a_model_that_cannot_be_reached_is_reported_not_retried_without_tools() {
+        // aiBareTimeout-20261205: before, a refused connection or a timeout at the first step fell through to a silent
+        // second try without tools (and that one talked to the default ollama, not the one this turn was sent to).
+        let _env = crate::flux_moe::tests::ai_model_env();
+        let (tx, rx) = std::sync::mpsc::channel();
+        chat_agent_at("m", &[], "hi", "", "http://127.0.0.1:1", "http://127.0.0.1:1",
+                      &flux_moe::AiRoute::Local, None, None, flux_moe::RewriteMode::Off, &tx);
+        drop(tx);
+        let events: Vec<StreamEv> = rx.into_iter().collect();
+        assert_eq!(events.len(), 1, "one message, no second try");
+        assert!(matches!(&events[0], StreamEv::Whole(t) if t.contains("cannot reach ollama")));
     }
 
     #[test]

@@ -544,6 +544,10 @@ pub(crate) enum ModelCommand {
 /// Chat-box words about the model. Deliberately narrow, because this box is also where questions are
 /// typed: "model training?" and "what model is this" must still reach the AI. A tag has a colon.
 pub(crate) fn parse_model_command(s: &str) -> Option<ModelCommand> {
+    // aiBareTimeout-20261205: Viktor typed `qwen3.5:9b` right after the list and the AI got it ("I don't understand").
+    if let Some(tag) = bare_model_tag(s) {
+        return Some(ModelCommand::Choose(tag));
+    }
     let mut words = s.trim().trim_start_matches('/').split_whitespace();
     let first = words.next()?.to_ascii_lowercase();
     if first != "model" && first != "models" {
@@ -563,6 +567,25 @@ pub(crate) fn parse_model_command(s: &str) -> Option<ModelCommand> {
         }
         _ => None,
     }
+}
+
+/// Pure: a whole message that is only a model name in `name:tag` form (`qwen3.5:9b`, `gpt-oss:120b`,
+/// `qwythos-9b:flux`, `user/model:latest`) means `model <name>`. One word, the name starts with a letter, a digit somewhere
+/// in it, plain characters only — so `10:30`, `note:hi`, `https://…`, `qwen3:8b?` and any sentence stay messages to the AI.
+fn bare_model_tag(s: &str) -> Option<String> {
+    let t = s.trim();
+    if t.split_whitespace().count() != 1 {
+        return None;
+    }
+    let (name, tag) = t.split_once(':')?;
+    let plain = |x: &str| !x.is_empty() && x.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/'));
+    if !plain(name) || !plain(tag) || tag.contains('/') || name.contains("//") || name.ends_with('/') {
+        return None;
+    }
+    if !name.starts_with(|c: char| c.is_ascii_alphabetic()) || !t.chars().any(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    Some(t.to_string())
 }
 
 /// The numbered list: [`MODEL_OPTIONS`], then whatever else is installed.
@@ -1182,7 +1205,7 @@ pub(crate) fn strip_think_blocks(s: &str) -> String {
 /// Turn a transport error into words that name the ACTUAL problem. The old code
 /// mapped every failure to "is ollama running?", which is a wrong diagnosis for
 /// the most common case on a CPU box (the model is simply still generating).
-fn transport_error_message(e: &reqwest::Error) -> String {
+pub(crate) fn transport_error_message(e: &reqwest::Error) -> String {
     if e.is_timeout() {
         format!(
             "the model did not finish within {}s.\n\
@@ -2826,5 +2849,30 @@ mod registry_tests {
         let f = registry_facts("qwen4");
         std::env::remove_var("SIGIL_OLLAMA_REGISTRY");
         assert_eq!(f, Some(RegistryFacts { bytes: 36981025185, requires: Some("0.40.21".into()) }), "requests: {:?}", seen.lock().unwrap());
+    }
+}
+
+#[cfg(test)]
+mod bare_model_tests {
+    // aiBareTimeout-20261205
+    use super::*;
+
+    #[test]
+    fn a_model_name_alone_is_a_model_choice() {
+        for t in ["qwen3.5:9b", " qwen3:4b-instruct ", "gpt-oss:120b", "qwythos-9b:flux", "QWEN3:8B", MYTHOS_SOURCE] {
+            assert_eq!(parse_model_command(t), Some(ModelCommand::Choose(t.trim().to_string())), "{t:?}");
+            assert!(is_command(t), "{t:?} must stay out of the model's history");
+        }
+    }
+
+    #[test]
+    fn messages_that_only_look_alike_stay_messages() {
+        for t in ["10:30", "note:hi", "https://sigilgraph.org", "qwen3:8b?", "what is qwen3:8b", "qwen3.5", "a:b:c",
+                  "btc:eth", "qwen3:", ":8b", "hf.co//x:1", "", "use qwen3:8b please"] {
+            assert_eq!(parse_model_command(t), None, "{t:?}");
+        }
+        // the old forms still work
+        assert_eq!(parse_model_command("model qwen3.5:9b"), Some(ModelCommand::Choose("qwen3.5:9b".into())));
+        assert_eq!(parse_model_command("model"), Some(ModelCommand::List));
     }
 }

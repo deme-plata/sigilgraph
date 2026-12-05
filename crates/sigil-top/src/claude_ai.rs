@@ -381,7 +381,9 @@ pub(crate) fn chat_agent_claude_at(model: &str, history: &[(String, String)], us
     let history = history_owned.as_slice();
     let mut user_texts: Vec<String> = history.iter().filter(|(r, _)| r == "user").map(|(_, c)| c.clone()).collect();
     user_texts.push(user.to_string());
-    let system = format!("{}{}{}", flux_moe::system_prompt(), extra_system, crate::ai_tools::TOOLS_SYSTEM);
+    // aiMcp-20261205: the same plain list of granted tools (off-device scopes) as the local model gets.
+    let system = format!("{}{}{}{}", flux_moe::system_prompt(), extra_system, crate::ai_tools::TOOLS_SYSTEM,
+        crate::ai_tools::tools_menu(&granted_scopes(true, std::env::var("SIGIL_AI_REMOTE_SCOPES").ok().as_deref())));
     // Veil L4: one de-identified question, rewritten on this device, when a local rewriter exists (same rule as every
     // off-device model). `SIGIL_AI_REWRITE=off` sends the conversation instead, identifiers still hidden.
     let rewritten = if mode != flux_moe::RewriteMode::Off { rewriter.and_then(|rw| flux_moe::rewrite_with(rw, history, user)) } else { None };

@@ -9388,6 +9388,8 @@ dependencies = [
  "serde_json",
  "thiserror 1.0.69",
  "wasm-bindgen",
+ "winter-air",
+ "winter-fri",
  "winterfell",
 ]
 

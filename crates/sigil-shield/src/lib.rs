@@ -36,6 +36,8 @@ pub mod note_v1;
 /// the "64-bit MiMC" audit item — see the module docs and `DESIGN.md`. Nothing else in the
 /// crate references it yet; wiring a v7 spend into consensus is a height-gated change.
 pub mod note_v7;
+/// Bounded decoding of wire proofs (no unbounded allocation on a crafted GKR length). 2026-12-06.
+pub mod proof_decode;
 /// Note ciphertexts — the side channel that makes RECEIVING a shielded payment
 /// possible. Safe only because notes are owner-bound; see the module docs.
 pub mod note_cipher;

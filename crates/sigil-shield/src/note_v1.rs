@@ -645,7 +645,8 @@ fn verify_spend_wire_multi_impl(
         reject_duplicate_nullifiers(&pair).map_err(|_| WireVerifyError::DuplicateNullifier)?;
     }
 
-    let p = winterfell::Proof::from_bytes(proof).map_err(|_| WireVerifyError::MalformedProof)?;
+    // Bounded decode (2026-12-06): stock `Proof::from_bytes` can abort the process on a crafted GKR length.
+    let p = crate::proof_decode::decode_proof_no_gkr(proof).map_err(|_| WireVerifyError::MalformedProof)?;
 
     // TRACE-WIDTH GUARD — a REMOTE PANIC otherwise, not merely a bad error message.
     //

@@ -536,7 +536,8 @@ pub fn verify_spend_wire_v7_with(
         *slot = Digest4::from_wire(cm)?.0;
     }
 
-    let p = winterfell::Proof::from_bytes(proof).map_err(|_| WireVerifyError::MalformedProof)?;
+    // Bounded decode (2026-12-06): stock `Proof::from_bytes` can abort the process on a crafted GKR length.
+    let p = crate::proof_decode::decode_proof_no_gkr(proof).map_err(|_| WireVerifyError::MalformedProof)?;
 
     // SHAPE GUARDS — both attacker-chosen numbers a `Proof` carries, checked before any
     // AIR is constructed (see `note_v1::verify_spend_wire_multi` for the history). Each
@@ -900,6 +901,48 @@ mod wire_tests {
         let proof = SpendFullV5Prover::new(v5_options()).prove(t).unwrap().to_bytes();
         let cm = |v, b| to_wire(compress2(compress2(v, b), pk));
         (to_wire(tree.root()), to_wire(compress2(sk, e(3))), vec![cm(e(50), e(777)), cm(e(47), e(888))], proof)
+    }
+
+    /// Honest proof bytes with the trailing GKR flag set and a varint length of u64::MAX appended.
+    /// (u64::MAX on purpose: without the bounded decoder this is a catchable "capacity overflow"
+    /// panic, so a regression fails this test instead of aborting the test run.)
+    fn with_gkr_tail(proof: &[u8]) -> Vec<u8> {
+        let mut b = proof.to_vec();
+        assert_eq!(*b.last().unwrap(), 0, "an honest proof ends with gkr_proof = None");
+        *b.last_mut().unwrap() = 1;
+        b.push(0x00);
+        b.extend_from_slice(&u64::MAX.to_le_bytes());
+        b
+    }
+
+    /// 2026-12-06: a proof that claims a GKR part, or carries trailing bytes, is a clean
+    /// MalformedProof at BOTH wire chokepoints (v7 and v1), never a panic or an abort; the honest
+    /// proof still verifies (control).
+    #[test]
+    #[cfg_attr(debug_assertions, ignore)]
+    fn gkr_tail_and_trailing_bytes_are_refused_at_the_wire() {
+        let f = v7_fixture();
+        verify_spend_wire_v7(&f.anchor, &[f.nf], f.public_value, &f.cms, &f.proof).expect("control: honest v7 verifies");
+        let crafted = with_gkr_tail(&f.proof);
+        assert_eq!(
+            verify_spend_wire_v7(&f.anchor, &[f.nf], f.public_value, &f.cms, &crafted),
+            Err(WireVerifyError::MalformedProof)
+        );
+        let mut trailing = f.proof.clone();
+        trailing.push(0);
+        assert_eq!(
+            verify_spend_wire_v7(&f.anchor, &[f.nf], f.public_value, &f.cms, &trailing),
+            Err(WireVerifyError::MalformedProof)
+        );
+        // the v1 chokepoint (an unknown anchor is routed there)
+        let (a5, nf5, cms5, p5) = v5_fixture();
+        crate::note_v1::verify_spend_wire_multi(&a5, &[nf5], 3, &cms5, &p5).expect("control: honest v5 verifies");
+        assert_eq!(
+            crate::note_v1::verify_spend_wire_multi(&a5, &[nf5], 3, &cms5, &with_gkr_tail(&p5)),
+            Err(WireVerifyError::MalformedProof)
+        );
+        // and why this exists: stock winterfell panics on the same bytes
+        assert!(std::panic::catch_unwind(|| winterfell::Proof::from_bytes(&crafted)).is_err());
     }
 
     /// ROUND TRIP through the wire chokepoint, and the dual dispatcher routes V7 to it.

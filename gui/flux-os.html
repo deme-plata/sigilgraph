@@ -281,6 +281,7 @@
 .term-ps1{color:#3ad2ff;font-weight:600;font-size:12.5px;flex:none}
 .term-in input{flex:1;background:transparent;border:0;outline:0;color:#dfe7f2;font:inherit;font-size:12.5px;caret-color:#3ad2ff}
 </style>
+<script src="/sigil-vm-os.js"></script><!-- vm-os-1206: SIGIL VM desktop app -->
 </head>
 <body>
   <!-- BOOT -->
@@ -298,6 +299,7 @@
     <span class="menu" data-app="club">Club</span>
     <span class="menu" data-app="nation">Nation</span>
     <span class="menu" data-app="ai">AI</span>
+    <span class="menu" data-app="vm">VM</span>
     <span class="menu" data-app="mail">Mail</span>
     <span class="menu" data-app="term">Terminal</span>
     <span class="spacer"></span>
@@ -317,6 +319,7 @@
     <div class="app" data-app="club"><span class="lbl">Club</span>🎬<span class="run"></span></div>
     <div class="app" data-app="nation"><span class="lbl">Nation</span>🏛️<span class="run"></span></div>
     <div class="app" data-app="ai"><span class="lbl">AI console</span>🤖<span class="run"></span></div>
+    <div class="app" data-app="vm"><span class="lbl">SIGIL VM</span>⬡<span class="run"></span></div>
     <div class="app" data-app="mail"><span class="lbl">Mail</span>✉️<span class="run"></span></div>
     <div class="app" data-app="term"><span class="lbl">Terminal</span>⌨️<span class="run"></span></div>
     <div class="app" data-app="about"><span class="lbl">About</span>◆<span class="run"></span></div>
@@ -1277,7 +1280,11 @@ function renderTerminal(body){
 }
 
 /* ============================ REGISTRY + START ============================ */
+// vm-os-1206: the SIGIL VM app (sigil-vm-os.js) gets the API base, the wallet lookup, toast and the desk.
+const vmOsCtx=()=>({api:SIGIL_API, wallet:walletAddr, toast, desk, open:()=>APPS.vm()});
 const APPS={
+  vm:    ()=>openApp('vm','<b>SIGIL VM</b> — drag · drop · slide',940,680,(b,w)=> window.renderVmOs ? window.renderVmOs(b,w,vmOsCtx())
+            : (b.innerHTML='<p style="padding:18px;color:var(--dim)">SIGIL VM is not in this build: /sigil-vm-os.js did not load.</p>')),
   club:  ()=>openApp('club','<b>Club</b> — Nation media',660,520,renderClub),
   nation:()=>openApp('nation','<b>Nation</b> — welfare',560,520,renderNation),
   ai:    ()=>openApp('ai','<b>AI</b> — wallet console',560,540,renderAI),
@@ -1291,6 +1298,7 @@ function startDesktop(){
   setInterval(beat,6000); beat();
   setInterval(()=>{ document.getElementById('clock').textContent=new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}); },1000);
   setupDesktopFiles();
+  try{ window.vmOsBoot && window.vmOsBoot(vmOsCtx()); }catch(e){ console.warn("vm-os", e); } // vm-os-1206
   loadPlaylist().then(()=>setTimeout(()=>APPS.club(),300));
 }
 boot();

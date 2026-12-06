@@ -1225,6 +1225,11 @@ fn embedded_surface(safe: &str) -> Option<(Vec<u8>, &'static str)> {
     if safe == "sigil-netmap.js" {
         return Some((include_str!("../../../gui/sigil-netmap.js").as_bytes().to_vec(), JS));
     }
+    // 2026-12-06: SIGIL OS › SIGIL VM, the market as a desktop (drag, drop, sliders). flux-os.html loads
+    // /sigil-vm-os.js; without this route [W] answers 404 and the OS says "SIGIL VM is not in this build".
+    if safe == "sigil-vm-os.js" {
+        return Some((include_str!("../../../gui/sigil-vm-os.js").as_bytes().to_vec(), JS));
+    }
     if safe == "three/three.module.min.js" {
         return Some((include_str!("../../../gui/three/three.module.min.js").as_bytes().to_vec(), JS));
     }
@@ -2950,6 +2955,7 @@ mod tests {
             "wasm/sigil_shield.js",
             "wasm/sigil_shield_bg.wasm",
             "sigil-netmap.js",
+            "sigil-vm-os.js",
             "three/three.module.min.js",
             "three/three.core.min.js",
             "sigil-wallet-phrase.mjs",

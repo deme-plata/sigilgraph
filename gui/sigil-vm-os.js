@@ -16,6 +16,8 @@
  *  - The quote is sigil-dex::swap's own integer rule (crates/sigil-dex/src/lib.rs):
  *      out = in·(10000−fee)·R_out ÷ (R_in·10000 + in·(10000−fee)), rounded down,
  *    refused below min_amount_out (= the slippage slider) and below MIN_RESERVE = 1,000 base units.
+ *    Then sigil-bank::split_swap_output takes 0.30 % of that output for the master wallet (floor); the
+ *    minimum is checked on the output BEFORE that share, the wallet receives the rest.
  *  - When /v1/pools names a pool for the chosen pair, the quote runs on its real reserves (LIVE).
  *    When it does not (g3 on 2026-12-06: no pool at all) the bench says so and runs the SAME rule on
  *    a what-if pool whose depth and price YOU set with two more sliders (SIM).
@@ -32,6 +34,7 @@
   const MIN_RESERVE = 1000n;   // sigil-dex MIN_RESERVE, base units
   const STD_FEE_BPS = 30;      // sigil-dex standard fee (30 bps = 0.30 %)
   const FEE_DEN = 10000n;      // sigil-dex FEE_DENOMINATOR
+  const MASTER_BPS = 30n;      // sigil-bank MASTER_SWAP_FEE_BPS: 0.30 % of the pool's output goes to the master wallet (floor)
   const MAX_SUPPLY = 21e6;
 
   let CTX = null;              // {api, wallet(), toast(msg), desk(), open()}
@@ -55,6 +58,7 @@
     return Number(x.toPrecision(sig || 5)).toLocaleString('en-US', { maximumFractionDigits: 10 });
   }
   const units = (base, dec) => Number(base) / Math.pow(10, dec);   // display only
+  function exactUnits(base, dec) { const s = BigInt(base).toString().padStart(dec + 1, '0'); const i = s.slice(0, s.length - dec), f = s.slice(s.length - dec).replace(/0+$/, ''); return f ? `${i}.${f}` : i; }
   function toBase(x, dec) { if (!(x > 0)) return 0n; return BigInt(Math.round(x * Math.pow(10, Math.min(dec, 6)))) * 10n ** BigInt(Math.max(dec - 6, 0)); }
   function hps(x) { if (!Number.isFinite(x)) return '—'; const u = ['H/s', 'kH/s', 'MH/s', 'GH/s', 'TH/s']; let i = 0; while (x >= 1000 && i < u.length - 1) { x /= 1000; i++; } return x.toFixed(1) + ' ' + u[i]; }
   function idHex(x) { if (Array.isArray(x)) return x.map((b) => (b & 255).toString(16).padStart(2, '0')).join(''); return String(x == null ? '' : x).toLowerCase(); }
@@ -170,8 +174,10 @@
     const outB = (withFee * rOut) / (rIn * FEE_DEN + withFee);       // rounded down, as on chain
     const slip = bench.slip / 10000;
     const minB = (outB * BigInt(10000 - bench.slip)) / 10000n;
-    const out = units(outB, b.dec);
-    Object.assign(res, { outB, out, minB, min: units(minB, b.dec), eff: out / amt, impact: 1 - (out / amt) / spot, feeAmt: amt * fee / 10000, slip });
+    const masterB = (outB * MASTER_BPS) / 10000n, netB = outB - masterB;   // what the wallet is credited
+    const gross = units(outB, b.dec), out = units(netB, b.dec);
+    Object.assign(res, { outB, netB, gross, out, master: units(masterB, b.dec), minB, min: units(minB, b.dec), eff: out / amt, impact: 1 - (gross / amt) / spot, feeAmt: amt * fee / 10000, slip });
+    if (live) { res.dir = a.id === idHex(live.p.token0 ?? live.p.token_a) ? 'AtoB' : 'BtoA'; res.poolId = String(live.p.id || live.p.pool_id || ''); }
     if (outB === 0n) res.refuse = 'The amount is too small: the pool would pay out 0, which the chain refuses.';
     else if (rOut - outB < MIN_RESERVE) res.refuse = 'The pool would dip below its minimum reserve (1,000 base units), which the chain refuses.';
     return res;
@@ -181,12 +187,14 @@
   function render(b, win) {
     body = b; css();
     b.classList.add('vmos');
+    const t = win && win.querySelector('.tb .t'); if (t) t.innerHTML = '<b>SIGIL VM</b> · HEXMARKET v1';
     b.innerHTML = `
-      <div class="vm-head"><span class="vm-title">⬡ SIGIL VM <small>the market as a desktop</small></span><span class="vm-chips" id="vmHead"></span></div>
+      <div class="vm-head"><span class="vm-title">⬡ SIGIL VM · <span class="vm-hex">HEXMARKET</span> <i class="vm-ver">v1</i> <small>the market as a desktop</small></span><span class="vm-chips" id="vmHead"></span></div>
       <div class="vm-grid">
         <section class="vm-col vm-tray"><h4>Assets <em>drag onto give / get</em></h4><div id="vmTokens" class="vm-list"></div></section>
         <section class="vm-col vm-bench" data-drop="bench">
           <h4>Trade bench <span id="vmMode"></span></h4>
+          <div class="vm-banner" id="vmBanner" hidden></div>
           <div class="vm-slots">
             <div class="vm-slot" data-drop="give"><span class="k">You give</span><div class="v" id="vmGive"></div></div>
             <button class="vm-flip" id="vmFlip" title="Swap the two sides" aria-label="Swap the two sides">⇄</button>
@@ -218,7 +226,18 @@
     b.addEventListener('click', onClick);
     b.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-drag],[data-drop="wallet"]')) { e.preventDefault(); onClick(e, true); } });
     new ResizeObserver(() => b.classList.toggle('narrow', b.clientWidth < 760)).observe(b);
-    paintAll(); startPoll();
+    paintAll(); startPoll(); titleCard(b);
+  }
+
+  // HEXMARKET v1 title card (from the storyboard's last frame): the hexagon drawn as one light stroke over a grid horizon,
+  // the name, and the three honesty chips. Once per session, < 2 s, never blocks a click, skipped for reduced motion.
+  function titleCard(b) {
+    try { if (sessionStorage.getItem('sigil-vm-titlecard')) return; sessionStorage.setItem('sigil-vm-titlecard', '1'); } catch (e) { }
+    if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const c = document.createElement('div'); c.className = 'vm-card-title'; c.setAttribute('aria-hidden', 'true');
+    c.innerHTML = `<div class="vm-floor"></div><svg viewBox="0 0 100 100" class="vm-hexsvg"><polygon points="50,6 88,28 88,72 50,94 12,72 12,28"/></svg>
+      <div class="vm-tt">SIGIL VM · HEXMARKET <i>v1</i></div><div class="vm-tc">${chip('live')} ${chip('derived')} ${chip('sim')}</div>`;
+    b.appendChild(c); setTimeout(() => c.classList.add('out'), 1500); setTimeout(() => c.remove(), 2100);
   }
 
   function onClick(e, key) {
@@ -252,9 +271,19 @@
       return;
     }
     if (q.refuse) { say(`<b>The chain would refuse this trade.</b> ${q.refuse}`, true); return; }
-    const text = `swap ${+q.amt.toPrecision(12)} ${q.a.sym} -> min ${+q.min.toPrecision(12)} ${q.b.sym} (pool ${q.pool && (q.pool.id || q.pool.pool_id || '')}, fee ${q.fee} bps)`;
-    try { navigator.clipboard && navigator.clipboard.writeText(text); } catch (e) { }
-    say(`Ticket copied: <code>${esc(text)}</code>. This window never signs. Open Swap in your wallet and enter it there; the wallet does not read swap tickets by itself yet.`);
+    const amount = exactUnits(q.inB, q.a.dec);   // exact, in the token's own decimals (the wallet refuses more decimals than the token has)
+    const order = { pool: q.poolId, dir: q.dir, amount };
+    // Inside the wallet (SIGIL OS runs in its iframe): ask the wallet to open its own swap window. Otherwise open the
+    // wallet in a tab with the order in the address (#swap=pool:dir:amount). Either way the WALLET signs, not this window.
+    let parentWallet = null;
+    try { if (window.parent !== window && typeof window.parent.sigilSwapHandoff === 'function') parentWallet = window.parent; } catch (e) { }
+    if (parentWallet) { parentWallet.sigilSwapHandoff(order); say(`Handed to your wallet: its swap window is open with <b>${esc(amount)} ${esc(q.a.sym)} → ${esc(q.b.sym)}</b> filled in. Check it and press <b>Swap</b> there; the wallet signs.`); return; }
+    // The wallet tab may first bounce to the login gate (no wallet in this browser), which drops the address hash.
+    // So the order also waits in shared storage for 15 min; the wallet opens it after sign-in and deletes it.
+    try { localStorage.setItem('sigil-pending-swap', JSON.stringify(Object.assign({ at: Date.now() }, order))); } catch (e) { }
+    const url = `/sigil-wallet-tron-embedded.html#swap=${encodeURIComponent(order.pool)}:${order.dir}:${encodeURIComponent(amount)}`;
+    window.open(url, '_blank', 'noopener');
+    say(`Opened your wallet in a new tab with the trade filled in (<b>${esc(amount)} ${esc(q.a.sym)} → ${esc(q.b.sym)}</b>). Check it and press <b>Swap</b> there; the wallet signs, this window never does.`);
   }
 
   /* ---------------------------------------------------------------- painting */
@@ -289,6 +318,9 @@
     const q = quote();
     const simOn = !q.err && q.mode === 'sim';
     $('vmSim').hidden = !simOn;
+    const pl = poolList();
+    $('vmBanner').hidden = !(pl && pl.length === 0);
+    $('vmBanner').innerHTML = `<b>Trading is not open on this chain yet.</b> There is no liquidity pool, so nothing can be bought or sold. Everything below is a simulation with a pool you invent. The first pool appears when the master wallet seeds one (the operator panel in the wallet: <code>#operator-pool</code>).`;
     $('vmMode').innerHTML = q.err ? '' : q.mode === 'live'
       ? `${chip('live')} <small>pool ${esc(String((q.pool && (q.pool.id || q.pool.pool_id)) || '').slice(0, 12))} · fee ${q.fee} bps</small>`
       : `${chip('sim')} <small>${poolList() ? `no ${esc(q.a.sym)}↔${esc(q.b.sym)} pool on this chain` : 'pools unread'}</small>`;
@@ -313,8 +345,8 @@
       <dl>
         <dt>Your price</dt><dd>1 ${esc(q.a.sym)} = ${nf(q.eff)} ${esc(q.b.sym)} <span class="vm-dim">(pool before: ${nf(q.spot)})</span></dd>
         <dt>Price impact</dt><dd class="${cls}">${imp < 0.01 ? '< 0.01' : imp.toFixed(2)} %</dd>
-        <dt>Fee</dt><dd>${nf(q.feeAmt)} ${esc(q.a.sym)} <span class="vm-dim">(${q.fee} bps, stays in the pool)</span></dd>
-        <dt>Minimum you accept</dt><dd>${nf(q.min, 6)} ${esc(q.b.sym)} <span class="vm-dim">(below this the chain refuses)</span></dd>
+        <dt>Fees</dt><dd>${nf(q.feeAmt)} ${esc(q.a.sym)} pool fee <span class="vm-dim">(${q.fee} bps, stays in the pool)</span> + ${nf(q.master)} ${esc(q.b.sym)} protocol share <span class="vm-dim">(0.30 % of the output, to the master wallet)</span></dd>
+        <dt>Minimum you accept</dt><dd>${nf(q.min, 6)} ${esc(q.b.sym)} <span class="vm-dim">(pool output before the protocol share; below this the chain refuses)</span></dd>
       </dl>
       ${q.refuse ? `<p class="vm-refuse">⛔ ${esc(q.refuse)}</p>` : ''}
       <p class="vm-dim vm-plain">The pool keeps <i>reserve × reserve</i> constant. The bigger your trade is next to the pool, the further you slide down the curve and the worse your price.</p>`;
@@ -413,8 +445,15 @@
       }
     }
     ev.preventDefault();
-    if (drag.ghost) { drag.ghost.style.transform = `translate(${ev.clientX - drag.ox}px,${ev.clientY - drag.oy}px)`; const t = dropTarget(ev.clientX, ev.clientY); if (t !== drag.over) { drag.over && drag.over.classList.remove('vm-over'); drag.over = t; t && t.classList.add('vm-over'); } }
+    if (drag.ghost) { trail(ev.clientX, ev.clientY); drag.ghost.style.transform = `translate(${ev.clientX - drag.ox}px,${ev.clientY - drag.oy}px)`; const t = dropTarget(ev.clientX, ev.clientY); if (t !== drag.over) { drag.over && drag.over.classList.remove('vm-over'); drag.over = t; t && t.classList.add('vm-over'); } }
     else { const r = CTX.desk().getBoundingClientRect(); drag.el.style.left = (ev.clientX - r.left - drag.ox) + 'px'; drag.el.style.top = (ev.clientY - r.top - drag.oy) + 'px'; }
+  }
+  let lastTrail = 0;
+  const calm = () => window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function trail(x, y) {   // a short light trail behind a dragged item (storyboard frames 4 and 6)
+    const now = performance.now(); if (now - lastTrail < 18 || calm()) return; lastTrail = now;
+    const d = document.createElement('i'); d.className = 'vm-trail'; d.style.left = x + 'px'; d.style.top = y + 'px';
+    document.body.appendChild(d); setTimeout(() => d.remove(), 520);
   }
   function onUp(ev) {
     if (!drag || ev.pointerId !== drag.id) return;
@@ -502,6 +541,27 @@ body.vm-drag-tech #desk{outline:2px dashed rgba(58,210,255,.35);outline-offset:-
 .vm-card .cv,.vm-pin .pv{font-size:16px;font-weight:800;margin-top:3px;font-variant-numeric:tabular-nums}
 .vm-card .cs,.vm-pin .ps{color:var(--dim);font-size:11px}
 .vm-pinbtn{background:none;border:1px solid var(--edge);border-radius:6px;color:var(--ink);cursor:pointer;font-size:11px;padding:1px 5px}
+.vm-banner{margin:0 0 10px;padding:8px 10px;border-radius:9px;border:1px solid rgba(255,207,90,.45);background:rgba(255,207,90,.07);color:#ffe3a3;font-size:12px;line-height:1.45}.vm-banner code{color:var(--gold)}
+.vm-title .vm-hex{color:var(--cyan);letter-spacing:1.5px;text-shadow:0 0 10px rgba(58,210,255,.45)}.vm-title .vm-ver{font-style:normal;color:var(--mag);font-size:11px;border:1px solid rgba(255,79,216,.45);border-radius:4px;padding:0 4px;margin-left:2px}
+.vmos{position:relative;isolation:isolate}
+.vmos::before{content:'';position:absolute;left:0;right:0;bottom:0;height:38%;z-index:-1;pointer-events:none;opacity:.5;
+  background:linear-gradient(rgba(58,210,255,.14) 1px,transparent 1px) 0 0/100% 26px,linear-gradient(90deg,rgba(58,210,255,.14) 1px,transparent 1px) 0 0/34px 100%;
+  transform:perspective(320px) rotateX(58deg);transform-origin:bottom;-webkit-mask-image:linear-gradient(transparent,#000 70%);mask-image:linear-gradient(transparent,#000 70%)}
+.vm-ghost{box-shadow:0 18px 40px rgba(0,0,0,.6),0 0 0 1px rgba(58,210,255,.6),0 0 24px rgba(58,210,255,.45)!important}
+.vm-trail{position:fixed;z-index:19999;width:8px;height:8px;margin:-4px 0 0 -4px;border-radius:50%;pointer-events:none;background:var(--cyan);box-shadow:0 0 10px var(--cyan),0 0 18px var(--mag);animation:vmtrail .5s ease-out forwards}
+@keyframes vmtrail{from{opacity:.85;transform:scale(1)}to{opacity:0;transform:scale(.2)}}
+body.vm-drag-token .vm-slot,body.vm-drag-ticket .vm-wallet{animation:vmpulse 1.1s ease-in-out infinite}
+@keyframes vmpulse{50%{box-shadow:0 0 0 1px rgba(58,210,255,.5),0 0 18px rgba(58,210,255,.35)}}
+.vm-pin{box-shadow:0 10px 28px rgba(0,0,0,.45),inset 0 0 0 1px rgba(58,210,255,.12),0 0 16px rgba(58,210,255,.12)}
+.vm-card-title{position:absolute;inset:0;z-index:50;pointer-events:none;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;background:radial-gradient(ellipse at 50% 70%,rgba(255,79,216,.18),transparent 60%),#05070b;transition:opacity .55s;overflow:hidden}
+.vm-card-title.out{opacity:0}
+.vm-card-title .vm-floor{position:absolute;left:-20%;right:-20%;bottom:-10%;height:55%;background:linear-gradient(rgba(58,210,255,.35) 1px,transparent 1px) 0 0/100% 22px,linear-gradient(90deg,rgba(58,210,255,.35) 1px,transparent 1px) 0 0/40px 100%;transform:perspective(260px) rotateX(62deg);transform-origin:bottom;-webkit-mask-image:linear-gradient(transparent,#000 60%);mask-image:linear-gradient(transparent,#000 60%)}
+.vm-hexsvg{width:92px;height:92px;filter:drop-shadow(0 0 10px var(--cyan));animation:vmspin 6s linear infinite}
+.vm-hexsvg polygon{fill:none;stroke:var(--cyan);stroke-width:2.4;stroke-linejoin:round;stroke-dasharray:260;stroke-dashoffset:260;animation:vmdraw 1.1s ease-out forwards}
+@keyframes vmdraw{to{stroke-dashoffset:0}}@keyframes vmspin{to{transform:rotate(360deg)}}
+.vm-card-title .vm-tt{position:relative;font:700 22px/1.2 ui-monospace,'JetBrains Mono',monospace;letter-spacing:3px;color:var(--ink);text-shadow:0 0 14px rgba(58,210,255,.55)}
+.vm-card-title .vm-tt i{font-style:normal;color:var(--mag)}.vm-card-title .vm-tc{position:relative;display:flex;gap:6px}
+@media (prefers-reduced-motion:reduce){.vm-hexsvg,.vm-hexsvg polygon,body.vm-drag-token .vm-slot,body.vm-drag-ticket .vm-wallet{animation:none}.vm-hexsvg polygon{stroke-dashoffset:0}}
 .vm-foot{padding:7px 14px;border-top:1px solid var(--edge);color:var(--faint);font-size:11px}
 .vm-ghost{position:fixed;left:0;top:0;z-index:20000;pointer-events:none;opacity:.92;box-shadow:0 18px 40px rgba(0,0,0,.6);transform-origin:top left}
 body.vm-dragging,body.vm-dragging *{cursor:grabbing!important}

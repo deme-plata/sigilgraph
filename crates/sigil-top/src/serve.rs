@@ -1230,6 +1230,11 @@ fn embedded_surface(safe: &str) -> Option<(Vec<u8>, &'static str)> {
     if safe == "sigil-vm-os.js" {
         return Some((include_str!("../../../gui/sigil-vm-os.js").as_bytes().to_vec(), JS));
     }
+    // 2026-12-06: the wallet page loads /sigil-wallet-ops.js (SIGIL VM swap hand-off + the operator panel that seeds
+    // the first SIGIL/USDS pool). Without this route [W] answers 404 and both silently do nothing.
+    if safe == "sigil-wallet-ops.js" {
+        return Some((include_str!("../../../gui/sigil-wallet-ops.js").as_bytes().to_vec(), JS));
+    }
     if safe == "three/three.module.min.js" {
         return Some((include_str!("../../../gui/three/three.module.min.js").as_bytes().to_vec(), JS));
     }
@@ -2956,6 +2961,7 @@ mod tests {
             "wasm/sigil_shield_bg.wasm",
             "sigil-netmap.js",
             "sigil-vm-os.js",
+            "sigil-wallet-ops.js",
             "three/three.module.min.js",
             "three/three.core.min.js",
             "sigil-wallet-phrase.mjs",

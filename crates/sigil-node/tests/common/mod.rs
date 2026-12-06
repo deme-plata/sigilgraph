@@ -80,8 +80,14 @@ pub struct Harness {
 
 impl Harness {
     pub fn new(policy: OfferPolicy) -> Self {
+        Self::with_genesis(policy, sigil_node::genesis::build_genesis().expect("genesis"))
+    }
+
+    /// The same loop on a chain that starts from another block 0 — usdsIssuer-20261206: an issuer-mode genesis
+    /// (`genesis::build_genesis_with(Some(master))`).
+    pub fn with_genesis(policy: OfferPolicy, genesis: Block) -> Self {
         let mut chain = ChainTip::new();
-        chain.apply(sigil_node::genesis::build_genesis().expect("genesis")).expect("apply genesis");
+        chain.apply(genesis).expect("apply genesis");
         let follower = chain.clone();
         let genesis_height = chain.height();
         let braid = dag_seed_braid(&chain);

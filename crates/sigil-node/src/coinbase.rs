@@ -69,6 +69,15 @@ pub fn take_rejections() -> Vec<Rejection> {
 /// Is this apply failure one that no later candidate can cure?
 pub fn apply_error_is_permanent(e: &sigil_tx::TxApplyError) -> bool {
     use sigil_tx::TxApplyError as E;
+    use sigil_usds::UsdsError as U;
+    // usdsIssuer-20261206: an issue/retire without the master's own signature, signed for another chain, or carrying a
+    // number already used can never apply later; a number from the future can (once the earlier ones land).
+    if matches!(e, E::UsdsIssuerUnsigned | E::Usds(U::WrongChain)) {
+        return true;
+    }
+    if let E::Usds(U::BadIssuerNonce { expected, got }) = e {
+        return got < expected;
+    }
     matches!(
         e,
         E::InsufficientBalance { .. }

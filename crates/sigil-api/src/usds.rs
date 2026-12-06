@@ -59,7 +59,10 @@ const MAX_ATTEMPTS: u32 = 30_000;
 const MAX_AGE: Duration = Duration::from_secs(2_400);
 
 struct Pending {
-    tx: SigilTx,
+    /// What goes into the block. For mint/redeem/transfer the placeholder form ([`to_signed`]); for a master's
+    /// issue/retire (usdsIssuer-20261206) the master's OWN signature, which the block carries so every node can
+    /// check it again.
+    stx: SignedTx,
     tx_hash: [u8; 32],
     attempts: u32,
     first_seen: Instant,
@@ -94,6 +97,10 @@ pub enum UsdsBridgeError {
     BadSignatureEncoding,
     SignatureInvalid,
     ReplayedNonce,
+    /// usdsIssuer-20261206: the request is not an issue or retire (only those travel with the master's signature).
+    NotAnIssuerAction,
+    /// usdsIssuer-20261206: another request with this issue number is already waiting for a block on this node.
+    IssueNumberWaiting,
 }
 
 impl UsdsBridgeError {
@@ -105,6 +112,8 @@ impl UsdsBridgeError {
             UsdsBridgeError::BadSignatureEncoding => "sig must be 128 hex chars (64 bytes)",
             UsdsBridgeError::SignatureInvalid => "signature does not match the sending wallet",
             UsdsBridgeError::ReplayedNonce => "req_nonce must be greater than the last accepted nonce for this wallet",
+            UsdsBridgeError::NotAnIssuerAction => "only a USDS issue or retire travels with the master's own signature",
+            UsdsBridgeError::IssueNumberWaiting => "another request with this issue number is already waiting for a block; wait for it to land (GET /v1/usds/issuer shows the next number)",
         }
     }
 }
@@ -213,16 +222,54 @@ impl UsdsBridge {
     }
 
     fn queue(&self, tx: SigilTx, req_nonce: u64) -> [u8; 32] {
-        let tx_hash = tx.hash();
         // `check_nonce` already guarantees (wallet, req_nonce) is fresh, so
         // (hash, req_nonce) is fresh too: this insert never no-ops.
-        self.pending.lock().unwrap().insert((tx_hash, req_nonce), Pending {
-            tx,
+        self.queue_signed(to_signed(tx), req_nonce)
+    }
+
+    fn queue_signed(&self, stx: SignedTx, key_nonce: u64) -> [u8; 32] {
+        let tx_hash = stx.tx.hash();
+        self.pending.lock().unwrap().insert((tx_hash, key_nonce), Pending {
+            stx,
             tx_hash,
             attempts: 0,
             first_seen: Instant::now(),
         });
         tx_hash
+    }
+
+    /// usdsIssuer-20261206: a master's issue/retire with its signature, checked here the way every follower checks
+    /// it (`SignedTx::verify_signature`: the master's Ed25519 key over `sigil_tx::wallet_auth::wallet_message`, which
+    /// names the chain tag and the issue number). Whether it fits the chain — issuer mode, master, tag, next number,
+    /// purpose, balances — is the caller's dry run against the tip; the block applies the same checks again.
+    pub fn issuer_signed(tx: SigilTx, nonce: u64, sig_hex: &str) -> Result<SignedTx, UsdsBridgeError> {
+        if !matches!(tx, SigilTx::UsdsIssue { .. } | SigilTx::UsdsRetire { .. }) {
+            return Err(UsdsBridgeError::NotAnIssuerAction);
+        }
+        let sig_hex = sig_hex.strip_prefix("0x").unwrap_or(sig_hex);
+        let sig: [u8; 64] = hex::decode(sig_hex)
+            .map_err(|_| UsdsBridgeError::BadSignatureEncoding)?
+            .try_into()
+            .map_err(|_| UsdsBridgeError::BadSignatureEncoding)?;
+        let stx = SignedTx::wallet_signed(tx, nonce, sig).ok_or(UsdsBridgeError::NotAnIssuerAction)?;
+        stx.verify_signature().map_err(|_| UsdsBridgeError::SignatureInvalid)?;
+        Ok(stx)
+    }
+
+    /// Queue a verified issue/retire from [`Self::issuer_signed`]. Keyed by its issue number: posting the same signed
+    /// request twice is ONE entry (the chain could apply it only once anyway), and a DIFFERENT request with a number
+    /// that is already waiting here is refused — only one of the two could ever land, and the master should know
+    /// which one before it happens.
+    pub fn submit_issuer(&self, stx: SignedTx) -> Result<[u8; 32], UsdsBridgeError> {
+        let n = stx.nonce;
+        let hash = stx.tx.hash();
+        let taken = self.pending.lock().unwrap().values().any(|p| {
+            p.stx.sig_scheme == SigScheme::WalletMessageEd25519 && p.stx.nonce == n && p.tx_hash != hash
+        });
+        if taken {
+            return Err(UsdsBridgeError::IssueNumberWaiting);
+        }
+        Ok(self.queue_signed(stx, n))
     }
 
     /// Snapshot every still-pending mint/redeem for the producer's CURRENT
@@ -239,9 +286,12 @@ impl UsdsBridge {
                 return false;
             }
             p.attempts += 1;
-            out.push(to_signed(p.tx.clone()));
+            out.push(p.stx.clone());
             true
         });
+        // usdsIssuer-20261206: the master's issues/retires must land in number order (each must be exactly the next
+        // one), so they go last and ascending; everything else keeps its order (a stable sort, all at key 0).
+        out.sort_by_key(|s| if s.sig_scheme == SigScheme::WalletMessageEd25519 { s.nonce } else { 0 });
         out
     }
 
@@ -450,6 +500,46 @@ mod tests {
         let mint_sig = sign(&sk, &format!("sigil-rpc/v1|usds_mint|{from_hex}|250|nonce=2"));
         assert_eq!(bridge.submit_transfer(&from_hex, &to_hex, 250, &mint_sig, 2).unwrap_err(), UsdsBridgeError::SignatureInvalid);
         assert_eq!(bridge.submit_transfer(&from_hex, "nope", 1, &sig, 3).unwrap_err(), UsdsBridgeError::BadToAddress);
+    }
+
+    /// usdsIssuer-20261206: an issue travels with the master's own signature, queued once, in number order.
+    #[test]
+    fn a_master_signed_issue_is_queued_with_its_signature_in_number_order() {
+        use ed25519_dalek::Signer;
+        let (sk, master) = signer();
+        let chain = [0x7Au8; 32];
+        let issue = |amount: u128| SigilTx::UsdsIssue { authority: master, to: [0x22; 32], amount, purpose: "faucet".into(), chain, fee: 0 };
+        let sig_for = |tx: &SigilTx, n: u64| sign(&sk, &sigil_tx::wallet_auth::wallet_message(tx, n).unwrap());
+        let bridge = UsdsBridge::new();
+        // numbers 2 and 1, posted out of order; number 2 twice
+        for n in [2u64, 1, 2] {
+            let tx = issue(100 * n as u128);
+            let stx = UsdsBridge::issuer_signed(tx.clone(), n, &sig_for(&tx, n)).expect("the master's signature verifies");
+            bridge.submit_issuer(stx).expect("queued (the repeat is the same request)");
+        }
+        assert_eq!(bridge.pending_len(), 2, "the same signed request twice is one entry");
+        // a DIFFERENT request with a number that is already waiting: refused, so only one can ever be in flight
+        let other_two = issue(999);
+        let stx = UsdsBridge::issuer_signed(other_two.clone(), 2, &sig_for(&other_two, 2)).unwrap();
+        assert_eq!(bridge.submit_issuer(stx).unwrap_err(), UsdsBridgeError::IssueNumberWaiting);
+        assert_eq!(bridge.pending_len(), 2);
+        let snap = bridge.snapshot_for_mint();
+        assert_eq!(snap.iter().map(|s| s.nonce).collect::<Vec<_>>(), vec![1, 2], "number order");
+        for s in &snap {
+            assert_eq!(s.sig_scheme, SigScheme::WalletMessageEd25519, "the block carries the master's signature");
+            assert!(s.verify_signature().is_ok(), "and a follower can check it");
+        }
+        // another key, a tampered amount, a non-issuer action: refused at the door
+        let (other, _) = signer();
+        let tx = issue(5);
+        let theirs = hex::encode(other.sign(sigil_tx::wallet_auth::wallet_message(&tx, 3).unwrap().as_bytes()).to_bytes());
+        assert_eq!(UsdsBridge::issuer_signed(tx.clone(), 3, &theirs).unwrap_err(), UsdsBridgeError::SignatureInvalid);
+        let good = sig_for(&tx, 3);
+        assert_eq!(UsdsBridge::issuer_signed(issue(6), 3, &good).unwrap_err(), UsdsBridgeError::SignatureInvalid);
+        assert_eq!(UsdsBridge::issuer_signed(tx.clone(), 4, &good).unwrap_err(), UsdsBridgeError::SignatureInvalid, "the number is signed");
+        let send = SigilTx::Send { from: master, to: [0x22; 32], amount: 1, token: sigil_usds::USDS, fee: 0 };
+        assert_eq!(UsdsBridge::issuer_signed(send, 3, &good).unwrap_err(), UsdsBridgeError::NotAnIssuerAction);
+        assert_eq!(UsdsBridge::issuer_signed(tx, 3, "zz").unwrap_err(), UsdsBridgeError::BadSignatureEncoding);
     }
 
     #[test]

@@ -398,6 +398,8 @@ pub enum SigilEvent {
         amount: u128,
         /// The public purpose text (policy P2).
         purpose: String,
+        /// usdsIssuer-20261206: this issue's number on the chain (issues and retires share one sequence 1, 2, 3 …).
+        nonce: u64,
     },
     /// UsdsRetire (usdsIssuer-20261205): the master destroyed USDS from its own balance.
     UsdsRetired {
@@ -408,6 +410,8 @@ pub enum SigilEvent {
         amount: u128,
         /// The public purpose text.
         purpose: String,
+        /// usdsIssuer-20261206: this retire's number on the chain (same sequence as the issues).
+        nonce: u64,
     },
 }
 

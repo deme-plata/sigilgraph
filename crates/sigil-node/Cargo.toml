@@ -85,6 +85,8 @@ flux-vdf      = { workspace = true } # test-only: constructing AcceptedSolve for
 sigil-api = { path = "../sigil-api" }
 sigil-events  = { path = "../sigil-events" }
 sigil-oracle  = { path = "../sigil-oracle" }
+# usdsIssuer-20261206: genesis.rs writes the issuer-mode lines for a chain whose genesis names them (none today).
+sigil-usds    = { path = "../sigil-usds" }
 sigil-vm      = { path = "../sigil-vm" }
 sigil-net       = { path = "../sigil-net" }
 sigil-net-wg    = { path = "../sigil-net-wg" }
@@ -122,7 +124,6 @@ sigil-chronos = { path = "../sigil-chronos", optional = true }
 flux-chronos  = { path = "../../../flux/crates/flux-chronos", optional = true }
 
 [dev-dependencies]
-sigil-usds = { path = "../sigil-usds" }
 # Test-only: finality_wire.rs's committee tests construct a real
 # sigil_braidpool::committee::Committee. Non-test code does not touch it.
 sigil-braidpool = { path = "../sigil-braidpool" }

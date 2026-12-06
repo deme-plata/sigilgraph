@@ -108,7 +108,39 @@ pub fn genesis_charter_commitment() -> [u8; 32] {
     }
 }
 
+/// usdsIssuer-20261206: the networks whose genesis puts USDS in ISSUER MODE (the chain's master issues and retires
+/// USDS without limit; the SIGIL vault is closed there), and the master that genesis names — issuing power IS the
+/// master, so the two are decided together, in one line.
+///
+/// **None today.** g2 and g3 are running chains (their genesis can never change); `sigil-r3` is the running
+/// rehearsal (a changed genesis would refuse its own chain.log); `sigil-m1` is mainnet. The 12-18 test chain gets its
+/// line here the day its network id is chosen — Viktor's call, with the disclosure published FIRST (policy P6).
+pub const fn usds_issuer_genesis_master(net: &[u8; 8]) -> Option<[u8; 32]> {
+    let _ = net;
+    None
+}
+
+/// The issuer tag of a chain whose genesis names `master` (usdsIssuer-20261206): BLAKE3 over what makes that
+/// genesis unique — a domain text, the network id, the genesis timestamp and the master. Every issue/retire the master
+/// signs names this tag, so a signature made for another chain, or for an earlier reset of this one with a different
+/// genesis, is refused. (Two chains share a tag only if their genesis is the same block anyway.)
+pub fn usds_issuer_chain_tag(master: &[u8; 32]) -> [u8; 32] {
+    let mut h = blake3::Hasher::new();
+    h.update(b"sigil-usds/issuer-chain/v1");
+    h.update(&NETWORK_ID);
+    h.update(&GENESIS_TIMESTAMP_MS.to_le_bytes());
+    h.update(master);
+    *h.finalize().as_bytes()
+}
+
 pub fn build_genesis() -> Result<Block> {
+    build_genesis_with(usds_issuer_genesis_master(&NETWORK_ID))
+}
+
+/// [`build_genesis`] for a chain that may start in USDS issuer mode: `Some(master)` names the master AND switches
+/// issuer mode on (with [`usds_issuer_chain_tag`]); `None` is the ordinary genesis, byte for byte. Public so the
+/// chronos harness can run an issuer chain; real networks get one only through [`usds_issuer_genesis_master`].
+pub fn build_genesis_with(usds_issuer_master: Option<[u8; 32]>) -> Result<Block> {
     let producer = [0u8; 32];
     let parent = [0u8; 32];
 
@@ -142,7 +174,7 @@ pub fn build_genesis() -> Result<Block> {
     // (1_000_000) to the demo wallet — note those are BASE UNITS at 8 decimals, i.e.
     // 0.001 and 0.01 SIGIL, not the 100,000/1,000,000 SIGIL the old doc comments claimed.
     // That factor-of-10^8 confusion is a second, independent reason not to carry them.
-    let mutations = vec![
+    let mut mutations = vec![
         // P5-MW: bake the master wallet into block 0 so sigil-bank has
         // operator authority from height 0 — no manual SetMasterWallet
         // tx needed post-genesis. Once set, `MasterWalletAlreadySet`
@@ -152,9 +184,15 @@ pub fn build_genesis() -> Result<Block> {
         // (5% of coinbase, 0.3% of DEX swap output) as it is mined. It credits nothing at
         // genesis, so it does not contradict the no-premine rule above.
         StateMutation::SetMasterWallet {
-            wallet: MASTER_WALLET_GENESIS,
+            wallet: usds_issuer_master.unwrap_or(MASTER_WALLET_GENESIS),
         },
     ];
+    // usdsIssuer-20261206: issuer mode is AUTHORITY written at genesis, not money: these lines set a flag and a tag,
+    // they credit nothing (USDS appears only when the master signs an issue). `genesis_creates_no_money_at_all` and
+    // `an_issuer_genesis_names_its_master_and_tag_and_creates_no_money` pin that.
+    if let Some(master) = usds_issuer_master {
+        mutations.extend(sigil_usds::issuer_genesis_mutations(usds_issuer_chain_tag(&master)));
+    }
     let transition = StateTransition {
         at_height: 0,
         mutations,
@@ -297,6 +335,44 @@ mod tests {
             GENESIS_AI_WALLETS.iter().any(|(name, _, _)| *name == "Rocky"),
             "Rocky is committed into the genesis header — removing it is a hard fork"
         );
+    }
+
+    /// usdsIssuer-20261206: no network that exists today starts in issuer mode, and the ordinary genesis carries no
+    /// issuer line (so g2/g3/r3 keep their genesis hash).
+    #[test]
+    fn no_existing_network_starts_in_usds_issuer_mode() {
+        for net in [b"sigil-g2", b"sigil-g3", b"sigil-r3", b"sigil-r1", b"sigil-m1"] {
+            assert_eq!(usds_issuer_genesis_master(net), None, "{}", String::from_utf8_lossy(net));
+        }
+        let g = build_genesis().expect("genesis");
+        assert_eq!(g.hash(), build_genesis_with(None).expect("genesis").hash(), "the ordinary genesis, byte for byte");
+        assert!(!g.transition.mutations.iter().any(|m| matches!(m,
+            StateMutation::SetContractSlot { contract, .. } if *contract == sigil_usds::USDS_CONTRACT)));
+    }
+
+    #[test]
+    fn an_issuer_genesis_names_its_master_and_tag_and_creates_no_money() {
+        let master = [0x4D; 32];
+        let g = build_genesis_with(Some(master)).expect("issuer genesis");
+        assert!(g.transition.mutations.contains(&StateMutation::SetMasterWallet { wallet: master }));
+        let minted: u128 = g.transition.mutations.iter().filter_map(|m| match m {
+            StateMutation::SetBalance { amount, .. } => Some(*amount),
+            _ => None,
+        }).sum();
+        assert_eq!(minted, 0, "issuer mode is authority, not a premine");
+        // the header commits it: a fresh node applies this block 0 and reads issuer mode + the tag from its state
+        let mut tip = crate::chain::ChainTip::new();
+        tip.apply(g.clone()).expect("apply the issuer genesis");
+        assert!(sigil_usds::issuer_mode(tip.state()));
+        let tag = sigil_usds::read_issuer_chain(tip.state());
+        assert_eq!(tag, usds_issuer_chain_tag(&master));
+        assert_ne!(tag, [0u8; 32]);
+        assert_eq!(sigil_usds::read_supply(tip.state()), 0);
+        assert_eq!(tip.state().master_wallet(), Some(master));
+        // deterministic, a different chain than the ordinary genesis, and a different tag for another master
+        assert_eq!(g.hash(), build_genesis_with(Some(master)).unwrap().hash());
+        assert_ne!(g.hash(), build_genesis().unwrap().hash());
+        assert_ne!(usds_issuer_chain_tag(&[0x4E; 32]), tag);
     }
 
     #[test]

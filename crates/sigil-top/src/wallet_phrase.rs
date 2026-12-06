@@ -302,7 +302,7 @@ pub(crate) fn phrase_warnings(phrase: &str) -> Vec<String> {
     out
 }
 
-fn ask(prompt: &str) -> String {
+pub(crate) fn ask(prompt: &str) -> String {
     use std::io::Write;
     print!("{prompt}");
     let _ = std::io::stdout().flush();
@@ -314,7 +314,7 @@ fn ask(prompt: &str) -> String {
 /// Read a line without showing it on screen (a password). `None` = cancelled with Ctrl-C.
 /// The text is kept exactly as typed — BIP39 never trims a password. Without a terminal
 /// (piped input) it reads one plain line.
-fn ask_hidden(prompt: &str) -> Option<String> {
+pub(crate) fn ask_hidden(prompt: &str) -> Option<String> {
     use std::io::{IsTerminal, Write};
     print!("{prompt}");
     let _ = std::io::stdout().flush();

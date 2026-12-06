@@ -284,6 +284,9 @@ mod top_core; #[allow(unused_imports)] use top_core::*;
 // 10.4.22: one wallet everywhere — the same recovery phrase as sigilgraph.org and the phone app.
 #[cfg(feature = "shield-register")]
 mod wallet_phrase;
+// usdsIssuer-20261206: `sigil-top usds status|issue|retire` — the master's signing tool for USDS issuer mode.
+#[cfg(all(feature = "shield-register", feature = "producer"))]
+mod usds_issuer;
 pub(crate) use startup_util::{boot_trace, persist_sync_mode, read_sync_mode};
 
 fn main() -> std::process::ExitCode {

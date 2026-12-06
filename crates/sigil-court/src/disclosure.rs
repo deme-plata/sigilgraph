@@ -510,12 +510,12 @@ fn fields_of(e: &SigilEvent) -> (BTreeMap<String, String>, Vec<&'static str>, Ve
             (vec!["wallet"], vec!["sigil_locked", "usds_minted"])
         }
         // usdsIssuerCourt-20261205: issued/retired USDS; token = sigil_usds::USDS ([0xD5; 32], no crate dependency for one id).
-        SigilEvent::UsdsIssued { authority, to, amount, purpose } => {
-            f.insert("authority".into(), hx(authority)); f.insert("to".into(), hx(to)); f.insert("amount".into(), amount.to_string()); f.insert("purpose".into(), purpose.clone()); f.insert("token".into(), hx(&[0xD5u8; 32]));
+        SigilEvent::UsdsIssued { authority, to, amount, purpose, nonce } => {
+            f.insert("authority".into(), hx(authority)); f.insert("to".into(), hx(to)); f.insert("amount".into(), amount.to_string()); f.insert("purpose".into(), purpose.clone()); f.insert("token".into(), hx(&[0xD5u8; 32])); f.insert("issue_number".into(), nonce.to_string());
             (vec!["authority", "to"], vec!["amount"])
         }
-        SigilEvent::UsdsRetired { authority, amount, purpose } => {
-            f.insert("authority".into(), hx(authority)); f.insert("amount".into(), amount.to_string()); f.insert("purpose".into(), purpose.clone()); f.insert("token".into(), hx(&[0xD5u8; 32]));
+        SigilEvent::UsdsRetired { authority, amount, purpose, nonce } => {
+            f.insert("authority".into(), hx(authority)); f.insert("amount".into(), amount.to_string()); f.insert("purpose".into(), purpose.clone()); f.insert("token".into(), hx(&[0xD5u8; 32])); f.insert("issue_number".into(), nonce.to_string());
             (vec!["authority"], vec!["amount"])
         }
         SigilEvent::UsdsRedeemed { wallet, usds_burned, sigil_released } => {

@@ -97,7 +97,7 @@ pub const SUPPLY_SLOT: SlotId = [0x01; 32];
 // Viktor 12-04/05: the master dev wallet holds UNLIMITED USDS. An unlimited issuer and a vault that redeems USDS
 // for SIGIL cannot both exist (the issuer could empty the vault other people funded), so on an issuer-mode chain
 // the master ISSUES and RETIRES USDS by signed transaction and the vault path is closed. The mode is part of a
-// chain's GENESIS ([`issuer_mode_genesis_mutation`]); no transaction writes the flag, so a running chain such as
+// chain's GENESIS ([`issuer_genesis_mutations`]); no transaction writes the flag, so a running chain such as
 // g3 can never be switched into it under its users. Every live chain today (g2, g3) has it unset = unchanged.
 
 /// Issuer-mode flag (first byte `1` = on). Written only by a chain's genesis.
@@ -106,8 +106,26 @@ pub const ISSUER_MODE_SLOT: SlotId = [0x02; 32];
 pub const ISSUED_SLOT: SlotId = [0x03; 32];
 /// Total USDS ever retired by the master (LE u128).
 pub const RETIRED_SLOT: SlotId = [0x04; 32];
+/// usdsIssuer-20261206: the chain tag every issue/retire signature names (32 bytes, written by the genesis, never
+/// zero on a usable issuer chain). A master signature made for another chain — an earlier, reset copy of this one,
+/// or another network that shares the master key — names another tag and is refused here.
+pub const ISSUER_CHAIN_SLOT: SlotId = [0x05; 32];
+/// usdsIssuer-20261206: the number of the master's LAST issue or retire on this chain (LE u64 in the first 8 bytes,
+/// 0 = none yet). The next one must carry exactly this + 1, so a signed issue can be applied once and never again —
+/// not by a block-maker that re-includes it, not by anyone who copies it out of an old block.
+pub const ISSUER_NONCE_SLOT: SlotId = [0x06; 32];
 /// Longest purpose text an issue or retire may carry (policy P2: every issue says what it is for).
 pub const MAX_PURPOSE_BYTES: usize = 140;
+
+/// usdsIssuer-20261206: what binds one signed issue/retire to one chain and one place in its sequence. Both fields
+/// are inside the text the master signs (`sigil_tx::wallet_auth`), so neither can be changed after signing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IssuerTicket {
+    /// The chain tag ([`ISSUER_CHAIN_SLOT`]) the master signed for.
+    pub chain: [u8; 32],
+    /// The issue number the master signed: must be [`next_issuer_nonce`].
+    pub nonce: u64,
+}
 
 /// From this height the vault's 0.3 % fee goes to the chain's CURRENT master ([`SigilState::master_wallet`], which
 /// follows rotations) instead of the genesis master hard-coded as `sigil_bank::DEV_MASTER_WALLET` (g3's master
@@ -177,6 +195,12 @@ pub enum UsdsError {
     /// usdsIssuer-20261205: the purpose text is missing, too long or carries control characters.
     #[error("purpose text refused: {0}")]
     BadPurpose(&'static str),
+    /// usdsIssuer-20261206: the signature names another chain's tag (an old or reset copy, or another network).
+    #[error("this issue/retire was signed for another chain: its chain tag is not this chain's")]
+    WrongChain,
+    /// usdsIssuer-20261206: issue/retire numbers run 1, 2, 3 … on each chain, with no gap and no repeat.
+    #[error("issue number {got} refused: the next issue/retire on this chain is number {expected}")]
+    BadIssuerNonce { expected: u64, got: u64 },
     #[error("arithmetic overflow")]
     Overflow,
     #[error("protocol fee split: {0}")]
@@ -218,12 +242,64 @@ pub fn issuer_mode(state: &SigilState) -> bool {
     state.contract_slot(&USDS_CONTRACT, &ISSUER_MODE_SLOT)[0] == 1
 }
 
-/// The genesis line that starts a chain in issuer mode. For a NEW chain's block 0 only (the 12-18 test chain is the
-/// candidate); nothing else in the code base emits it.
-pub fn issuer_mode_genesis_mutation() -> StateMutation {
+/// The genesis lines that start a chain in issuer mode: the flag and the chain's tag (usdsIssuer-20261206). For a NEW
+/// chain's block 0 only — `sigil-node`'s genesis derives the tag from what makes that genesis unique; nothing else in
+/// the code base emits these. A zero tag leaves the chain unable to issue at all ([`plan_issue`] refuses it).
+pub fn issuer_genesis_mutations(chain_tag: [u8; 32]) -> Vec<StateMutation> {
+    let mut flag = [0u8; 32];
+    flag[0] = 1;
+    vec![
+        StateMutation::SetContractSlot { contract: USDS_CONTRACT, slot: ISSUER_MODE_SLOT, value: flag },
+        StateMutation::SetContractSlot { contract: USDS_CONTRACT, slot: ISSUER_CHAIN_SLOT, value: chain_tag },
+    ]
+}
+
+/// This chain's issuer tag (all zero on a chain that is not in issuer mode).
+pub fn read_issuer_chain(state: &SigilState) -> [u8; 32] {
+    state.contract_slot(&USDS_CONTRACT, &ISSUER_CHAIN_SLOT)
+}
+
+/// The number of the master's last issue or retire on this chain (0 = none yet).
+pub fn read_issuer_nonce(state: &SigilState) -> u64 {
+    let v = state.contract_slot(&USDS_CONTRACT, &ISSUER_NONCE_SLOT);
+    let mut b = [0u8; 8];
+    b.copy_from_slice(&v[..8]);
+    u64::from_le_bytes(b)
+}
+
+/// The number the master's NEXT issue or retire must carry (saturates; u64::MAX issues will not happen).
+pub fn next_issuer_nonce(state: &SigilState) -> u64 {
+    read_issuer_nonce(state).saturating_add(1)
+}
+
+fn issuer_nonce_mutation(n: u64) -> StateMutation {
     let mut value = [0u8; 32];
-    value[0] = 1;
-    StateMutation::SetContractSlot { contract: USDS_CONTRACT, slot: ISSUER_MODE_SLOT, value }
+    value[..8].copy_from_slice(&n.to_le_bytes());
+    StateMutation::SetContractSlot { contract: USDS_CONTRACT, slot: ISSUER_NONCE_SLOT, value }
+}
+
+/// The checks issue and retire share, in the order a reader would ask them: is this an issuer chain, is the signer
+/// its master, was it signed for THIS chain, and is it the next number.
+fn check_issuer(state: &SigilState, authority: WalletId, ticket: IssuerTicket) -> Result<(), UsdsError> {
+    if !issuer_mode(state) {
+        return Err(UsdsError::IssuerModeOff);
+    }
+    if state.master_wallet() != Some(authority) {
+        return Err(UsdsError::NotIssuer);
+    }
+    let tag = read_issuer_chain(state);
+    if tag == [0u8; 32] {
+        // a genesis that set the flag without a tag: no signature could bind to this chain, so nothing issues
+        return Err(UsdsError::IssuerModeOff);
+    }
+    if ticket.chain != tag {
+        return Err(UsdsError::WrongChain);
+    }
+    let expected = next_issuer_nonce(state);
+    if ticket.nonce != expected {
+        return Err(UsdsError::BadIssuerNonce { expected, got: ticket.nonce });
+    }
+    Ok(())
 }
 
 /// Total USDS the master ever issued (0 on a chain that never did).
@@ -271,15 +347,11 @@ pub fn check_purpose(purpose: &str) -> Result<(), UsdsError> {
 }
 
 /// Plan an issue (usdsIssuer-20261205): the master creates `amount` USDS for `to`. No collateral, no limit but u128.
-/// Refused unless the chain is in issuer mode, the signer is the state-committed master, the purpose is valid and
-/// `to` is not the vault. Read-only, same "pure planner, caller commits" shape as [`plan_mint`].
-pub fn plan_issue(state: &SigilState, authority: WalletId, to: WalletId, amount: u128, purpose: &str) -> Result<Vec<StateMutation>, UsdsError> {
-    if !issuer_mode(state) {
-        return Err(UsdsError::IssuerModeOff);
-    }
-    if state.master_wallet() != Some(authority) {
-        return Err(UsdsError::NotIssuer);
-    }
+/// Refused unless the chain is in issuer mode, the signer is the state-committed master, the ticket names this
+/// chain and the next issue number (usdsIssuer-20261206), the purpose is valid and `to` is not the vault. Read-only,
+/// same "pure planner, caller commits" shape as [`plan_mint`]. The caller also checks the master's signature.
+pub fn plan_issue(state: &SigilState, authority: WalletId, to: WalletId, amount: u128, purpose: &str, ticket: IssuerTicket) -> Result<Vec<StateMutation>, UsdsError> {
+    check_issuer(state, authority, ticket)?;
     check_purpose(purpose)?;
     if amount == 0 {
         return Err(UsdsError::ZeroAmount);
@@ -294,17 +366,14 @@ pub fn plan_issue(state: &SigilState, authority: WalletId, to: WalletId, amount:
         supply_mutation(supply),
         u128_slot_mutation(ISSUED_SLOT, issued),
         StateMutation::SetBalance { wallet: to, token: USDS, amount: balance },
+        issuer_nonce_mutation(ticket.nonce),
     ])
 }
 
-/// Plan a retire: the master destroys `amount` of its OWN USDS (it can never burn anyone else's).
-pub fn plan_retire(state: &SigilState, authority: WalletId, amount: u128, purpose: &str) -> Result<Vec<StateMutation>, UsdsError> {
-    if !issuer_mode(state) {
-        return Err(UsdsError::IssuerModeOff);
-    }
-    if state.master_wallet() != Some(authority) {
-        return Err(UsdsError::NotIssuer);
-    }
+/// Plan a retire: the master destroys `amount` of its OWN USDS (it can never burn anyone else's). Same ticket rule
+/// as [`plan_issue`]: issues and retires share one numbered sequence.
+pub fn plan_retire(state: &SigilState, authority: WalletId, amount: u128, purpose: &str, ticket: IssuerTicket) -> Result<Vec<StateMutation>, UsdsError> {
+    check_issuer(state, authority, ticket)?;
     check_purpose(purpose)?;
     if amount == 0 {
         return Err(UsdsError::ZeroAmount);
@@ -320,6 +389,7 @@ pub fn plan_retire(state: &SigilState, authority: WalletId, amount: u128, purpos
         supply_mutation(supply),
         u128_slot_mutation(RETIRED_SLOT, retired),
         StateMutation::SetBalance { wallet: authority, token: USDS, amount: have - amount },
+        issuer_nonce_mutation(ticket.nonce),
     ])
 }
 
@@ -859,6 +929,19 @@ mod issuer_tests {
     const H: u64 = 1_000;
     /// 10^15 dollars of USDS (1e8 base per $1) — "unlimited" in practice.
     const HUGE: u128 = 1_000_000_000_000_000 * 100_000_000;
+    /// The test chain's issuer tag (genesis derives the real one).
+    const TAG: [u8; 32] = [0x7A; 32];
+
+    /// The ticket a correct signer would use right now: this chain, the next number.
+    fn t(s: &SigilState) -> IssuerTicket {
+        IssuerTicket { chain: TAG, nonce: next_issuer_nonce(s) }
+    }
+    fn issue(s: &SigilState, authority: WalletId, to: WalletId, amount: u128, purpose: &str) -> Result<Vec<StateMutation>, UsdsError> {
+        plan_issue(s, authority, to, amount, purpose, t(s))
+    }
+    fn retire(s: &SigilState, authority: WalletId, amount: u128, purpose: &str) -> Result<Vec<StateMutation>, UsdsError> {
+        plan_retire(s, authority, amount, purpose, t(s))
+    }
 
     fn chain(issuer: bool) -> SigilState {
         let mut s = SigilState::new();
@@ -868,7 +951,7 @@ mod issuer_tests {
             StateMutation::SetBalance { wallet: MASTER, token: NATIVE, amount: 21 * GLYPHS_PER_SIGIL },
         ];
         if issuer {
-            m.push(issuer_mode_genesis_mutation());
+            m.extend(issuer_genesis_mutations(TAG));
         }
         commit_state_transition(&mut s, &StateTransition { at_height: 0, mutations: m }, 0).unwrap();
         update_price(&mut s, H - 1, ORACLE_AUTHORITY, PRICE_SCALE).unwrap(); // $1 / SIGIL, fresh at H
@@ -883,8 +966,8 @@ mod issuer_tests {
     fn a_live_chain_is_unchanged_issue_refused_vault_open_fee_to_the_old_master() {
         let mut s = chain(false);
         assert!(!issuer_mode(&s));
-        assert!(matches!(plan_issue(&s, MASTER, MASTER, 1, "faucet"), Err(UsdsError::IssuerModeOff)));
-        assert!(matches!(plan_retire(&s, MASTER, 1, "x"), Err(UsdsError::IssuerModeOff)));
+        assert!(matches!(issue(&s, MASTER, MASTER, 1, "faucet"), Err(UsdsError::IssuerModeOff)));
+        assert!(matches!(retire(&s, MASTER, 1, "x"), Err(UsdsError::IssuerModeOff)));
         // the vault works as before, and with the gate closed the fee still goes to the hard-coded genesis master
         let plan = plan_mint(&s, ALICE, 21 * GLYPHS_PER_SIGIL, H).unwrap();
         let fee_writes: Vec<_> = plan.mutations.iter().filter(|m| matches!(m,
@@ -899,26 +982,26 @@ mod issuer_tests {
     fn the_master_issues_without_limit_and_retires_only_its_own() {
         let mut s = chain(true);
         assert!(issuer_mode(&s));
-        { let m = plan_issue(&s, MASTER, MASTER, HUGE, "issuer float for the test chain").unwrap(); commit(&mut s, m); }
-        { let m = plan_issue(&s, MASTER, ALICE, 500, "faucet").unwrap(); commit(&mut s, m); }
+        { let m = issue(&s, MASTER, MASTER, HUGE, "issuer float for the test chain").unwrap(); commit(&mut s, m); }
+        { let m = issue(&s, MASTER, ALICE, 500, "faucet").unwrap(); commit(&mut s, m); }
         assert_eq!(s.balance_of(&MASTER, &USDS), HUGE);
         assert_eq!(s.balance_of(&ALICE, &USDS), 500);
         assert_eq!((read_supply(&s), read_issued(&s), read_retired(&s)), (HUGE + 500, HUGE + 500, 0));
         // nobody else issues, not even a holder of issued USDS; never into the vault; never zero
-        assert!(matches!(plan_issue(&s, ALICE, ALICE, 1, "me"), Err(UsdsError::NotIssuer)));
-        assert!(matches!(plan_issue(&s, MASTER, VAULT, 1, "vault"), Err(UsdsError::VaultClosed)));
-        assert!(matches!(plan_issue(&s, MASTER, ALICE, 0, "zero"), Err(UsdsError::ZeroAmount)));
+        assert!(matches!(issue(&s, ALICE, ALICE, 1, "me"), Err(UsdsError::NotIssuer)));
+        assert!(matches!(issue(&s, MASTER, VAULT, 1, "vault"), Err(UsdsError::VaultClosed)));
+        assert!(matches!(issue(&s, MASTER, ALICE, 0, "zero"), Err(UsdsError::ZeroAmount)));
         // policy P2: a purpose, short, nothing hidden
-        assert!(matches!(plan_issue(&s, MASTER, ALICE, 1, "  "), Err(UsdsError::BadPurpose(_))));
-        assert!(matches!(plan_issue(&s, MASTER, ALICE, 1, &"x".repeat(141)), Err(UsdsError::BadPurpose(_))));
-        assert!(matches!(plan_issue(&s, MASTER, ALICE, 1, "pay \u{202E}evil"), Err(UsdsError::BadPurpose(_))));
-        assert!(plan_issue(&s, MASTER, ALICE, 1, &"x".repeat(140)).is_ok());
+        assert!(matches!(issue(&s, MASTER, ALICE, 1, "  "), Err(UsdsError::BadPurpose(_))));
+        assert!(matches!(issue(&s, MASTER, ALICE, 1, &"x".repeat(141)), Err(UsdsError::BadPurpose(_))));
+        assert!(matches!(issue(&s, MASTER, ALICE, 1, "pay \u{202E}evil"), Err(UsdsError::BadPurpose(_))));
+        assert!(issue(&s, MASTER, ALICE, 1, &"x".repeat(140)).is_ok());
         // overflow is refused, never wrapped
-        assert!(matches!(plan_issue(&s, MASTER, ALICE, u128::MAX, "too much"), Err(UsdsError::Overflow)));
+        assert!(matches!(issue(&s, MASTER, ALICE, u128::MAX, "too much"), Err(UsdsError::Overflow)));
         // retire: only the master, only its own, never more than it holds
-        assert!(matches!(plan_retire(&s, ALICE, 1, "mine"), Err(UsdsError::NotIssuer)));
-        assert!(matches!(plan_retire(&s, MASTER, HUGE + 1, "too much"), Err(UsdsError::InsufficientUsds)));
-        { let m = plan_retire(&s, MASTER, 1_000, "retire test").unwrap(); commit(&mut s, m); }
+        assert!(matches!(retire(&s, ALICE, 1, "mine"), Err(UsdsError::NotIssuer)));
+        assert!(matches!(retire(&s, MASTER, HUGE + 1, "too much"), Err(UsdsError::InsufficientUsds)));
+        { let m = retire(&s, MASTER, 1_000, "retire test").unwrap(); commit(&mut s, m); }
         assert_eq!(s.balance_of(&MASTER, &USDS), HUGE - 1_000);
         assert_eq!(s.balance_of(&ALICE, &USDS), 500, "a retire never touches anyone else's USDS");
         assert_eq!((read_supply(&s), read_issued(&s), read_retired(&s)), (HUGE + 500 - 1_000, HUGE + 500, 1_000));
@@ -930,7 +1013,7 @@ mod issuer_tests {
         let mut s = chain(true);
         // SIGIL sitting in the vault (as if someone had locked it): it must stay out of the issuer's reach
         commit(&mut s, vec![StateMutation::SetBalance { wallet: VAULT, token: NATIVE, amount: 100 * GLYPHS_PER_SIGIL }]);
-        { let m = plan_issue(&s, MASTER, MASTER, HUGE, "float").unwrap(); commit(&mut s, m); }
+        { let m = issue(&s, MASTER, MASTER, HUGE, "float").unwrap(); commit(&mut s, m); }
         assert!(matches!(plan_redeem(&s, MASTER, HUGE, H), Err(UsdsError::VaultClosed)));
         assert!(matches!(plan_redeem(&s, MASTER, 1, H), Err(UsdsError::VaultClosed)));
         assert!(matches!(plan_redeem_gated(&s, MASTER, 1, H, 0), Err(UsdsError::VaultClosed)));
@@ -971,5 +1054,44 @@ mod issuer_tests {
         commit(&mut s, plan.mutations);
         assert_eq!(s.balance_of(&MASTER, &USDS), 20 * 100_000_000, "user share + fee share, all of the gross");
         assert_eq!(read_supply(&s), s.balance_of(&MASTER, &USDS));
+    }
+    #[test]
+    fn each_signed_issue_applies_once_on_this_chain_only() {
+        // usdsIssuer-20261206: the ticket binds a signed issue to one chain and one place in the sequence.
+        let mut s = chain(true);
+        assert_eq!((read_issuer_chain(&s), read_issuer_nonce(&s), next_issuer_nonce(&s)), (TAG, 0, 1));
+        let first = IssuerTicket { chain: TAG, nonce: 1 };
+        let m = plan_issue(&s, MASTER, ALICE, 500, "faucet", first).unwrap();
+        commit(&mut s, m);
+        assert_eq!((read_issuer_nonce(&s), s.balance_of(&ALICE, &USDS)), (1, 500));
+        // the same signed issue again (a block-maker re-including it, or a copy from an old block): refused
+        assert!(matches!(plan_issue(&s, MASTER, ALICE, 500, "faucet", first),
+            Err(UsdsError::BadIssuerNonce { expected: 2, got: 1 })));
+        // skipping ahead is refused too: numbers have no gaps, so a lost request is visible, never silently passed
+        assert!(matches!(plan_issue(&s, MASTER, ALICE, 1, "ahead", IssuerTicket { chain: TAG, nonce: 3 }),
+            Err(UsdsError::BadIssuerNonce { expected: 2, got: 3 })));
+        // signed for another chain (a reset copy, another network): refused even with the right number
+        assert!(matches!(plan_issue(&s, MASTER, ALICE, 1, "elsewhere", IssuerTicket { chain: [0x7B; 32], nonce: 2 }),
+            Err(UsdsError::WrongChain)));
+        // issue and retire share ONE sequence
+        let m = plan_retire(&s, MASTER, 1, "x", IssuerTicket { chain: TAG, nonce: 2 });
+        assert!(matches!(m, Err(UsdsError::InsufficientUsds)), "the master holds no USDS yet; the number is not spent by a refusal");
+        assert_eq!(read_issuer_nonce(&s), 1, "a refused plan writes nothing");
+        let m = plan_issue(&s, MASTER, MASTER, 10, "float", IssuerTicket { chain: TAG, nonce: 2 }).unwrap();
+        commit(&mut s, m);
+        let m = plan_retire(&s, MASTER, 10, "back", IssuerTicket { chain: TAG, nonce: 3 }).unwrap();
+        commit(&mut s, m);
+        assert_eq!((read_issuer_nonce(&s), read_issued(&s), read_retired(&s), read_supply(&s)), (3, 510, 10, 500));
+        // a genesis that set the flag but no tag can issue nothing at all
+        let mut bare = SigilState::new();
+        let mut flag = [0u8; 32];
+        flag[0] = 1;
+        commit_state_transition(&mut bare, &StateTransition { at_height: 0, mutations: vec![
+            StateMutation::SetMasterWallet { wallet: MASTER },
+            StateMutation::SetContractSlot { contract: USDS_CONTRACT, slot: ISSUER_MODE_SLOT, value: flag },
+        ] }, 0).unwrap();
+        assert!(issuer_mode(&bare));
+        assert!(matches!(plan_issue(&bare, MASTER, ALICE, 1, "x", IssuerTicket { chain: [0u8; 32], nonce: 1 }),
+            Err(UsdsError::IssuerModeOff)));
     }
 }

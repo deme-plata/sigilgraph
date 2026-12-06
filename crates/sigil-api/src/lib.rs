@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 
 use sigil_narwhal_mempool::MempoolBackend;
 use sigil_state::{SigilState, WalletId, MAX_SUPPLY, NATIVE};
-use sigil_tx::SignedTx;
+use sigil_tx::{SigilTx, SignedTx};
 
 pub mod mining;
 use mining::{MinerKind, MiningBridge, SubmitOutcome};
@@ -1925,6 +1925,15 @@ pub struct UsdsStatusResponse {
     pub fee_bps: u64,
     pub vault_wallet: String,
     pub token_id: String,
+    /// usdsIssuer-20261206: is this chain in issuer mode (its GENESIS says so)? `false` on g2 and g3. On an issuer
+    /// chain the vault is closed and `collateral_bps` means nothing: USDS there is issued by the master.
+    pub issuer_mode: bool,
+    /// Total USDS the master ever issued / retired (base units, 1e8 = $1). On an issuer chain
+    /// `usds_supply = issued - retired`.
+    pub issued: String,
+    pub retired: String,
+    /// The number the master's next issue or retire must carry (1 = none yet).
+    pub issuer_next_nonce: u64,
 }
 
 #[flux_api_macros::api(GET, "/v1/usds/status", summary = "USDS oracle price + freshness, feeder, vault collateral, committed supply, collateral ratio, activation")]
@@ -1940,6 +1949,9 @@ pub async fn usds_status_handler(State(st): State<AppState>) -> Json<ApiResponse
             sigil_usds::read_supply(&s),
         )
     }).unwrap_or((0, 0, false, None, 0, 0));
+    let (issuer_mode, issued, retired, issuer_next_nonce) = st.state.read().map(|s| {
+        (sigil_usds::issuer_mode(&s), sigil_usds::read_issued(&s), sigil_usds::read_retired(&s), sigil_usds::next_issuer_nonce(&s))
+    }).unwrap_or((false, 0, 0, 1));
     // vault value in USD-e8 = glyphs × price / GLYPHS_PER_SIGIL; ratio vs supply.
     let collateral_bps = if supply == 0 || price == 0 {
         0
@@ -1968,6 +1980,10 @@ pub async fn usds_status_handler(State(st): State<AppState>) -> Json<ApiResponse
         fee_bps: sigil_bank::MASTER_SWAP_FEE_BPS as u64,
         vault_wallet: hex::encode(sigil_usds::VAULT),
         token_id: hex::encode(sigil_usds::USDS),
+        issuer_mode,
+        issued: issued.to_string(),
+        retired: retired.to_string(),
+        issuer_next_nonce,
     })
 }
 
@@ -2098,6 +2114,171 @@ pub async fn usds_redeem_handler(
         })),
         Err(e) => Json(serde_json::json!({ "ok": false, "error": e.message() })),
     }
+}
+
+// ── USDS issuer mode (usdsIssuer-20261206) ──────────────────────────────────
+// On a chain whose GENESIS switched USDS to issuer mode, the chain's master issues and retires USDS. Each request
+// is signed by the master's own key over a fixed text that names the chain's tag and the next issue number; the
+// block carries that signature, and the chain checks it again where the USDS is created. The master's key never
+// comes near this server: requests are signed on the master's own machine (`sigil-top usds issue`). On g2/g3 every
+// request is refused by name ("not part of this chain").
+
+/// An amount sent as a decimal STRING (any size) or a JSON number. Issued amounts pass JavaScript's exact-integer
+/// limit (2^53) almost at once — 10^15 dollars is 10^23 base units — so wallets send strings.
+#[derive(Debug, Clone, Copy)]
+pub struct AmountU128(pub u128);
+
+impl<'de> Deserialize<'de> for AmountU128 {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            S(String),
+            N(u64),
+        }
+        match Raw::deserialize(d)? {
+            Raw::S(s) if !s.is_empty() && s.len() <= 39 && s.bytes().all(|b| b.is_ascii_digit()) => {
+                s.parse().map(AmountU128).map_err(serde::de::Error::custom)
+            }
+            Raw::S(_) => Err(serde::de::Error::custom("amount must be a whole number of base units, as a decimal string")),
+            Raw::N(n) => Ok(AmountU128(n as u128)),
+        }
+    }
+}
+
+fn zero_amount() -> AmountU128 {
+    AmountU128(0)
+}
+
+#[derive(Debug, Serialize)]
+pub struct UsdsIssuerResponse {
+    /// Is this chain in issuer mode? `false` on g2/g3 (then everything below is zero/empty).
+    pub issuer_mode: bool,
+    /// The chain's master wallet (64-hex) — the only key that may issue or retire.
+    pub master: String,
+    /// This chain's issuer tag (64-hex): every signed request names it.
+    pub chain: String,
+    /// The number the next issue/retire must carry. Numbers run 1, 2, 3 … with no gap; send them one at a time.
+    pub next_nonce: u64,
+    /// Totals in base units (1e8 = $1): ever issued, ever retired, and outstanding (= the committed supply).
+    pub issued: String,
+    pub retired: String,
+    pub outstanding: String,
+    pub height: u64,
+    /// The exact texts the master signs (`sigil_tx::wallet_auth::wallet_message`). `purpose_hex` = the purpose's
+    /// UTF-8 bytes as lowercase hex; every other field lowercase hex or a decimal number, as written.
+    pub issue_text: String,
+    pub retire_text: String,
+    pub max_purpose_bytes: usize,
+}
+
+#[flux_api_macros::api(GET, "/v1/usds/issuer", summary = "USDS issuer mode: whether this chain has it (genesis), its master, chain tag, next issue number, totals issued/retired/outstanding, and the exact texts the master signs")]
+pub async fn usds_issuer_handler(State(st): State<AppState>) -> Json<ApiResponse<UsdsIssuerResponse>> {
+    let height = st.mining.tip().map(|t| t.height).unwrap_or(0);
+    let (mode, master, chain, next, issued, retired, supply) = st.state.read().map(|s| {
+        (
+            sigil_usds::issuer_mode(&s),
+            s.master_wallet(),
+            sigil_usds::read_issuer_chain(&s),
+            sigil_usds::next_issuer_nonce(&s),
+            sigil_usds::read_issued(&s),
+            sigil_usds::read_retired(&s),
+            sigil_usds::read_supply(&s),
+        )
+    }).unwrap_or((false, None, [0u8; 32], 1, 0, 0, 0));
+    ApiResponse::ok(UsdsIssuerResponse {
+        issuer_mode: mode,
+        master: if mode { master.map(hex::encode).unwrap_or_default() } else { String::new() },
+        chain: if mode { hex::encode(chain) } else { String::new() },
+        next_nonce: next,
+        issued: issued.to_string(),
+        retired: retired.to_string(),
+        outstanding: supply.to_string(),
+        height,
+        issue_text: "sigil-rpc/v1|usds_issue|{chain}|{authority}|{to}|{amount}|{purpose_hex}|{fee}|nonce={n}".into(),
+        retire_text: "sigil-rpc/v1|usds_retire|{chain}|{authority}|{amount}|{purpose_hex}|{fee}|nonce={n}".into(),
+        max_purpose_bytes: sigil_usds::MAX_PURPOSE_BYTES,
+    })
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UsdsIssueRequest {
+    /// The chain's master wallet (64-hex), whose key signed.
+    pub authority: String,
+    /// Who receives the new USDS (64-hex).
+    pub to: String,
+    /// USDS base units (1e8 = $1), preferably as a decimal string.
+    pub amount: AmountU128,
+    /// What it is for, ≤ 140 bytes, public.
+    pub purpose: String,
+    /// This chain's issuer tag (64-hex), from `GET /v1/usds/issuer`.
+    pub chain: String,
+    /// Native SIGIL fee in glyphs (burns); default 0.
+    #[serde(default = "zero_amount")]
+    pub fee: AmountU128,
+    /// The issue number: `next_nonce` from `GET /v1/usds/issuer`.
+    pub nonce: u64,
+    /// The master's Ed25519 signature (128 hex) over the issue text.
+    pub sig: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct UsdsRetireRequest {
+    pub authority: String,
+    pub amount: AmountU128,
+    pub purpose: String,
+    pub chain: String,
+    #[serde(default = "zero_amount")]
+    pub fee: AmountU128,
+    pub nonce: u64,
+    pub sig: String,
+}
+
+/// Verify the master's signature, dry-run the request against the tip (the chain's own reason if it would be
+/// refused), then queue it WITH the signature for the next block.
+pub fn usds_issuer_submit(st: &AppState, tx: SigilTx, nonce: u64, sig: &str) -> Json<serde_json::Value> {
+    let stx = match usds::UsdsBridge::issuer_signed(tx, nonce, sig) {
+        Ok(stx) => stx,
+        Err(e) => return Json(serde_json::json!({ "ok": false, "error": e.message() })),
+    };
+    let height = st.mining.tip().map(|t| t.height).unwrap_or(0);
+    if let Some(reason) = st.state.read().ok().and_then(|s| sigil_tx::apply_tx_at(&s, &stx, height).err().map(|e| e.to_string())) {
+        return Json(serde_json::json!({ "ok": false, "error": reason, "height": height }));
+    }
+    let tx_hash = match st.usds.submit_issuer(stx) {
+        Ok(h) => h,
+        Err(e) => return Json(serde_json::json!({ "ok": false, "error": e.message(), "height": height })),
+    };
+    Json(serde_json::json!({
+        "ok": true,
+        "tx_hash": hex::encode(tx_hash),
+        "nonce": nonce,
+        "note": "queued for the next braid block; the block carries the master's signature",
+    }))
+}
+
+#[flux_api_macros::api(POST, "/v1/usds/issue", summary = "Master-signed, issuer-mode chains only: issue USDS to a wallet. Signed text: sigil-rpc/v1|usds_issue|{chain}|{authority}|{to}|{amount}|{purpose_hex}|{fee}|nonce={n}")]
+pub async fn usds_issue_handler(
+    State(st): State<AppState>,
+    Json(req): Json<UsdsIssueRequest>,
+) -> Json<serde_json::Value> {
+    let (Some(authority), Some(to), Some(chain)) = (hex32(&req.authority), hex32(&req.to), hex32(&req.chain)) else {
+        return Json(serde_json::json!({ "ok": false, "error": "authority, to and chain must be 64-hex" }));
+    };
+    let tx = SigilTx::UsdsIssue { authority, to, amount: req.amount.0, purpose: req.purpose, chain, fee: req.fee.0 };
+    usds_issuer_submit(&st, tx, req.nonce, &req.sig)
+}
+
+#[flux_api_macros::api(POST, "/v1/usds/retire", summary = "Master-signed, issuer-mode chains only: destroy USDS from the master's own balance. Signed text: sigil-rpc/v1|usds_retire|{chain}|{authority}|{amount}|{purpose_hex}|{fee}|nonce={n}")]
+pub async fn usds_retire_handler(
+    State(st): State<AppState>,
+    Json(req): Json<UsdsRetireRequest>,
+) -> Json<serde_json::Value> {
+    let (Some(authority), Some(chain)) = (hex32(&req.authority), hex32(&req.chain)) else {
+        return Json(serde_json::json!({ "ok": false, "error": "authority and chain must be 64-hex" }));
+    };
+    let tx = SigilTx::UsdsRetire { authority, amount: req.amount.0, purpose: req.purpose, chain, fee: req.fee.0 };
+    usds_issuer_submit(&st, tx, req.nonce, &req.sig)
 }
 
 // ── the USDS <-> Polygon bridge ─────────────────────────────────────────────
@@ -2856,6 +3037,9 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/usds/mint", post(usds_mint_handler))
         .route("/v1/usds/redeem", post(usds_redeem_handler))
         .route("/v1/usds/transfer", post(usds_transfer_handler))
+        .route("/v1/usds/issuer", get(usds_issuer_handler))
+        .route("/v1/usds/issue", post(usds_issue_handler))
+        .route("/v1/usds/retire", post(usds_retire_handler))
         .route("/v1/usds_bridge/lock", post(usds_bridge_lock_handler))
         .route("/v1/usds_bridge/locks", get(usds_bridge_locks_handler))
         .route("/v1/usds_bridge/unlock", post(usds_bridge_unlock_handler))
@@ -2907,6 +3091,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/usds/mint", post(usds_mint_handler))
         .route("/api/v1/usds/redeem", post(usds_redeem_handler))
         .route("/api/v1/usds/transfer", post(usds_transfer_handler))
+        .route("/api/v1/usds/issuer", get(usds_issuer_handler))
+        .route("/api/v1/usds/issue", post(usds_issue_handler))
+        .route("/api/v1/usds/retire", post(usds_retire_handler))
         .route("/api/v1/nation/oracle/delegate_wallet", post(nation::nation_oracle_delegate_wallet))
         .route("/api/v1/usds_bridge/lock", post(usds_bridge_lock_handler))
         .route("/api/v1/usds_bridge/locks", get(usds_bridge_locks_handler))

@@ -65,6 +65,13 @@ fn hex_lower(bytes: &[u8]) -> String {
 /// * registration: `sigil-rpc/v1|shield-register|{wallet}|{pk_shield}|{pk_encrypt}|{fee}|nonce={n}`
 ///   followed by `|sqi={pk_sqi}` when a post-quantum key is registered.
 ///
+/// * USDS issue (usdsIssuer-20261206): `sigil-rpc/v1|usds_issue|{chain}|{authority}|{to}|{amount}|{purpose_hex}|{fee}|nonce={n}`
+/// * USDS retire: `sigil-rpc/v1|usds_retire|{chain}|{authority}|{amount}|{purpose_hex}|{fee}|nonce={n}`
+///
+/// The USDS purpose is free text and may contain `|`, so it is signed as the hex of its UTF-8 bytes: no two
+/// different requests can produce the same text. `chain` is the chain's issuer tag and `n` its issue number, so one
+/// signature is good for one issue on one chain (`sigil_usds::IssuerTicket`).
+///
 /// Private payments (`ShieldedSend`, `Unshield`) are not here on purpose: their STARK proof
 /// is their authorisation and they name no wallet.
 pub fn wallet_message(tx: &SigilTx, nonce: u64) -> Option<String> {
@@ -83,6 +90,19 @@ pub fn wallet_message(tx: &SigilTx, nonce: u64) -> Option<String> {
                 hex_lower(pk_enc),
             ))
         }
+        SigilTx::UsdsIssue { authority, to, amount, purpose, chain, fee } => Some(format!(
+            "{PREFIX}|usds_issue|{}|{}|{}|{amount}|{}|{fee}|nonce={nonce}",
+            hex_lower(chain),
+            hex_lower(authority),
+            hex_lower(to),
+            hex_lower(purpose.as_bytes()),
+        )),
+        SigilTx::UsdsRetire { authority, amount, purpose, chain, fee } => Some(format!(
+            "{PREFIX}|usds_retire|{}|{}|{amount}|{}|{fee}|nonce={nonce}",
+            hex_lower(chain),
+            hex_lower(authority),
+            hex_lower(purpose.as_bytes()),
+        )),
         _ => None,
     }
 }
@@ -92,6 +112,7 @@ pub fn wallet_signer(tx: &SigilTx) -> Option<[u8; 32]> {
     match tx {
         SigilTx::Shield { from, .. } => Some(*from),
         SigilTx::RegisterShieldedAddress { wallet, .. } => Some(*wallet),
+        SigilTx::UsdsIssue { authority, .. } | SigilTx::UsdsRetire { authority, .. } => Some(*authority),
         _ => None,
     }
 }
@@ -141,10 +162,23 @@ pub(crate) fn verify_wallet_message(stx: &SignedTx) -> Result<(), TxApplyError> 
 
 #[cfg(test)]
 mod tests {
-    use super::hex_lower;
+    use super::{hex_lower, wallet_message};
+    use crate::SigilTx;
 
     #[test]
     fn hex_is_lowercase_without_prefix() {
         assert_eq!(hex_lower(&[0x00, 0x0f, 0xa0, 0xff]), "000fa0ff");
+    }
+
+    /// usdsIssuer-20261206: the exact text the master signs. Pinned, because the signer tool, the API door and every
+    /// follower must build the same bytes; a purpose with `|` in it cannot shift the fields.
+    #[test]
+    fn the_usds_issue_and_retire_texts_are_pinned() {
+        let issue = SigilTx::UsdsIssue { authority: [0xAA; 32], to: [0xBB; 32], amount: 500, purpose: "a|b".into(), chain: [0x01; 32], fee: 0 };
+        assert_eq!(wallet_message(&issue, 7).unwrap(), format!(
+            "sigil-rpc/v1|usds_issue|{}|{}|{}|500|617c62|0|nonce=7", "01".repeat(32), "aa".repeat(32), "bb".repeat(32)));
+        let retire = SigilTx::UsdsRetire { authority: [0xAA; 32], amount: 9, purpose: "x".into(), chain: [0x01; 32], fee: 3 };
+        assert_eq!(wallet_message(&retire, 8).unwrap(), format!(
+            "sigil-rpc/v1|usds_retire|{}|{}|9|78|3|nonce=8", "01".repeat(32), "aa".repeat(32)));
     }
 }

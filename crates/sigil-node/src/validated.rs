@@ -69,6 +69,13 @@ pub fn verify_validated_block(parent: &SigilState, post: &SigilState, block: &Bl
 
     // 2. Every carried tx must carry a valid signature (the live apply path never re-checked this).
     for (i, tx) in block.txs.iter().enumerate() {
+        // E2-min B1 (2026-12-07): a private payment or a withdrawal names no wallet and carries no
+        // signature. Its proof is its authorisation (`SignedTx::precheck` says the same). It is not
+        // waved through: step 3 re-runs it through the real chokepoint on THIS node, which verifies
+        // the proof and fails the block if the proof does not hold.
+        if matches!(tx.tx, sigil_tx::SigilTx::ShieldedSend { .. } | sigil_tx::SigilTx::Unshield { .. }) {
+            continue;
+        }
         tx.verify_signature()
             .map_err(|e| anyhow!("validated block h={height}: tx #{i} ({}) bad signature: {e}", hex::encode(tx.tx.hash())))?;
     }
@@ -279,6 +286,40 @@ mod tests {
         let post = post_of(&parent, &block);
         let err = verify_validated_block(&parent, &post, &block, 1).unwrap_err().to_string();
         assert!(err.contains("bad signature"), "expected a bad-signature rejection, got: {err}");
+    }
+
+    /// E2-min B1 (2026-12-07): a private payment skips the signature step because its proof is its
+    /// authorisation. Skipping is not accepting: a carried payment whose proof is junk is still refused,
+    /// by the re-execution in step 3, and not for a missing signature.
+    #[test]
+    fn a_carried_private_payment_is_judged_by_its_proof_not_waved_through() {
+        let junk = SigilTx::ShieldedSend {
+            anchor: [1u8; 32],
+            nullifier: [2u8; 32],
+            extra_nullifiers: Vec::new(),
+            cm_outs: vec![[3u8; 32], [4u8; 32]],
+            fee: sigil_state::shielded::SHIELDED_FEE,
+            proof: vec![0u8; 64],
+            note_ciphertexts: Vec::new(),
+        };
+        let payer = junk.fee_payer();
+        let carried = SignedTx {
+            tx: junk,
+            from_pubkey: payer,
+            nonce: 0,
+            sig_scheme: sigil_header::SigScheme::Ed25519Hot,
+            sig: sigil_header::SignatureBytes(vec![0u8; 64]),
+            pubkey: sigil_header::PubKeyBytes(Vec::new()),
+        };
+        let parent = SigilState::new();
+        let block = block_with(
+            vec![StateMutation::SetBalance { wallet: MINER, token: NATIVE, amount: ONE_SIGIL }],
+            vec![carried],
+        );
+        let post = post_of(&parent, &block);
+        let err = verify_validated_block(&parent, &post, &block, 1).unwrap_err().to_string();
+        assert!(err.contains("re-exec"), "refused when it is re-run on this node, got: {err}");
+        assert!(!err.contains("bad signature"), "and not for a signature it never needed, got: {err}");
     }
 
     /// 2026-11-12, found by a probe during the open-block-making review. A block-maker fabricates a DEPOSIT of the victim's whole public balance into a private note

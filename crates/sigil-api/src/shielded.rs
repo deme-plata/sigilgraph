@@ -138,6 +138,12 @@ struct Pending {
     /// being built on — i.e. it is in a block, that block just has not crossed finality
     /// yet. Set by `snapshot_for_mint_excluding`; read by `status`.
     in_flight: bool,
+    /// E2-min B1b (2026-12-07): on a chain whose blocks carry wallet signatures, the form that
+    /// goes into the block: the same `tx` with the wallet's own signature and request number
+    /// beside it (`SignedTx::wallet_signed`), already checked the way every other node will
+    /// check it. `None` on a chain that does not re-check blocks (g2 and g3 today) and for
+    /// the kinds a proof authorises: there the placeholder (`to_signed`) goes in, as before.
+    carry: Option<SignedTx>,
 }
 
 /// How many candidates must refuse a tx for a permanent reason before it is evicted.
@@ -196,6 +202,11 @@ pub enum ShieldedSubmitError {
     /// This wallet's nonce has already been used or superseded — replay protection,
     /// same mechanism `SendBridge` already uses.
     ReplayedNonce,
+    /// E2-min B1b: on a chain whose blocks carry the wallet's signature, the request verified
+    /// as the wallet SPELLED it but not as every other node rebuilds it from the block
+    /// (lowercase hex, no `0x`). Nobody else could ever re-check it, so it is refused here
+    /// instead of being put into a block the rest of the network would throw away.
+    NotFollowerCheckable,
     /// `note_ciphertexts` was neither empty (no delivery attached) nor one entry per
     /// output — a length that fits neither shape means the positional alignment with
     /// `cm_outs` cannot be trusted.
@@ -531,6 +542,9 @@ impl ShieldedSubmitError {
                 "signature does not verify against the named wallet's own key".into()
             }
             Self::ReplayedNonce => "nonce already used — sign with a higher nonce".into(),
+            Self::NotFollowerCheckable => "this chain keeps your signature in the block so every node can \
+                check it: write addresses and keys in lowercase hex without 0x, then sign again \
+                (nothing was queued)".into(),
             Self::WrongCiphertextCount { expected, got } => format!(
                 "note_ciphertexts must be empty or have exactly {expected} entries (one per \
                  output), got {got}"
@@ -595,6 +609,54 @@ fn verify_wallet_sig(
     let vk = VerifyingKey::from_bytes(wallet).map_err(|_| ShieldedSubmitError::SignatureInvalid)?;
     let sig = Signature::from_bytes(&sig_arr);
     vk.verify(msg.as_bytes(), &sig).map_err(|_| ShieldedSubmitError::SignatureInvalid)
+}
+
+/// The text a wallet signs for a deposit, built from the strings it SENT. In one place, so
+/// the door and the test that pins it to `sigil_tx::wallet_auth::wallet_message` (the text
+/// every other node rebuilds from the block) cannot drift apart.
+pub(crate) fn shield_text(from: &str, amount: u128, cm: &str, fee: u128, req_nonce: u64) -> String {
+    format!("sigil-rpc/v1|shield|{from}|{amount}|{cm}|{fee}|nonce={req_nonce}")
+}
+
+/// The text a wallet signs to publish its private-payment keys (see [`shield_text`]). The
+/// optional post-quantum key is inside the same signed text, so the two halves of a
+/// registration cannot be mixed and matched.
+pub(crate) fn register_text(wallet: &str, pk_shield: &str, pk_encrypt: &str, fee: u128, req_nonce: u64, pk_sqi: Option<&str>) -> String {
+    let sqi_part = pk_sqi.map(|k| format!("|sqi={k}")).unwrap_or_default();
+    format!("sigil-rpc/v1|shield-register|{wallet}|{pk_shield}|{pk_encrypt}|{fee}|nonce={req_nonce}{sqi_part}")
+}
+
+/// E2-min B1b (2026-12-07). Does this chain put each wallet's OWN signature into its blocks?
+///
+/// True exactly where every node re-checks a block's requests itself (validated blocks: the
+/// rehearsal chain `sigil-r3` from its first block, and any chain that schedules a height).
+/// False on g2 and g3 today, whose blocks carry no requests at all; there the door behaves
+/// as it always has. Asked on every call, so a simulation that lowers the gate on its own
+/// thread sees the rule.
+pub fn chain_carries_wallet_sigs() -> bool {
+    sigil_header::validated_blocks_activation_height() != u64::MAX
+}
+
+/// On a chain that carries wallet signatures: `tx` in the form that goes into the block,
+/// with the wallet's signature and request number beside it, checked HERE the way every
+/// other node will check it (`SignedTx::verify_signature` rebuilds the signed text from the
+/// transaction, in lowercase hex without `0x`). `Ok(None)` on every other chain.
+///
+/// Call it only after [`verify_wallet_sig`] accepted the request as the wallet spelled it.
+/// Then a failure here can only mean the spelling differs from the one a follower rebuilds,
+/// and the request is refused before it is queued, before its number is used up, and long
+/// before it could sit in a block the rest of the network throws away.
+fn follower_checkable(tx: &SigilTx, req_nonce: u64, sig_hex: &str) -> Result<Option<SignedTx>, ShieldedSubmitError> {
+    if !chain_carries_wallet_sigs() {
+        return Ok(None);
+    }
+    let sig: [u8; 64] = hex::decode(sig_hex.strip_prefix("0x").unwrap_or(sig_hex))
+        .ok()
+        .and_then(|b| b.try_into().ok())
+        .ok_or(ShieldedSubmitError::SignatureInvalid)?;
+    let stx = SignedTx::wallet_signed(tx.clone(), req_nonce, sig).ok_or(ShieldedSubmitError::NotFollowerCheckable)?;
+    stx.verify_signature().map_err(|_| ShieldedSubmitError::NotFollowerCheckable)?;
+    Ok(Some(stx))
 }
 
 /// How to move `amount` into (or out of) the pool: the exact denominations to use.
@@ -852,10 +914,7 @@ impl ShieldedBridge {
         // The SQIsign key is bound into the Ed25519-signed message too, so the two halves
         // cannot be mixed and matched: an attacker cannot take a valid Ed25519 registration
         // and swap in a different (validly self-signed) SQIsign key.
-        let sqi_part = pk_sqi.map(|k| format!("|sqi={k}")).unwrap_or_default();
-        let msg = format!(
-            "sigil-rpc/v1|shield-register|{wallet}|{pk_shield}|{pk_encrypt}|{fee}|nonce={req_nonce}{sqi_part}"
-        );
+        let msg = register_text(wallet, pk_shield, pk_encrypt, fee, req_nonce, pk_sqi);
         verify_wallet_sig(&w, &msg, sig)?;
         let sqi_key: Option<Vec<u8>> = match (pk_sqi, sqi_pop) {
             (None, _) => None,
@@ -864,13 +923,14 @@ impl ShieldedBridge {
             (Some(_), None) => return Err(ShieldedSubmitError::SignatureInvalid),
             (Some(k), Some(pop)) => Some(Self::verify_sqi_possession(wallet, k, pop)?),
         };
+        let tx = SigilTx::RegisterShieldedAddress {
+            wallet: w, pk_shield: pk, pk_encrypt: Some(pk_enc), fee, pk_sqi: sqi_key,
+        };
+        // E2-min B1b: where blocks carry wallet signatures, only a request every node can
+        // re-check is queued. Decided before the number is used up.
+        let carry = follower_checkable(&tx, req_nonce, sig)?;
         self.check_nonce(&w, req_nonce)?;
-        let id = self.enqueue(
-            SigilTx::RegisterShieldedAddress {
-                wallet: w, pk_shield: pk, pk_encrypt: Some(pk_enc), fee, pk_sqi: sqi_key,
-            },
-            None,
-        );
+        let id = self.enqueue_carrying(tx, None, carry);
         self.fire_relay_hook(id, ShieldedOp::Register(RegisterRequest {
             wallet: wallet.to_string(), pk_shield: pk_shield.to_string(),
             pk_encrypt: pk_encrypt.to_string(), fee, sig: sig.to_string(), req_nonce,
@@ -988,11 +1048,14 @@ impl ShieldedBridge {
         }
         // Cheap shape validation above, signature/replay checks last — same door-guard
         // ordering the rest of this module already uses (see module docs).
-        let msg = format!("sigil-rpc/v1|shield|{from}|{amount}|{cm}|{fee}|nonce={req_nonce}");
+        let msg = shield_text(from, amount, cm, fee, req_nonce);
         verify_wallet_sig(&from_b, &msg, sig)?;
-        self.check_nonce(&from_b, req_nonce)?;
         let tx = SigilTx::Shield { from: from_b, amount, cm: cm_b, fee, note_ciphertext: note_ciphertext.map(|s| s.to_string()) };
-        let id = self.enqueue(tx, None);
+        // E2-min B1b: where blocks carry wallet signatures, only a request every node can
+        // re-check is queued. Decided before the number is used up.
+        let carry = follower_checkable(&tx, req_nonce, sig)?;
+        self.check_nonce(&from_b, req_nonce)?;
+        let id = self.enqueue_carrying(tx, None, carry);
         self.fire_relay_hook(id, ShieldedOp::Shield(ShieldRequest {
             from: from.to_string(), amount, cm: cm.to_string(), fee, sig: sig.to_string(), req_nonce,
             note_ciphertext: note_ciphertext.map(|s| s.to_string()),
@@ -1234,13 +1297,19 @@ impl ShieldedBridge {
     }
 
     fn enqueue(&self, tx: SigilTx, nf: Option<[u8; 32]>) -> [u8; 32] {
+        self.enqueue_carrying(tx, nf, None)
+    }
+
+    /// [`Self::enqueue`] for a request that goes into the block with its wallet's own
+    /// signature (`carry`, from [`follower_checkable`]; `None` = the placeholder, as before).
+    fn enqueue_carrying(&self, tx: SigilTx, nf: Option<[u8; 32]>, carry: Option<SignedTx>) -> [u8; 32] {
         let hash = tx.hash();
         if let Some(nf) = nf {
             self.queued_nullifiers.lock().unwrap().insert(nf, hash);
         }
         self.pending.lock().unwrap().insert(
             hash,
-            Pending { tx, attempts: 0, first_seen: Instant::now(), permanent_fails: 0, in_flight: false },
+            Pending { tx, attempts: 0, first_seen: Instant::now(), permanent_fails: 0, in_flight: false, carry },
         );
         self.emit(&hash, "accepted", None);
         hash
@@ -1315,7 +1384,9 @@ impl ShieldedBridge {
             }
             p.in_flight = false;
             p.attempts += 1;
-            out.push(to_signed(p.tx.clone()));
+            // E2-min B1b: a deposit or registration goes in with its wallet's own signature
+            // where the chain carries them; everything else as the placeholder, as before.
+            out.push(p.carry.clone().unwrap_or_else(|| to_signed(p.tx.clone())));
             true
         });
         drop(guard);
@@ -2072,6 +2143,207 @@ mod tests {
             "sigil-rpc/v1|shield-register|{wallet}|{pk_shield}|{pk_encrypt}|{fee}|nonce={nonce}"
         );
         hex::encode(sk.sign(msg.as_bytes()).to_bytes())
+    }
+
+    // ── E2-min B1b (2026-12-07): the wallet's own signature rides in the block ────────────────────
+
+    /// Switches the validated-blocks rule on for this test's thread, and off again when dropped,
+    /// so a failing test cannot leave the rule on for whatever runs on the thread next.
+    struct CheckedChain;
+    impl CheckedChain {
+        fn on() -> Self {
+            sigil_header::override_validated_blocks_activation_for_simulation(1);
+            assert!(chain_carries_wallet_sigs());
+            Self
+        }
+    }
+    impl Drop for CheckedChain {
+        fn drop(&mut self) {
+            sigil_header::override_validated_blocks_activation_for_simulation(u64::MAX);
+        }
+    }
+
+    /// The door builds the signed text from the strings the wallet SENT; every other node
+    /// rebuilds it from the bytes in the block (`sigil_tx::wallet_auth::wallet_message`). For a
+    /// request spelled the way every wallet spells it, the two must be the same bytes, or a
+    /// request this door accepts could never be re-checked by anyone else.
+    #[test]
+    fn the_door_checks_the_same_text_every_other_node_rebuilds() {
+        use sigil_tx::wallet_auth::wallet_message;
+        let (from, cm) = ([0xA1u8; 32], [0xC3u8; 32]);
+        let deposit = SigilTx::Shield { from, amount: 10_000, cm, fee: 1, note_ciphertext: Some("sealed".into()) };
+        assert_eq!(
+            shield_text(&hex::encode(from), 10_000, &hex::encode(cm), 1, 7),
+            wallet_message(&deposit, 7).expect("a deposit has a wallet-signed form"),
+        );
+        let (w, pks, pke) = ([0x11u8; 32], [0x22u8; 32], [0x33u8; 32]);
+        let reg = |pk_sqi: Option<Vec<u8>>| SigilTx::RegisterShieldedAddress {
+            wallet: w, pk_shield: pks, pk_encrypt: Some(pke), fee: 0, pk_sqi,
+        };
+        assert_eq!(
+            register_text(&hex::encode(w), &hex::encode(pks), &hex::encode(pke), 0, 9, None),
+            wallet_message(&reg(None), 9).expect("a registration has a wallet-signed form"),
+        );
+        let sqi = vec![0x5Au8; sigil_state::shielded::SQI_PUBLIC_KEY_LEN];
+        assert_eq!(
+            register_text(&hex::encode(w), &hex::encode(pks), &hex::encode(pke), 0, 9, Some(&hex::encode(&sqi))),
+            wallet_message(&reg(Some(sqi)), 9).expect("with a post-quantum key too"),
+        );
+    }
+
+    /// THE POINT of the brick: on a chain where every node re-checks blocks, what the
+    /// block-maker is handed for a deposit is the wallet's own signature and request number,
+    /// and any node can verify it. Rewriting the number or the amount afterwards breaks it.
+    #[test]
+    fn on_a_checked_chain_a_deposit_goes_into_the_block_with_the_wallets_own_signature() {
+        let _chain = CheckedChain::on();
+        let b = ShieldedBridge::new();
+        let (sk, from) = signer();
+        let cm = "bb".repeat(32);
+        let sig = sign_shield(&sk, &from, 10_000, &cm, 1, 5);
+        let h = b.submit_shield_with_delivery(&from, 10_000, &cm, 1, &sig, 5, g3_envelope().as_deref()).expect("queued");
+        let snap = b.snapshot_for_mint();
+        assert_eq!(snap.len(), 1);
+        let stx = &snap[0];
+        assert_eq!(stx.tx.hash(), h, "the same request, same id");
+        assert_eq!(stx.sig_scheme, sigil_header::SigScheme::WalletMessageEd25519);
+        assert_eq!(stx.nonce, 5, "the wallet's own request number");
+        assert_eq!(hex::encode(&stx.sig.0), sig, "the wallet's own signature, untouched");
+        stx.verify_signature().expect("any node can check it without trusting the block-maker");
+
+        let mut renumbered = stx.clone();
+        renumbered.nonce = 6;
+        assert!(renumbered.verify_signature().is_err(), "the number is inside the signed text");
+        let mut richer = stx.clone();
+        if let SigilTx::Shield { amount, .. } = &mut richer.tx {
+            *amount = 100_000;
+        }
+        assert!(richer.verify_signature().is_err(), "so is the amount");
+        assert!(
+            to_signed(stx.tx.clone()).verify_signature().is_err(),
+            "and the old placeholder is exactly what a checking node refuses"
+        );
+        // it stays in the queue, in the same form, until it settles
+        assert_eq!(b.snapshot_for_mint(), snap);
+    }
+
+    /// The same for publishing private-payment keys. Here the signature is what stops a
+    /// block-maker from pointing a miner's future rewards at keys of its own.
+    #[test]
+    fn on_a_checked_chain_a_registration_goes_into_the_block_with_the_wallets_own_signature() {
+        let _chain = CheckedChain::on();
+        let b = ShieldedBridge::new();
+        let (sk, wallet) = signer();
+        let (pk_shield, pk_encrypt) = ("cc".repeat(32), "dd".repeat(32));
+        let sig = sign_register(&sk, &wallet, &pk_shield, &pk_encrypt, 0, 3);
+        b.submit_register(&wallet, &pk_shield, &pk_encrypt, 0, &sig, 3, None, None).expect("queued");
+        let snap = b.snapshot_for_mint();
+        assert_eq!(snap.len(), 1);
+        assert_eq!(snap[0].sig_scheme, sigil_header::SigScheme::WalletMessageEd25519);
+        assert_eq!(snap[0].nonce, 3);
+        snap[0].verify_signature().expect("any node can check it");
+        let mut hijacked = snap[0].clone();
+        if let SigilTx::RegisterShieldedAddress { pk_shield, .. } = &mut hijacked.tx {
+            *pk_shield = [0x99; 32];
+        }
+        assert!(hijacked.verify_signature().is_err(), "a block-maker cannot swap in its own key");
+    }
+
+    /// A request that verifies as the wallet spelled it (capital letters, or `0x` in front) but
+    /// not as every other node would rebuild it. Where blocks carry signatures it is refused at
+    /// the door, nothing is queued, and its number is not used up. Where they do not (g2 and
+    /// g3 today) it is accepted exactly as before.
+    #[test]
+    fn a_request_no_other_node_could_recheck_is_refused_only_where_blocks_carry_signatures() {
+        let (sk, from) = signer();
+        let cm = "bb".repeat(32);
+        let env = g3_envelope();
+        let shouted = from.to_uppercase();
+        let sig_shouted = sign_shield(&sk, &shouted, 10_000, &cm, 1, 5);
+        let prefixed = format!("0x{from}");
+        let sig_prefixed = sign_shield(&sk, &prefixed, 10_000, &cm, 1, 5);
+
+        if !chain_carries_wallet_sigs() {
+            let b = ShieldedBridge::new();
+            b.submit_shield_with_delivery(&shouted, 10_000, &cm, 1, &sig_shouted, 5, env.as_deref())
+                .expect("unchanged on a chain whose blocks carry no signatures");
+            assert_eq!(b.pending_len(), 1);
+        }
+
+        let _chain = CheckedChain::on();
+        let b = ShieldedBridge::new();
+        assert_eq!(
+            b.submit_shield_with_delivery(&shouted, 10_000, &cm, 1, &sig_shouted, 5, env.as_deref()).unwrap_err(),
+            ShieldedSubmitError::NotFollowerCheckable
+        );
+        assert_eq!(
+            b.submit_shield_with_delivery(&prefixed, 10_000, &cm, 1, &sig_prefixed, 5, env.as_deref()).unwrap_err(),
+            ShieldedSubmitError::NotFollowerCheckable
+        );
+        assert_eq!(b.pending_len(), 0, "nothing was queued");
+        // The refusals did not use up number 5: the same number, spelled the usual way, is accepted.
+        let sig = sign_shield(&sk, &from, 10_000, &cm, 1, 5);
+        b.submit_shield_with_delivery(&from, 10_000, &cm, 1, &sig, 5, env.as_deref()).expect("queued");
+        // The same rule at the registration door.
+        let (pk_shield, pk_encrypt) = ("cc".repeat(32), "DD".repeat(32));
+        let reg_sig = sign_register(&sk, &from, &pk_shield, &pk_encrypt, 0, 6);
+        assert_eq!(
+            b.submit_register(&from, &pk_shield, &pk_encrypt, 0, &reg_sig, 6, None, None).unwrap_err(),
+            ShieldedSubmitError::NotFollowerCheckable
+        );
+        assert!(ShieldedSubmitError::NotFollowerCheckable.message().contains("lowercase"), "the refusal says what to do");
+    }
+
+    /// The chains that run today must not notice this brick: their rule is off, and what the
+    /// block-maker is handed is the placeholder it has always been handed, byte for byte.
+    #[test]
+    fn where_blocks_carry_no_requests_the_door_hands_over_the_old_placeholder() {
+        if matches!(sigil_header::NETWORK_ID_STR, "sigil-g2" | "sigil-g3" | "sigil-r1" | "sigil-m1") {
+            assert!(!chain_carries_wallet_sigs(), "{} must not carry wallet signatures", sigil_header::NETWORK_ID_STR);
+        }
+        if chain_carries_wallet_sigs() {
+            eprintln!("built for {}: its blocks carry signatures from the first one, nothing to pin here", sigil_header::NETWORK_ID_STR);
+            return;
+        }
+        let b = ShieldedBridge::new();
+        let (sk, from) = signer();
+        let cm = "bb".repeat(32);
+        let sig = sign_shield(&sk, &from, 10_000, &cm, 1, 5);
+        b.submit_shield_with_delivery(&from, 10_000, &cm, 1, &sig, 5, g3_envelope().as_deref()).expect("queued");
+        let (pk_shield, pk_encrypt) = ("cc".repeat(32), "dd".repeat(32));
+        let reg_sig = sign_register(&sk, &from, &pk_shield, &pk_encrypt, 0, 6);
+        b.submit_register(&from, &pk_shield, &pk_encrypt, 0, &reg_sig, 6, None, None).expect("queued");
+        let snap = b.snapshot_for_mint();
+        assert_eq!(snap.len(), 2);
+        for stx in &snap {
+            assert_eq!(stx, &to_signed(stx.tx.clone()), "the placeholder, byte for byte");
+            assert_eq!(stx.sig_scheme, sigil_header::SigScheme::Ed25519Hot);
+            assert_eq!(stx.nonce, 0);
+        }
+    }
+
+    /// A request travels to the other nodes as the wallet sent it (the relay). The node that
+    /// receives it runs the same door, so whichever node makes the block holds the same
+    /// signature.
+    #[test]
+    fn a_relayed_deposit_carries_the_same_signature_on_the_next_node() {
+        let _chain = CheckedChain::on();
+        let first = ShieldedBridge::new();
+        let seen: Arc<Mutex<Vec<ShieldedOp>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        first.set_relay_hook(move |_, op| sink.lock().unwrap().push(op));
+        let (sk, from) = signer();
+        let cm = "bb".repeat(32);
+        let sig = sign_shield(&sk, &from, 10_000, &cm, 1, 5);
+        first.submit_shield_with_delivery(&from, 10_000, &cm, 1, &sig, 5, g3_envelope().as_deref()).expect("queued");
+
+        let relayed = seen.lock().unwrap().pop().expect("the request was handed to the relay");
+        let ShieldedOp::Shield(r) = relayed else { panic!("a deposit was relayed") };
+        let second = ShieldedBridge::new();
+        second
+            .submit_shield_with_delivery(&r.from, r.amount, &r.cm, r.fee, &r.sig, r.req_nonce, r.note_ciphertext.as_deref())
+            .expect("the next node accepts the relayed request");
+        assert_eq!(second.snapshot_for_mint(), first.snapshot_for_mint(), "both nodes would put the same thing in a block");
     }
 
     #[test]

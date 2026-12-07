@@ -1125,6 +1125,19 @@ fn embedded_surface(safe: &str) -> Option<(Vec<u8>, &'static str)> {
     if names(safe, "sigil-explorer.html") {
         return Some((include_str!("../../../gui/sigil-explorer.html").as_bytes().to_vec(), HTML));
     }
+    // 2026-12-07: the explorer people actually use. `sigil-explorer.html` above is now only a forward to it: the
+    // old page read routes that died with g2, so the wallet's search box and its Explorer view led nowhere. This
+    // one searches by height, block hash or wallet address and shows a wallet card. Its /v1 reads go through this
+    // program like the wallet's, so `own_node_may_answer` decides which of them your own node answers.
+    if names(safe, "sigil-testnet.html") {
+        return Some((include_str!("../../../gui/sigil-testnet.html").as_bytes().to_vec(), HTML));
+    }
+    if names(safe, "assets/hero.css") {
+        return Some((include_str!("../../../gui/assets/hero.css").as_bytes().to_vec(), "text/css; charset=utf-8"));
+    }
+    if names(safe, "assets/hero.js") {
+        return Some((include_str!("../../../gui/assets/hero.js").as_bytes().to_vec(), JS));
+    }
     if names(safe, "vite-engine.html") {
         return Some((include_str!("../../../gui/vite-engine-embedded.html").as_bytes().to_vec(), HTML));
     }
@@ -2945,6 +2958,9 @@ mod tests {
             "sigil-wallet-tron.html",
             "enter-sigil.html",
             "sigil-explorer.html",
+            "sigil-testnet.html",
+            "assets/hero.css",
+            "assets/hero.js",
             "vite-engine.html",
             "sigil-tron-p2p.js",
             "wasm/sigil_shield.js",
@@ -3050,6 +3066,42 @@ mod payout_row_tests {
         // loaded by the scanner itself, from beside it
         assert!(include_str!("../../../gui/sigil-qrscan.js").contains("new URL('jsQR-1.4.0.js', SELF)"));
         assert!(super::embedded_surface("send-v1/jsQR-1.4.0.js").is_some());
+    }
+
+    /// 2026-12-07: the explorer page (the wallet's search box and its Explorer view lead to it) and everything it loads
+    /// from its own address ride in the binary; the old explorer name forwards a search or the wallet's own address
+    /// to it; and neither page calls the `/api/v1/…` routes that died with g2. Those answered with a web page
+    /// (HTTP 200), so nothing looked broken until someone searched.
+    #[test]
+    fn the_explorer_page_and_what_it_loads_are_in_the_binary() {
+        let page = include_str!("../../../gui/sigil-testnet.html");
+        let mut seen = Vec::new();
+        for (tag, attr) in [("<script", "src=\""), ("<link", "href=\"")] {
+            for t in page.split(tag).skip(1) {
+                let head = &t[..t.find('>').unwrap_or(t.len())];
+                let Some(u) = head.split(attr).nth(1).and_then(|r| r.split('"').next()) else { continue };
+                let file = u.split(['?', '#']).next().unwrap_or("");
+                if u.contains("://") || u.starts_with("data:") || u.starts_with("//") { continue; }
+                if ![".js", ".mjs", ".css", ".json"].iter().any(|e| file.ends_with(e)) { continue; }
+                let safe = file.trim_start_matches("./").trim_start_matches('/').to_string();
+                assert!(super::embedded_surface(&safe).is_some(), "{u}: the explorer page loads it, the binary does not serve it");
+                seen.push(safe);
+            }
+        }
+        assert!(seen.iter().any(|f| f == "assets/hero.css") && seen.iter().any(|f| f == "assets/hero.js"), "{seen:?}");
+        let (served, ct) = super::embedded_surface("sigil-testnet.html").expect("explorer page");
+        assert!(ct.starts_with("text/html") && served == page.as_bytes());
+        // the block feed it reads is relayed from the network, never built in
+        assert!(page.contains("'/sigil-recent-blocks.json'") && super::is_feed_path("sigil-recent-blocks.json"));
+        let forward = include_str!("../../../gui/sigil-explorer.html");
+        assert!(forward.contains("'/sigil-testnet.html'") && forward.contains("'#q='") && forward.contains("'#wallet='"));
+        assert!(!page.contains("'/api/") && !forward.contains("'/api/"), "an /api/v1 call is back in the explorer");
+        // the wallet card's two state reads are ones your own node may answer
+        assert!(super::own_node_may_answer("GET", "/v1/balance?wallet=00"));
+        assert!(super::own_node_may_answer("GET", "/v1/shielded/address?wallet=00"));
+        // and the wallet page still sends its search box and its Explorer view through the forward
+        let wallet = include_str!("../../../gui/sigil-wallet-tron-embedded.html");
+        assert!(wallet.contains("const EX_URL='/sigil-explorer.html'") && wallet.contains("'/sigil-explorer.html?q='"));
     }
 
     /// The [W] page's "Mining wallet" row must name the address rewards really go to. The page is edited often;

@@ -1,0 +1,596 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#09110e" />
+  <meta name="color-scheme" content="dark" />
+  <title>Explore the SIGIL test chain — live</title>
+  <meta name="description" content="The SIGIL test chain sigil-g3, read live: the newest blocks, the five state roots every node must agree on, miners, supply and the public API routes. Nothing simulated." />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🔮</text></svg>" />
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/assets/hero.css?v=20261204-1">
+  <script src="/assets/hero.js?v=20261204-1" defer></script>
+  <!-- 2026-12-04 (rocky): replaces /sigil-explorer.html as the place "Explore the testnet" leads. The old
+       explorer was written for g2 and reads /api/v1/block, /api/v1/search and /api/v1/recent, which no longer
+       exist (the site answers them with its own page), and /sigil-tip.json, which is from the dead g0 chain.
+       Every number here comes from a route measured live on 2026-12-04. -->
+  <style>
+    html, body { margin: 0; background: #080b0a; }
+    .sg-tn { min-height: 100vh; }
+    .sg-tn a { color: var(--h-accent); }
+    .sg-tn__wrap { max-width: 64rem; margin: 0 auto; padding: 0 1.25rem; }
+    .sg-tn__top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem;
+      padding: 1rem 0; border-bottom: 1px solid var(--h-line); }
+    .sg-tn__top a.home { color: var(--h-text); text-decoration: none; font-weight: 700; }
+    .sg-tn h1 { margin: 2rem 0 0; font-size: clamp(1.9rem, 5vw, 2.9rem); font-weight: 800; letter-spacing: -.02em; line-height: 1.1; }
+    .sg-tn h2 { margin: 0; font-size: clamp(1.35rem, 3.4vw, 1.75rem); font-weight: 700; letter-spacing: -.01em; }
+    .sg-tn p.lead { color: var(--h-dim); line-height: 1.65; max-width: 44rem; margin: .8rem 0 0; }
+    .sg-tn section { padding: 2.2rem 0 0; scroll-margin-top: 1rem; }
+    .sg-tn__note { color: var(--h-dimmer); font-size: .84rem; line-height: 1.55; margin: .6rem 0 0; }
+    .sg-tiles { display: grid; gap: .75rem; grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr)); margin-top: 1.4rem; }
+    .sg-tile { padding: .9rem 1rem; border: 1px solid var(--h-line); border-radius: 14px; background: var(--h-panel); }
+    .sg-tile span { display: block; font-size: .74rem; letter-spacing: .12em; text-transform: uppercase; color: var(--h-dimmer);
+      font-family: "JetBrains Mono", ui-monospace, monospace; }
+    .sg-tile b { display: block; margin-top: .35rem; font-size: 1.35rem; font-family: "JetBrains Mono", ui-monospace, monospace;
+      font-variant-numeric: tabular-nums; color: var(--h-text); }
+    .sg-tile small { display: block; margin-top: .3rem; color: var(--h-dim); font-size: .8rem; line-height: 1.45; }
+    .sg-tile.is-warn b { color: var(--h-gold); }
+    .sg-insp { margin-top: 1rem; }
+    .sg-insp .sg-pcard__v a { color: var(--h-accent); }
+    .sg-missing { margin-top: 1rem; padding: .9rem 1rem; border-radius: 12px; border: 1px solid rgba(244,184,96,.25);
+      background: rgba(244,184,96,.05); color: var(--h-dim); line-height: 1.6; }
+    .sg-tbl-wrap { margin-top: 1rem; overflow-x: auto; border: 1px solid var(--h-line); border-radius: 14px; background: var(--h-panel); }
+    table.sg-tbl { width: 100%; border-collapse: collapse; font-family: "JetBrains Mono", ui-monospace, monospace; font-size: .8rem; }
+    .sg-tbl th { text-align: left; font-weight: 500; color: var(--h-dimmer); font-size: .7rem; letter-spacing: .1em; text-transform: uppercase;
+      padding: .65rem .8rem; border-bottom: 1px solid var(--h-line); white-space: nowrap; }
+    .sg-tbl td { padding: .5rem .8rem; border-bottom: 1px solid rgba(125,227,195,.06); white-space: nowrap; color: var(--h-dim); }
+    .sg-tbl td.n { text-align: right; color: var(--h-text); font-variant-numeric: tabular-nums; }
+    .sg-tbl tr { cursor: pointer; }
+    .sg-tbl tbody tr:hover td { background: rgba(125,227,195,.06); }
+    .sg-tbl tr.is-sel td { background: rgba(244,184,96,.09); }
+    .sg-routes { margin-top: 1rem; display: grid; gap: .6rem; }
+    .sg-route { display: grid; grid-template-columns: minmax(12rem, 19rem) 1fr auto; gap: .4rem 1rem; align-items: center;
+      padding: .75rem 1rem; border: 1px solid var(--h-line); border-radius: 12px; background: var(--h-panel); }
+    .sg-route code { font-family: "JetBrains Mono", ui-monospace, monospace; font-size: .8rem; color: var(--h-accent); word-break: break-all; }
+    .sg-route span { color: var(--h-dim); font-size: .9rem; line-height: 1.5; }
+    .sg-route a { font-size: .82rem; font-weight: 600; text-decoration: none; }
+    .sg-limits { margin: 1rem 0 0; padding-left: 1.2rem; color: var(--h-dim); line-height: 1.7; }
+    .sg-tn footer { margin: 3rem 0 0; padding: 1.5rem 0 2.5rem; border-top: 1px solid var(--h-line); color: var(--h-dimmer); font-size: .84rem; }
+    .sg-tn .sg-proof { padding-left: 0; padding-right: 0; background: none; }
+    /* 2026-12-07 (rocky, lane sigil-lookup-1207): search bar + wallet look-up */
+    .sg-search__form { display: flex; gap: .6rem; margin-top: 1rem; flex-wrap: wrap; }
+    .sg-search__in { flex: 1 1 18rem; min-width: 0; padding: .75rem .9rem; border-radius: 12px; border: 1px solid var(--h-line);
+      background: var(--h-panel); color: var(--h-text); font-family: "JetBrains Mono", ui-monospace, monospace; font-size: .86rem; }
+    .sg-search__in:focus { outline: none; border-color: var(--h-accent); box-shadow: 0 0 0 3px rgba(125,227,195,.12); }
+    .sg-search__go { padding: .7rem 1.2rem; }
+    .sg-search__msg.is-warn { color: var(--h-gold); }
+    /* hero.css gives every card value word-break: break-all (right for hashes); here only a token too long for a line breaks */
+    .sg-wal .sg-pcard__v { word-break: normal; overflow-wrap: anywhere; }
+    .sg-wal .sg-pcard__v.is-prose { font-family: "Sora", system-ui, sans-serif; font-size: .86rem; }
+    .sg-wal .sg-pcard__v.is-ok { color: var(--h-accent); }
+    .sg-wal .sg-pcard__v.is-warn { color: var(--h-gold); }
+    .sg-wal .sg-pcard__v.is-dim { color: var(--h-dim); }
+    body.is-embed .sg-tn__top, body.is-embed footer { display: none; }   /* inside the wallet: no page header or footer */
+    body.is-embed h1 { margin-top: 1rem; }
+    @media (max-width: 640px) { .sg-route { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body class="sg-tn">
+<div class="sg-tn__wrap">
+
+  <header class="sg-tn__top">
+    <a class="home" href="/">← SIGIL Graph</a>
+    <span class="sg-tn__eyebrow"><i class="sg-tn__dot" aria-hidden="true"></i>Test chain sigil-g3 · live</span>
+  </header>
+
+  <h1>Explore the test chain</h1>
+  <p class="lead">Everything on this page is read live from <span data-where-local="sigil-top on this computer: your own node answers what it can once it is in step with the network, and the network’s node answers the rest">the SIGIL node behind sigilgraph.org</span>. Nothing is simulated. Where the
+    page cannot show something yet, it says so instead of guessing.</p>
+
+  <div class="sg-tiles" aria-live="polite">
+    <div class="sg-tile"><span>Newest block</span><b data-t="height">…</b><small data-t="rate">measuring the block rate…</small></div>
+    <div class="sg-tile"><span>Final up to</span><b data-t="final">…</b><small data-t="finality">who signs finality…</small></div>
+    <div class="sg-tile"><span>Miners online</span><b data-t="miners">…</b><small data-t="hps">…</small></div>
+    <div class="sg-tile"><span>Coins in existence</span><b data-t="supply">…</b><small data-t="supplypct">of the 21,000,000 cap</small></div>
+  </div>
+  <p class="sg-tn__note">"Final" means the block can no longer be replaced. A <b>block</b> is a batch of changes the chain accepts at once;
+    its <b>height</b> is its number in the chain.</p>
+
+  <!-- 2026-12-07 (rocky, lane sigil-lookup-1207): one search box for heights, block hashes and wallets, and a wallet card.
+       The wallet's own search box and the old /sigil-explorer.html?q=… links now land here (sigil-explorer.html forwards). -->
+  <section id="search" aria-labelledby="search-title">
+    <h2 id="search-title">Search</h2>
+    <p class="lead">Type a block height, a block hash or a wallet address. A wallet address is 64 characters, made of the digits 0–9
+      and the letters a–f.</p>
+    <form class="sg-search__form" data-search-form role="search">
+      <input class="sg-search__in" data-search-in type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+        placeholder="a height like 33494000, or a 64-character hash or wallet" aria-label="Block height, block hash or wallet address">
+      <button class="sg-pcard__btn sg-search__go" type="submit">Look up</button>
+    </form>
+    <p class="sg-tn__note sg-search__msg" data-search-msg aria-live="polite"></p>
+  </section>
+
+  <section id="wallet" aria-labelledby="wal-title" data-wal-sec hidden>
+    <h2 id="wal-title">Wallet</h2>
+    <p class="lead">What the chain itself can tell about this address. It is read once when you look it up and never repeated in the
+      background.</p>
+    <div class="sg-pcard sg-insp sg-wal" data-wal>
+      <div class="sg-pcard__head"><strong>Wallet <b data-w="short">…</b></strong><span data-w="status">reading…</span>
+        <button class="sg-pcard__btn" type="button" data-w-copy>Copy link</button></div>
+      <div class="sg-pcard__row"><div class="sg-pcard__k">Address<small>the wallet’s public name: safe to share, it cannot spend anything</small></div><div class="sg-pcard__v" data-w="addr">…</div></div>
+      <div class="sg-pcard__row"><div class="sg-pcard__k">Public balance<small>coins anyone can see; mining rewards land here first. Private coins are not counted: only the owner can see those</small></div><div class="sg-pcard__v" data-w="pub">…</div></div>
+      <div class="sg-pcard__row"><div class="sg-pcard__k">Can be paid privately<small>someone can send this wallet a private payment only after it has published a receiving key in the format the pool uses today</small></div><div class="sg-pcard__v is-prose" data-w="priv">…</div></div>
+      <div class="sg-pcard__row"><div class="sg-pcard__k">Mining right now<small>a mining rig on the node’s list of live miners that pays this wallet</small></div><div class="sg-pcard__v is-prose" data-w="mine">…</div></div>
+      <div class="sg-pcard__row"><div class="sg-pcard__k">SIGIL Nation<small>citizenship, and when its welfare payment can next be claimed</small></div><div class="sg-pcard__v is-prose" data-w="nation">…</div></div>
+      <div class="sg-pcard__row"><div class="sg-pcard__k">Court<small>a seat on the SIGIL court bench</small></div><div class="sg-pcard__v is-prose" data-w="court">…</div></div>
+    </div>
+    <div class="sg-missing" data-w="nothing" hidden></div>
+    <p class="sg-tn__note">Private coins and payments never appear here, for anyone. The chain checks each private payment without
+      publishing who sent it, who received it or how much, so only the owner’s wallet (with its recovery phrase) can see them.</p>
+  </section>
+
+  <section id="block" aria-labelledby="insp-title">
+    <h2 id="insp-title">Inspect a block</h2>
+    <p class="lead">Pick any block in the list below, or follow an "Inspect block" link. Each line says in plain words what the field means.</p>
+    <div class="sg-pcard sg-insp" data-insp>
+      <div class="sg-pcard__head"><strong>Block <b data-i="h">…</b></strong><span data-i="age"></span></div>
+      <div class="sg-pcard__row"><div class="sg-pcard__k">Block hash<small>the block’s fingerprint: change one byte of the block and it changes completely</small></div><div class="sg-pcard__v" data-i="hash">…</div></div>
+      <div class="sg-pcard__row"><div class="sg-pcard__k">Parent<small>the block it builds on</small></div><div class="sg-pcard__v" data-i="parent">…</div></div>
+      <div class="sg-pcard__row"><div class="sg-pcard__k">Merge parents<small>other recent blocks it also points to: DagKnight lets a block have several parents when blocks are made at the same time</small></div><div class="sg-pcard__v" data-i="merge">…</div></div>
+      <div class="sg-pcard__row"><div class="sg-pcard__k">Producer field<small>the block-maker’s id, or a miner’s wallet when that miner’s solve won the block</small></div><div class="sg-pcard__v" data-i="prod">…</div></div>
+      <div class="sg-pcard__row"><div class="sg-pcard__k">DagKnight colour<small>blue = well connected and counted fully in the agreed order; red = late or poorly connected</small></div><div class="sg-pcard__v" data-i="blue">…</div></div>
+      <div class="sg-pcard__row"><div class="sg-pcard__k">State roots logged<small>the roots the block-maker wrote in its log for this block (the log samples every 10th block)</small></div><div class="sg-pcard__v" data-i="roots">…</div></div>
+    </div>
+    <div class="sg-missing" data-i="missing" hidden></div>
+  </section>
+
+  <section id="blocks" aria-labelledby="list-title">
+    <h2 id="list-title">Newest blocks</h2>
+    <p class="lead">The node shares its newest 200 blocks. With one block-maker today, every block has the same producer, no merge parents
+      and is blue: that is what a chain with a single block-maker looks like.</p>
+    <div class="sg-tbl-wrap">
+      <table class="sg-tbl">
+        <thead><tr><th>Height</th><th>Hash</th><th>Parents</th><th>Producer</th><th>Colour</th></tr></thead>
+        <tbody data-rows><tr><td colspan="5">reading the newest blocks…</td></tr></tbody>
+      </table>
+    </div>
+    <p class="sg-tn__note"><button class="sg-pcard__btn" type="button" data-list-refresh>Refresh</button>
+      <span data-list-status></span></p>
+  </section>
+
+  <section class="sg-proof" aria-labelledby="sg-proof-title-tn">
+    <span class="sg-proof__eyebrow"><i class="sg-proof__dot" aria-hidden="true"></i>Check it yourself · live</span>
+    <h2 class="sg-proof__title" id="sg-proof-title-tn">A chain that <em>proves</em>, not asserts</h2>
+    <p class="sg-proof__lead">Every block carries five <b>state roots</b>. A state root is one short number that stands for a whole part of
+      the chain’s memory: change a single balance and the number changes completely. Each node works the numbers out itself from the
+      blocks it receives, and refuses a block whose numbers differ from its own. Here they are at the newest block:</p>
+    <div class="sg-pcard" data-sg-proof>
+      <div class="sg-pcard__head">
+        <strong>Block <b data-pf-h>…</b> · final up to <b data-pf-final>…</b></strong>
+        <span data-pf-status>waiting…</span>
+        <button class="sg-pcard__btn" type="button" data-pf-refresh>Refresh</button>
+      </div>
+      <div class="sg-pcard__row"><div class="sg-pcard__k">Wallet balances<small>one number that stands for every public balance</small></div><div class="sg-pcard__v" data-pf-root="wallet_state_root">…</div></div>
+      <div class="sg-pcard__row"><div class="sg-pcard__k">Private payment pool<small>every private coin, without saying whose it is</small></div><div class="sg-pcard__v" data-pf-root="shielded_pool_root">…</div></div>
+      <div class="sg-pcard__row"><div class="sg-pcard__k">DEX pools<small>the exchange’s pools</small></div><div class="sg-pcard__v" data-pf-root="dex_state_root">…</div></div>
+      <div class="sg-pcard__row"><div class="sg-pcard__k">Event log<small>the typed events the chain has recorded</small></div><div class="sg-pcard__v" data-pf-root="event_log_root">…</div></div>
+      <div class="sg-pcard__row"><div class="sg-pcard__k">Contract storage<small>data kept by smart contracts</small></div><div class="sg-pcard__v" data-pf-root="contract_state_root">…</div></div>
+      <div class="sg-pcard__row"><div class="sg-pcard__k">Coins in existence<small>counted by the chain, never more than the cap</small></div><div class="sg-pcard__v" data-pf-supply>…</div></div>
+    </div>
+    <p class="sg-proof__how"><span data-where-local="On this computer the card comes through sigil-top: from your own node once it is in step with the network, from the network’s node until then.">This card comes from our node, so on its own it proves nothing.</span> The proof is <b>your</b> node printing the same
+      five numbers at the same height. Run sigil-top, or ask a node yourself:</p>
+    <code class="sg-code">curl -s https://sigilgraph.org<wbr>/v1/integrity</code>
+    <p class="sg-proof__honest"><b>What is still missing.</b> Today one machine makes the blocks and one key signs finality, and the other
+      nodes apply the changes each block lists without re-checking every rule behind them. Matching roots prove that every copy holds the
+      same state; they do not yet prove that the block-maker followed every rule. Opening block-making to everyone who mines, with every
+      node re-checking every block, is the work leading to the open test chain.</p>
+  </section>
+
+  <section id="api" aria-labelledby="api-title">
+    <h2 id="api-title">Public read routes</h2>
+    <p class="lead">The node answers in plain JSON. These routes only read; anyone can call them. A full API reference is not written yet,
+      so this list is the short version.</p>
+    <div class="sg-routes">
+      <div class="sg-route"><code>GET /v1/integrity</code><span>The newest height, the five state roots and the coin supply: the numbers every node must agree on.</span><a href="/v1/integrity" target="_blank" rel="noopener">open →</a></div>
+      <div class="sg-route"><code>GET /v1/finality/certificate</code><span>The last final block and the keys that signed it.</span><a href="/v1/finality/certificate" target="_blank" rel="noopener">open →</a></div>
+      <div class="sg-route"><code>GET /v1/dagknight/recent</code><span>The newest 200 blocks: hash, parent, producer and DagKnight colour (hashes come as byte lists).</span><a href="/v1/dagknight/recent" target="_blank" rel="noopener">open →</a></div>
+      <div class="sg-route"><code>GET /v1/supply</code><span>Coins in existence and the 21,000,000 cap, in glyphs (1 SIGIL = 10,000,000,000 glyphs).</span><a href="/v1/supply" target="_blank" rel="noopener">open →</a></div>
+      <div class="sg-route"><code>GET /v1/mining/miners</code><span>Miners online right now and their hash rate.</span><a href="/v1/mining/miners" target="_blank" rel="noopener">open →</a></div>
+      <div class="sg-route"><code>GET /v1/shielded/anchor</code><span>The current state of the private payment pool, which wallets need to build a private payment.</span><a href="/v1/shielded/anchor" target="_blank" rel="noopener">open →</a></div>
+      <div class="sg-route"><code>GET /v1/balance?wallet=&lt;address&gt;</code><span>A wallet’s public balance, in glyphs. Private coins are not included.</span><span></span></div>
+      <div class="sg-route"><code>GET /v1/shielded/address?wallet=&lt;address&gt;</code><span>The receiving key a wallet published, which a payer needs to pay it privately.</span><span></span></div>
+      <div class="sg-route"><code>GET /v1/network/topology</code><span>The nodes this node is connected to.</span><a href="/v1/network/topology" target="_blank" rel="noopener">open →</a></div>
+      <div class="sg-route"><code>GET /v1/transactions/&lt;hash&gt;/wait</code><span>Waits until your payment is settled, then answers. Wallets use it to show "final".</span><span></span></div>
+    </div>
+    <p class="sg-proof__how">AI agents get the SIGIL wallet tools with one line:</p>
+    <code class="sg-code">curl -fsSL https://sigilgraph.org<wbr>/setup-sigil.sh | bash</code>
+  </section>
+
+  <section id="limits" aria-labelledby="lim-title">
+    <h2 id="lim-title">What this page cannot show yet</h2>
+    <ul class="sg-limits">
+      <li><b>Older blocks.</b> The node shares only its newest 200 blocks (about 25 seconds of chain). It has no look-up for an older block
+        yet, so the website cannot show one.</li>
+      <li><b>Block times.</b> Every block records when it was made, but the public routes do not return that yet. Ages on this page are
+        estimated from the block rate measured here, and marked with "≈".</li>
+      <li><b>Who paid whom.</b> Payments are private on purpose. The chain checks each one without publishing sender, receiver or amount,
+        so no explorer, this one included, can show them.</li>
+      <li><b>A second block-maker.</b> Today one machine makes the blocks and one key signs finality. The page shows that as it is.</li>
+    </ul>
+  </section>
+
+  <footer>SIGIL Graph · test chain sigil-g3 · <span data-where-local="read through sigil-top on this computer">read live from sigilgraph.org</span> · <a href="/">front page</a></footer>
+</div>
+
+<script>
+/* The inspector and the list. Reads /v1/dagknight/recent (newest 200 blocks, oldest first) and the static block-feed file
+   (/sigil-recent-blocks.json, every 10th block with the roots the block-maker logged). Helpers come from /assets/hero.js. */
+(function () {
+  'use strict';
+  function hex(a) { if (typeof a === 'string') return a; try { return Array.prototype.map.call(a, function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join(''); } catch (e) { return ''; } }
+  function short(h) { return h && h.length > 20 ? h.slice(0, 10) + '…' + h.slice(-6) : (h || '—'); }
+  function params() {
+    var o = {}; (location.hash || '').replace(/^#/, '').split('&').forEach(function (kv) {
+      var i = kv.indexOf('='); if (i > 0) o[decodeURIComponent(kv.slice(0, i))] = decodeURIComponent(kv.slice(i + 1));
+    }); return o;
+  }
+  var state = { blocks: [], feed: [], tip: null, maxH: 0, started: Date.now(), timer: null };
+  window.__sgTnState = state; // read by the search script (lane sigil-lookup-1207)
+  // The block list, the certificate and the feed file refresh at slightly different moments; a reader would see
+  // 'final up to' above 'newest block' as a contradiction, so the newest tile shows the highest height seen.
+  function seen(h) { if (h != null && h > state.maxH) { state.maxH = h; setT('height', SL().fmtInt(h)); } }
+
+  function SL() { return window.SigilLive; }
+  function setT(k, v) { var el = document.querySelector('[data-t="' + k + '"]'); if (el) el.textContent = v; }
+
+  function renderList() {
+    var tb = document.querySelector('[data-rows]'); var sel = Number(params().h || 0);
+    var rows = state.blocks.slice().reverse().slice(0, 30);
+    tb.innerHTML = '';
+    rows.forEach(function (b) {
+      var tr = document.createElement('tr'); if (b.height === sel) tr.className = 'is-sel';
+      var cells = [SL().fmtInt(b.height), short(hex(b.hash)), String(1 + (b.merge_parents || []).length), short(hex(b.producer)), b.is_blue ? 'blue' : 'red'];
+      cells.forEach(function (c, i) { var td = document.createElement('td'); if (i === 0) td.className = 'n'; td.textContent = c; tr.appendChild(td); });
+      tr.addEventListener('click', function () { location.hash = 'h=' + b.height + '&hash=' + hex(b.hash); });
+      tb.appendChild(tr);
+    });
+    if (!rows.length) tb.innerHTML = '<tr><td colspan="5">no blocks in the answer</td></tr>';
+  }
+
+  function renderInspect() {
+    var p = params(); var want = p.h ? Number(p.h) : (state.tip || 0);
+    var b = null; state.blocks.forEach(function (x) { if (x.height === want) b = x; });
+    var f = null; state.feed.forEach(function (x) { if (x.h === want) f = x; });
+    var box = document.querySelector('[data-insp]'), miss = document.querySelector('[data-i="missing"]');
+    function put(k, v) { var el = box.querySelector('[data-i="' + k + '"]'); if (el) el.textContent = v; }
+    put('h', want ? SL().fmtInt(want) : '…');
+    var r = SL().rate();
+    put('age', (r && state.tip && want) ? '≈ ' + Math.max(0, Math.round((state.tip - want) / r)) + ' s before the newest block (estimated from the measured rate)' : '');
+    if (b || f) {
+      miss.hidden = true;
+      put('hash', b ? hex(b.hash) : (f.hash || '—'));
+      put('parent', b ? hex(b.parent) : ((f.parents || []).join(', ') || '—'));
+      put('merge', b ? ((b.merge_parents || []).length ? b.merge_parents.map(hex).join(', ') : 'none') : 'not in the feed');
+      put('prod', b ? hex(b.producer) : (f.prod || '—'));
+      put('blue', b ? (b.is_blue ? 'blue · blue score ' + SL().fmtInt(b.blue_score) : 'red · blue score ' + SL().fmtInt(b.blue_score)) : 'not in the feed');
+      var rEl = box.querySelector('[data-i="roots"]');
+      if (f) {
+        rEl.textContent = 'wallet ' + f.wallet_root + ' · DEX ' + f.dex_root + ' · events ' + f.event_root + ' · contracts ' + f.contract_root;
+      } else {
+        rEl.textContent = 'not logged for this block (the log samples every 10th block); the five roots at the newest block are further down this page';
+      }
+    } else {
+      ['hash', 'parent', 'merge', 'prod', 'blue', 'roots'].forEach(function (k) { put(k, '—'); });
+      if (p.hash) put('hash', p.hash + ' (from the link you followed)');
+      miss.hidden = false;
+      miss.textContent = want
+        ? 'Block ' + SL().fmtInt(want) + ' is older than the newest 200 blocks this page can read (about 25 seconds of chain). The node has no look-up for older blocks yet, so the website cannot show its details. Pick a block from the list below instead.'
+        : 'Reading the newest blocks…';
+    }
+  }
+
+  function load() {
+    var st = document.querySelector('[data-list-status]');
+    st.textContent = 'reading…';
+    return Promise.all([
+      SL().getJSON('/v1/dagknight/recent'),
+      SL().getJSON('/sigil-recent-blocks.json').catch(function () { return { results: [] }; })
+    ]).then(function (res) {
+      state.blocks = (res[0].data && res[0].data.blocks) || [];
+      state.feed = res[1].results || [];
+      var tip = state.blocks.length ? state.blocks[state.blocks.length - 1].height : null;
+      if (tip != null) { state.tip = tip; seen(tip); }
+      renderList(); renderInspect();
+      st.textContent = 'read ' + new Date().toLocaleTimeString() + ' · refreshes every 15 s while this tab is open';
+    }).catch(function (e) { st.textContent = 'could not read the node just now (' + e.message + ')'; });
+  }
+  function side() {
+    SL().getJSON('/v1/finality/certificate').then(function (d) {
+      var c = d.certificate || {};
+      setT('final', c.height != null ? SL().fmtInt(c.height) : '—'); seen(c.height);
+      var n = c.committee_size, bft = c.bft;
+      setT('finality', n === 1 ? 'signed by 1 key (gate: ' + (c.gate || '?') + ') · not yet BFT' : 'signed by ' + n + ' keys' + (bft ? ' · BFT' : ' · not BFT'));
+      if (n === 1) document.querySelector('[data-t="final"]').parentNode.classList.add('is-warn');
+    }).catch(function () { setT('finality', 'could not read the certificate'); });
+    SL().getJSON('/v1/mining/miners').then(function (d) {
+      var m = d.data || {};
+      setT('miners', m.live_miners != null ? SL().fmtInt(m.live_miners) : '—');
+      setT('hps', m.net_hps != null ? (m.net_hps / 1e6).toFixed(0) + ' million hashes a second' : '');
+    }).catch(function () { setT('hps', 'could not read the miners'); });
+    SL().getJSON('/v1/supply').then(function (d) {
+      var s = SL().glyphsToSigil(d.data && d.data.native_supply);
+      if (s) { setT('supply', s.text); setT('supplypct', 'SIGIL of the 21,000,000 cap (' + Number(d.data.minted_pct).toFixed(2) + ' %)'); }
+    }).catch(function () {});
+  }
+  function loop() {
+    if (Date.now() - state.started > 10 * 60 * 1000) { document.querySelector('[data-list-status]').textContent = 'paused after 10 minutes · press Refresh'; return; }
+    if (document.visibilityState === 'visible') load();
+    state.timer = setTimeout(loop, 15000);
+  }
+  function boot() {
+    document.querySelector('[data-list-refresh]').addEventListener('click', function () { state.started = Date.now(); load(); side(); });
+    window.addEventListener('hashchange', function () { renderList(); renderInspect(); if (!/(^|[#&])(wallet|q)=/.test(location.hash)) document.getElementById('block').scrollIntoView({ behavior: 'smooth' }); });
+    side(); loop();
+    // the rate is measured from the static feed file (free for the node), every 5 s while the tab is visible
+    (function feed() {
+      if (Date.now() - state.started > 10 * 60 * 1000) return;
+      if (document.visibilityState === 'visible') SL().getJSON('/sigil-recent-blocks.json').then(function (d) {
+        var top = d.results && d.results[0]; if (top && top.h != null) { SL().observe(top.h); seen(top.h); }
+        setT('rate', SL().rateText(SL().rate()));
+      }).catch(function () {});
+      setTimeout(feed, 5000);
+    })();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();
+</script>
+<script>
+/* 2026-12-07 (rocky, lane sigil-lookup-1207): search + wallet look-up.
+   Search: digits = a block height; 64 hex = a block hash if it is among the blocks this page has read, otherwise a wallet.
+   Wallet: /v1/balance, /v1/shielded/address, /v1/shielded/anchor, /v1/mining/miners, /v1/nation/citizen, /v1/court/bench,
+   each read ONCE per look-up (never polled: every answer costs the block-maker a little work).
+   The key-format rule is the wallet's own (__sigilIsV1Shaped in sigil-wallet-tron-embedded.html), so this card and the
+   wallet's Send screen can never disagree about whether an address can be paid privately. */
+(function () {
+  'use strict';
+  var HEX64 = /^[0-9a-f]{64}$/;
+  var V1_SHAPED = /^[0-9a-f]{16}0{48}$/i;   // one 8-byte field element + 24 zero bytes = the old note format
+  var ticket = 0;
+
+  function SL() { return window.SigilLive; }
+  // Like SigilLive.getJSON, but also reports WHO answered. sigil-top labels every answer it relays with the header
+  // X-Sigil-Node: 'your-node' (the node on this computer) or 'network'. The public site sends no such header.
+  function getJ(url) {
+    return fetch(url, { cache: 'no-store', headers: { Accept: 'application/json' } }).then(function (r) {
+      var ct = r.headers.get('content-type') || '';
+      if (!r.ok || ct.indexOf('json') < 0) throw new Error('no JSON from ' + url + ' (' + r.status + ' ' + ct + ')');
+      var node = r.headers.get('X-Sigil-Node');
+      return r.json().then(function (d) { return { d: d, node: node }; });
+    });
+  }
+  function whoText(node) { return node === 'your-node' ? 'your own node' : node === 'network' ? 'the network’s node' : null; }
+  function $(sel) { return document.querySelector(sel); }
+  function hex(a) { if (typeof a === 'string') return a; try { return Array.prototype.map.call(a, function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join(''); } catch (e) { return ''; } }
+  function fmtInt(n) { return SL() ? SL().fmtInt(n) : String(n); }
+  function params() {
+    var o = {}; (location.hash || '').replace(/^#/, '').split('&').forEach(function (kv) {
+      var i = kv.indexOf('='); if (i > 0) { try { o[decodeURIComponent(kv.slice(0, i))] = decodeURIComponent(kv.slice(i + 1)); } catch (e) {} }
+    }); return o;
+  }
+  function say(text, warn) { var m = $('[data-search-msg]'); if (!m) return; m.textContent = text || ''; m.classList.toggle('is-warn', !!warn); }
+
+  // Every SIGIL figure is in glyphs (1 SIGIL = 10,000,000,000 glyphs). Show all ten decimals that are not zero,
+  // at least two: a balance of 0.004 SIGIL must not read 0.00.
+  function sigilExact(glyphs) {
+    try {
+      var g = BigInt(String(glyphs)), u = BigInt('10000000000');
+      var frac = (g % u).toString(); while (frac.length < 10) frac = '0' + frac;
+      frac = frac.replace(/0+$/, ''); while (frac.length < 2) frac += '0';
+      return fmtInt((g / u).toString()) + '.' + frac + ' SIGIL';
+    } catch (e) { return null; }
+  }
+
+  function clean(raw) {
+    var s = String(raw || '').trim().replace(/^sigil:(\/\/)?/i, '');
+    var q = s.indexOf('?'); if (q >= 0) s = s.slice(0, q);
+    return s.replace(/\s+/g, '');
+  }
+  // Wait (at most ~6 s) for the block list the other script reads, so a pasted block hash is recognised as a block.
+  function whenBlocks(cb) {
+    var t0 = Date.now();
+    (function poll() {
+      var st = window.__sgTnState;
+      if ((st && st.blocks && st.blocks.length) || Date.now() - t0 > 6000) return cb(st || null);
+      setTimeout(poll, 200);
+    })();
+  }
+  function classify(raw, cb) {
+    var s = clean(raw), lo = s.toLowerCase();
+    if (!s) return cb({ kind: 'empty' });
+    if (/^qnk/i.test(s)) return cb({ kind: 'quillon' });
+    if (/^0x[0-9a-f]{64}$/.test(lo)) lo = lo.slice(2);
+    var digits = s.replace(/[,._' ]/g, '');
+    if (/^\d{1,12}$/.test(digits)) return cb({ kind: 'height', h: Number(digits) });
+    if (!HEX64.test(lo)) return cb({ kind: 'bad' });
+    whenBlocks(function (st) {
+      var hit = null;
+      if (st) {
+        (st.blocks || []).forEach(function (b) { if (hex(b.hash) === lo) hit = b.height; });
+        (st.feed || []).forEach(function (f) { if (f.hash === lo) hit = f.h; });
+      }
+      cb(hit != null ? { kind: 'block', h: hit, hash: lo } : { kind: 'wallet', w: lo });
+    });
+  }
+  function target(c) {
+    if (c.kind === 'height') return 'h=' + c.h;
+    if (c.kind === 'block') return 'h=' + c.h + '&hash=' + c.hash;
+    if (c.kind === 'wallet') return 'wallet=' + c.w;
+    return null;
+  }
+  function explain(c) {
+    if (c.kind === 'empty') return ['Type a block height, a block hash or a wallet address first.', true];
+    if (c.kind === 'quillon') return ['That is a Quillon Graph address (it starts with qnk). This page reads the SIGIL chain only.', true];
+    if (c.kind === 'bad') return ['Not recognised. A block height is digits only; a block hash or a wallet address is 64 characters of 0–9 and a–f.', true];
+    if (c.kind === 'height') return ['Showing block ' + fmtInt(c.h) + ' in the inspector below.', false];
+    if (c.kind === 'block') return ['That hash is block ' + fmtInt(c.h) + '. Showing it in the inspector below.', false];
+    return ['That is not one of the newest blocks, so it is read as a wallet address.', false];
+  }
+  function go(raw, replace) {
+    classify(raw, function (c) {
+      var st = window.__sgTnState;
+      if (c.kind === 'height' && st && st.tip && c.h > st.tip) { say('Block ' + fmtInt(c.h) + ' does not exist yet: the newest block is ' + fmtInt(st.tip) + '.', true); return; }
+      var e = explain(c); say(e[0], e[1]);
+      var t = target(c); if (!t) return;
+      if (replace) location.replace(location.pathname + '#' + t); else location.hash = t;
+    });
+  }
+
+  function put(k, text, cls) {
+    var el = document.querySelector('[data-wal] [data-w="' + k + '"]') || document.querySelector('[data-w="' + k + '"]');
+    if (!el) return;
+    el.textContent = text;
+    el.classList.remove('is-ok', 'is-warn', 'is-dim');
+    if (cls) el.classList.add(cls);
+  }
+
+  function privVerdict(a, anchor) {
+    var poolV7 = !!(anchor && anchor.v7);
+    var pending = a && (a.status === 'pending' || a.registration === 'pending' || a.registration === 'in_flight');
+    if (a && a.ok && a.pk_shield) {
+      var v1 = V1_SHAPED.test(String(a.pk_shield));
+      if (!a.pk_encrypt) return { t: 'Not safely: it published a receiving key but no delivery key, so a payment could not be delivered to it.', c: 'is-warn', known: true };
+      if (poolV7 && v1) return { t: 'Not yet: it published a receiving key in the OLD format, and the pool now uses 256-bit coins, so a payment to it could not be spent. The owner fixes this by opening the wallet once; it republishes the key by itself.', c: 'is-warn', known: true };
+      if (!poolV7 && !v1) return { t: 'Not yet: its key is in the new format, but the pool has not switched to it.', c: 'is-warn', known: true };
+      return { t: (pending ? 'Yes, in a moment: its receiving key is being published right now (seconds, at most about two minutes).' : 'Yes: its receiving key is published in the format the pool uses today.') + ' Key ' + String(a.pk_shield).slice(0, 12) + '…', c: 'is-ok', known: true };
+    }
+    if (pending) return { t: 'In a moment: this wallet is publishing its receiving key right now. Look again in a minute or two.', c: 'is-warn', known: true };
+    if (a && a.error && /64-hex/.test(a.error)) return { t: 'The node did not accept this address.', c: 'is-warn', known: false };
+    return { t: 'Not yet: this wallet has not published a receiving key. Opening it once in a SIGIL wallet does that by itself. It can still receive mining rewards publicly.', c: 'is-dim', known: false };
+  }
+
+  function renderWallet(w) {
+    var sec = $('[data-wal-sec]'); if (!sec || !SL()) return;
+    var my = ++ticket;
+    sec.hidden = false;
+    var inEl = $('[data-search-in]'); if (inEl && clean(inEl.value).toLowerCase() !== w) inEl.value = w;
+    put('short', w.slice(0, 10) + '…' + w.slice(-6));
+    put('addr', w);
+    ['pub', 'priv', 'mine', 'nation', 'court'].forEach(function (k) { put(k, 'reading…', 'is-dim'); });
+    put('status', 'reading…');
+    var nothing = $('[data-w="nothing"]'); if (nothing) nothing.hidden = true;
+    var facts = { pub: null, priv: null, mine: null, nation: null, court: null }, done = 0, balNode = null;
+    function finish(key, val) {
+      if (my !== ticket) return false;           // a newer look-up started: drop this late answer
+      facts[key] = val; done += 1;
+      if (done === 5) {
+        var who = whoText(balNode);
+        put('status', 'read ' + new Date().toLocaleTimeString() + (who ? ' · balance answered by ' + who : ''));
+        var known = Object.keys(facts).some(function (k) { return facts[k] === true; });
+        if (!known && nothing) {
+          nothing.hidden = false;
+          nothing.textContent = 'Nothing on the chain mentions this address yet: no public coins, no receiving key, no mining, no citizenship, no court seat. That is normal for a brand-new wallet. If you pasted a block hash instead, the block is older than the newest 200 blocks this page can read, and the node cannot look up older blocks yet.';
+        }
+      }
+      return true;
+    }
+    var enc = encodeURIComponent(w);
+    getJ('/v1/balance?wallet=' + enc).then(function (res) {
+      var d = res.d;
+      if (!d || !d.ok || !d.data) throw new Error((d && d.error) || 'no balance in the answer');
+      if (my === ticket) balNode = res.node;
+      var g = d.data.balance, text = sigilExact(g);
+      if (my !== ticket) return;
+      put('pub', text || String(g) + ' glyphs', (text && !/^0\.00 /.test(text)) ? null : 'is-dim');
+      finish('pub', !!text && !/^0\.00 /.test(text));
+    }).catch(function (e) { if (my === ticket) put('pub', 'could not read it just now (' + e.message + ')', 'is-warn'); finish('pub', false); });
+
+    Promise.all([
+      SL().getJSON('/v1/shielded/address?wallet=' + enc),
+      SL().getJSON('/v1/shielded/anchor').catch(function () { return null; })
+    ]).then(function (r) {
+      var v = privVerdict(r[0], r[1]);
+      if (my !== ticket) return;
+      put('priv', v.t, v.c); finish('priv', v.known);
+    }).catch(function (e) { if (my === ticket) put('priv', 'could not read it just now (' + e.message + ')', 'is-warn'); finish('priv', false); });
+
+    SL().getJSON('/v1/mining/miners').then(function (d) {
+      var m = (d && d.data) || {}, rigs = (m.miners || []).filter(function (x) { return String(x.wallet || '').toLowerCase() === w; });
+      if (my !== ticket) return;
+      if (!rigs.length) { put('mine', 'No: no rig on the node’s live-miner list pays this wallet right now (' + fmtInt(m.live_miners || 0) + ' rig' + (m.live_miners === 1 ? '' : 's') + ' online in total).', 'is-dim'); finish('mine', false); return; }
+      var hps = rigs.reduce(function (s, x) { return s + (Number(x.hash_rate) || 0); }, 0);
+      var pct = m.net_hps ? (100 * hps / m.net_hps) : null;
+      var names = rigs.map(function (x) { return '“' + String(x.rig || 'unnamed') + '” (' + String(x.kind || '?') + ', last report ' + fmtInt(x.last_seen_secs_ago || 0) + ' s ago)'; }).join(', ');
+      put('mine', 'Yes: ' + rigs.length + ' rig' + (rigs.length === 1 ? '' : 's') + ', ' + (hps / 1e6).toFixed(1) + ' million hashes a second' + (pct != null ? ' = ' + pct.toFixed(pct >= 10 ? 0 : 1) + ' % of the network' : '') + '. ' + names, 'is-ok');
+      finish('mine', true);
+    }).catch(function (e) { if (my === ticket) put('mine', 'could not read it just now (' + e.message + ')', 'is-warn'); finish('mine', false); });
+
+    SL().getJSON('/v1/nation/citizen?wallet=' + enc).then(function (d) {
+      var c = (d && d.data) || {};
+      if (my !== ticket) return;
+      if (!d || !d.ok) throw new Error((d && d.error) || 'no answer');
+      if (!c.citizen) { put('nation', 'Not a citizen.', 'is-dim'); finish('nation', false); return; }
+      put('nation', 'Citizen. ' + (c.claimable_now ? 'Its welfare payment can be claimed now.' : (c.next_claim_height ? 'Its next welfare claim opens at block ' + fmtInt(c.next_claim_height) + '.' : '')), 'is-ok');
+      finish('nation', true);
+    }).catch(function (e) { if (my === ticket) put('nation', 'could not read it just now (' + e.message + ')', 'is-warn'); finish('nation', false); });
+
+    SL().getJSON('/v1/court/bench').then(function (d) {
+      var b = (d && d.data) || {}, mem = null;
+      (b.members || []).forEach(function (x) { if (String(x.wallet || '').toLowerCase() === w) mem = x; });
+      if (my !== ticket) return;
+      if (!mem) { put('court', 'No seat on the court bench (' + fmtInt(b.size || (b.members || []).length || 0) + ' members).', 'is-dim'); finish('court', false); return; }
+      var rank = String(b.chief || '').toLowerCase() === w ? 'Chief Justice' : String(mem.rank || 'Justice');
+      put('court', rank + ' on the SIGIL court bench · has sat on ' + fmtInt(mem.panels_sat || 0) + ' panel' + (mem.panels_sat === 1 ? '' : 's') + '.', 'is-ok');
+      finish('court', true);
+    }).catch(function (e) { if (my === ticket) put('court', 'could not read it just now (' + e.message + ')', 'is-warn'); finish('court', false); });
+  }
+
+  function route(scroll) {
+    var p = params(), sec = $('[data-wal-sec]');
+    if (p.q != null) { go(p.q, true); return; }     // from /sigil-explorer.html?q=… or the wallet's search box
+    var w = String(p.wallet || '').toLowerCase().replace(/^0x/, '');
+    if (HEX64.test(w)) {
+      renderWallet(w);
+      if (scroll) { var s = document.getElementById('wallet'); if (s) s.scrollIntoView({ behavior: 'smooth' }); }
+    } else {
+      ticket += 1;                                   // leaving the wallet view: ignore answers still on their way
+      if (sec) sec.hidden = true;
+      if (p.wallet != null) say('That wallet address is not 64 characters of 0–9 and a–f.', true);
+    }
+  }
+
+  function boot() {
+    // shown inside the wallet (an iframe): no page header, no footer
+    try { if (window.self !== window.top) document.body.classList.add('is-embed'); } catch (e) { document.body.classList.add('is-embed'); }
+    // served by sigil-top on the reader's own computer: say so, instead of naming sigilgraph.org
+    if (/^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname)) {
+      Array.prototype.forEach.call(document.querySelectorAll('[data-where-local]'), function (el) { el.textContent = el.getAttribute('data-where-local'); });
+      // the five-roots card (shared script) signs its reading 'from sigilgraph.org'; here it came through sigil-top
+      var pst = document.querySelector('[data-pf-status]');
+      if (pst && window.MutationObserver) new MutationObserver(function () {
+        var t = pst.textContent;
+        if (/ from sigilgraph\.org$/.test(t)) pst.textContent = t.replace(/ from sigilgraph\.org$/, ' through sigil-top on this computer');
+      }).observe(pst, { childList: true, characterData: true, subtree: true });
+    }
+    var form = $('[data-search-form]'), inEl = $('[data-search-in]');
+    if (form) form.addEventListener('submit', function (ev) { ev.preventDefault(); go(inEl ? inEl.value : '', false); });
+    var copy = $('[data-w-copy]');
+    if (copy) copy.addEventListener('click', function () {
+      var w = String(params().wallet || '').toLowerCase();
+      var link = location.origin + location.pathname + '#wallet=' + w;
+      function ok() { copy.textContent = 'Copied'; setTimeout(function () { copy.textContent = 'Copy link'; }, 1600); }
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(ok, function () { window.prompt('Copy this link:', link); });
+      else window.prompt('Copy this link:', link);
+    });
+    // ?q=… on this page itself (old links) is treated like #q=…
+    try { var qs = new URLSearchParams(location.search).get('q'); if (qs && !location.hash) { location.replace(location.pathname + '#q=' + encodeURIComponent(qs)); return; } } catch (e) {}
+    window.addEventListener('hashchange', function () { route(true); });
+    route(true);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+})();
+</script>
+</body>
+</html>

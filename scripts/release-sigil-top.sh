@@ -238,6 +238,7 @@ tar --sort=name --mtime='2026-01-01 00:00:00' --owner=0 --group=0 --numeric-owne
     -C crates sigil-top/src sigil-top/Cargo.toml \
     -C .. gui/sigil-wallet-tron-embedded.html gui/sigil-wallet-codex.css \
     gui/enter-sigil.html gui/sigil-explorer.html gui/vite-engine-embedded.html \
+    gui/sigil-testnet.html gui/assets/hero.css gui/assets/hero.js \
     gui/sigil-exchange.js gui/sigil-metamask.js gui/wsigil-market.js gui/sigil-send.js gui/sigil-address-book.js \
     ${GLASS_SRC[@]+"${GLASS_SRC[@]}"}
 # BUILDER KEY 2 (2026-10-23): the proofs are signed with /root/.config/sigil/builder-key-v2.json, not

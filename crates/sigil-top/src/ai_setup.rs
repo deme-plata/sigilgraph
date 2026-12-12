@@ -1237,6 +1237,7 @@ fn bootstrap_inner(base: &str, tx: &Sender<SetupEvent>, boot: bool) -> Result<St
             Ok(()) => Ok(want),
             Err(e) => {
                 emit(tx, format!("  ⚠ {want} is present but did not run: {e}"));
+                hint_load_failure(&want, &e, tx);
                 walk_down(&rungs, &want, &models, tx, e)
             }
         };
@@ -1247,10 +1248,19 @@ fn bootstrap_inner(base: &str, tx: &Sender<SetupEvent>, boot: bool) -> Result<St
             Ok(()) => Ok(want),
             Err(e) => {
                 emit(tx, format!("  ⚠ {want} downloaded but would not run: {e}"));
+                hint_load_failure(&want, &e, tx);
                 walk_down(&rungs, &want, &models, tx, e)
             }
         },
         Err(e) => walk_down(&rungs, &want, &models, tx, e),
+    }
+}
+
+/// aiMedgemma-20261212: the plain-words reason under a model that would not open (see `flux_moe::load_failure_hint`).
+fn hint_load_failure(model: &str, err: &str, tx: &Sender<SetupEvent>) {
+    let family = crate::flux_moe::model_family(model);
+    if let Some(h) = crate::flux_moe::load_failure_hint(model, err, family.as_deref(), crate::flux_moe::ollama_version().as_deref()) {
+        emit(tx, format!("  💡 {h}"));
     }
 }
 

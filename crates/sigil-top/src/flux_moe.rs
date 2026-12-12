@@ -411,6 +411,9 @@ fn measured_weights_gib(tag: &str) -> Option<f64> {
         // aiRegistry-20261205: qwen4 = qwen4:35b-a3b-q4_K_M = 36,981,025,185 B (registry manifest, 2026-12-05); the name
         // rule read "35b" and said 23.8, and `qwen4` alone has no number. It also needs ollama 0.40.21 or newer.
         "qwen4" | "qwen4:latest" | "qwen4:35b-a3b" | "qwen4:35b-a3b-q4_k_m" => Some(34.4),
+        // aiMedgemma-20261212: medgemma2:e4b = 5,648,984,576 B model + 991,552,128 B image part (registry manifest,
+        // 2026-12-12); "e4b" is not a plain "4b", so the name rule knew nothing. Family gemma4: Ollama 0.20.2 cannot run it.
+        "medgemma2:e4b" => Some(6.18),
         // measured 2026-11-26: the repaired file is 5,629,110,496 B, the upload it is built from 5,780,092,000 B
         t if t == MYTHOS_TAG => Some(5.24),
         t if t == MYTHOS_SOURCE => Some(5.38),
@@ -528,7 +531,7 @@ fn mythos_alias(w: &str) -> bool { matches!(w.trim().to_ascii_lowercase().as_str
 /// What the `model` command offers, largest first. These are CHOICES ONLY: auto-setup reads the signed
 /// manifest's ladder and never this list, so a 61 GiB download can only ever start from a user's `yes`.
 /// Any other tag works too (`model <tag>`); models already installed are added to the list.
-pub(crate) const MODEL_OPTIONS: &[&str] = &["gpt-oss:120b", "qwen4", "qwen3.8:27b", "qwen3.5:9b", MYTHOS_TAG, "qwen3:8b", "qwen3:4b", "qwen3:1.7b"];
+pub(crate) const MODEL_OPTIONS: &[&str] = &["gpt-oss:120b", "qwen4", "qwen3.8:27b", "qwen3.5:9b", MYTHOS_TAG, "medgemma2:e4b", "qwen3:8b", "qwen3:4b", "qwen3:1.7b"];
 
 /// What the user typed in the AI tab about the model.
 #[derive(Debug, PartialEq, Eq)]
@@ -1001,6 +1004,28 @@ pub(crate) fn fetch_caps_at(http: &reqwest::blocking::Client, base: &str, model:
         Ok(r) if r.status().is_success() => r.json::<serde_json::Value>().map(|v| caps_from_show(&v)).unwrap_or(Caps::Unknown),
         _ => Caps::Unknown,
     }
+}
+
+// aiMedgemma-20261212 (Epsilon, Ollama 0.20.2 + medgemma2:e4b): the download worked, the load answered only
+// "unable to load model: <file>", and the real reason was in Ollama's own log ("unknown model architecture: 'gemma4'").
+// So when a model will not open, say the usual cause and the fix in plain words.
+
+/// Pure: the plain-words reason under a model that downloaded but would not open, or None for any other failure.
+pub(crate) fn load_failure_hint(model: &str, err: &str, family: Option<&str>, ollama: Option<&str>) -> Option<String> {
+    if !err.contains("unable to load model") { return None; }
+    let who = ollama.map_or_else(|| "Your Ollama".to_string(), |v| format!("Your Ollama ({v})"));
+    let fam = family.map(str::trim).filter(|f| !f.is_empty()).map_or_else(String::new, |f| format!(" ({f})"));
+    Some(format!("{who} downloaded {model} but could not open it. The usual cause is an Ollama older than the model's \
+                  family{fam}: update Ollama from https://ollama.com/download, then type `model {model}` again. The \
+                  download is kept, so it will not start over."))
+}
+
+/// The model family Ollama reports for an installed model (`gemma4`, `qwen3`), or None.
+pub(crate) fn model_family(model: &str) -> Option<String> {
+    let http = chat_client(&current_ai_route()).ok()?;
+    let v: serde_json::Value = http.post(format!("{}/api/show", ollama_base()))
+        .json(&serde_json::json!({"model": model})).send().ok()?.json().ok()?;
+    v.pointer("/details/family").and_then(|f| f.as_str()).map(str::to_string)
 }
 
 static CAPS: OnceLock<std::sync::Mutex<std::collections::HashMap<String, (Instant, Caps)>>> = OnceLock::new();
@@ -2051,6 +2076,27 @@ mod model_choice_tests {
         for hw in [cpu_box(512), cpu_box(62), gpu_box(24, 128)] {
             assert_ne!(pick_from_ladder_with(&rungs, &hw, 64, false).0, "gpt-oss:120b");
         }
+    }
+
+    /// aiMedgemma-20261212: Viktor asked to pick MedGemma from the list.
+    #[test]
+    fn medgemma_is_on_the_list_with_its_measured_size() {
+        assert!(model_options(&[]).iter().any(|m| m == "medgemma2:e4b"));
+        let need = approx_model_bytes("medgemma2:e4b").unwrap() as f64 / GIB as f64;
+        assert!((7.0..7.4).contains(&need), "{need}");
+        assert_eq!(parse_model_command("medgemma2:e4b"), Some(ModelCommand::Choose("medgemma2:e4b".into())));
+        assert_eq!(parse_model_command("model medgemma2:e4b"), Some(ModelCommand::Choose("medgemma2:e4b".into())));
+    }
+
+    #[test]
+    fn a_model_ollama_cannot_open_gets_a_plain_reason() {
+        let e = r#"ollama returned 500 Internal Server Error: {"error":"unable to load model: /m/blobs/sha256-fb9c8ede"}"#;
+        let h = load_failure_hint("medgemma2:e4b", e, Some("gemma4"), Some("0.20.2")).unwrap();
+        assert!(h.contains("Your Ollama (0.20.2)") && h.contains("family (gemma4)") && h.contains("ollama.com/download")
+            && h.contains("`model medgemma2:e4b`"), "{h}");
+        assert!(!h.contains("  "), "no stray spaces from the line breaks: {h}");
+        assert!(load_failure_hint("m:1b", "model requires more system memory (9.1 GiB)", Some("qwen3"), None).is_none());
+        assert!(load_failure_hint("m:1b", e, None, None).unwrap().starts_with("Your Ollama downloaded m:1b"));
     }
 
     #[test]

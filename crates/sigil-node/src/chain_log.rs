@@ -99,6 +99,42 @@ const MAX_TORN_TAIL: u64 = 64 << 20;
 /// shared, so the refusal and the recovery cannot drift apart. A torn tail at or under the
 /// limit is cut by `open` itself and never produces it.
 pub const OPEN_REFUSED_CORRUPT: &str = "do not form a record";
+/// 2026-12-12: how many trailing records `open` may set aside as "fits, but is not a block" before
+/// it refuses instead (with [`OPEN_REFUSED_CORRUPT`], so sigil-top re-syncs a user node). The real
+/// damage a full disk leaves reads as ONE record (a run of length labels written out together); a
+/// long run of non-blocks is a damaged log, not a crash, and is not ours to trim.
+const MAX_UNDECODABLE_TAIL_RECORDS: usize = 64;
+/// 2026-12-12: how many bytes of blocks the disk refused may wait in memory, to be written in
+/// order once it takes them again (see [`ChainLog::append_bytes`]). 256 MiB ≈ 14 h of ordinary
+/// blocks at 8 blk/s. Past it this run stops writing blocks; the file stays a whole prefix.
+const MAX_BACKLOG_BYTES: u64 = 256 << 20;
+
+/// The one place a block record is written to `chain.log`. In tests a write can be told to fail
+/// part-way, which is what a full disk does: `FAIL_WRITES = (n, partial)` makes the next `n`
+/// writes put only their first `partial` bytes on disk and then report "no space".
+#[cfg(not(test))]
+mod write_fault {
+    #[inline]
+    pub(super) fn write_all(f: &mut std::fs::File, rec: &[u8]) -> std::io::Result<()> {
+        std::io::Write::write_all(f, rec)
+    }
+}
+#[cfg(test)]
+mod write_fault {
+    use std::cell::Cell;
+    thread_local! {
+        pub(super) static FAIL_WRITES: Cell<(u32, usize)> = const { Cell::new((0, 0)) };
+    }
+    pub(super) fn write_all(f: &mut std::fs::File, rec: &[u8]) -> std::io::Result<()> {
+        let (n, partial) = FAIL_WRITES.with(|c| c.get());
+        if n == 0 {
+            return std::io::Write::write_all(f, rec);
+        }
+        FAIL_WRITES.with(|c| c.set((n - 1, partial)));
+        std::io::Write::write_all(f, &rec[..partial.min(rec.len())])?;
+        Err(std::io::Error::new(std::io::ErrorKind::StorageFull, "injected: no space left on device"))
+    }
+}
 
 /// Minimal deserialization target to pull `header.height` out of a block's
 /// serde_json bytes without decoding the whole block (used on the append path
@@ -250,7 +286,18 @@ pub(crate) fn off_seek(dir: &Path, height: u64) -> Option<u64> {
 
 pub struct ChainLog {
     path: PathBuf,
-    writer: BufWriter<File>,
+    /// Unbuffered since 2026-12-12: a record is ONE write of label + body, and nothing can sit in a
+    /// buffer to be flushed later on its own (see [`Self::append_bytes`]).
+    writer: File,
+    /// Records the disk refused, oldest first, each framed (label + body); written before any new
+    /// record so the log never gets a hole. `backlog_bytes` = their total size.
+    backlog: std::collections::VecDeque<Vec<u8>>,
+    backlog_bytes: u64,
+    /// [`MAX_BACKLOG_BYTES`], a field so tests can make it small.
+    backlog_cap: u64,
+    /// Set when this run must write no more blocks: the backlog overflowed, or a failed write could
+    /// not be cut back. The file then ends at a whole record; the next start catches up.
+    writes_stopped: bool,
     /// `offsets[h]` = byte offset of block `h`'s record in the log.
     offsets: Vec<u64>,
     bytes_len: u64,
@@ -271,7 +318,9 @@ impl ChainLog {
     /// all of them on the first open after an upgrade, or when `chain.off` is missing or
     /// rejected (it is then rewritten). A torn last record (a crash mid-append) is cut off and
     /// kept beside the log as `chain.log.torn-<offset>`, so later appends land where the index
-    /// says they do.
+    /// says they do. Since 2026-12-12 so are trailing records that fit but are not blocks (what a
+    /// full disk leaves), kept as `chain.log.undecodable-<offset>`: see
+    /// [`Self::cut_undecodable_tail`].
     pub fn open(dir: &Path) -> std::io::Result<Self> {
         std::fs::create_dir_all(dir)?;
         let path = dir.join("chain.log");
@@ -294,6 +343,8 @@ impl ChainLog {
             if torn {
                 Self::cut_torn_tail(&path, end, file_len, MAX_TORN_TAIL)?;
             }
+            Self::cut_undecodable_tail(&path, &mut offsets, &mut bytes_len, MAX_TORN_TAIL)?;
+            trusted = trusted.min(offsets.len()); // chain.off is cut back with the log
             if !offsets.is_empty() {
                 eprintln!(
                     "chain.log: {} records — {} from chain.off, {} scanned ({:.1} s)",
@@ -301,11 +352,24 @@ impl ChainLog {
                 );
             }
         }
-        let writer = BufWriter::new(OpenOptions::new().create(true).append(true).open(&path)?);
+        let writer = OpenOptions::new().create(true).append(true).open(&path)?;
         let idx_writer = Self::open_idx_writer(&Self::idx_path_for(&path), offsets.is_empty());
         let off_writer = Self::open_off_writer(&off_path, &offsets, trusted);
         let (opened_from_off, opened_by_scan) = (trusted as u64, (offsets.len() - trusted) as u64);
-        Ok(Self { path, writer, offsets, bytes_len, idx_writer, off_writer, opened_from_off, opened_by_scan })
+        Ok(Self {
+            path,
+            writer,
+            backlog: std::collections::VecDeque::new(),
+            backlog_bytes: 0,
+            backlog_cap: MAX_BACKLOG_BYTES,
+            writes_stopped: false,
+            offsets,
+            bytes_len,
+            idx_writer,
+            off_writer,
+            opened_from_off,
+            opened_by_scan,
+        })
     }
 
     /// How the last `open` got its offsets: (records taken from `chain.off`, records scanned).
@@ -376,6 +440,80 @@ impl ChainLog {
             "⚠ chain.log ended in a torn record: {dangling} bytes after the last complete one (offset {end}) cut off, kept as {}",
             keep.display()
         );
+        Ok(())
+    }
+
+    /// 2026-12-12: cut trailing records whose length FITS inside the file but whose bytes are not a
+    /// block. A torn record (length past the end) is [`Self::cut_torn_tail`]'s job; this is the
+    /// other way a full disk ends a log: length labels written without their bodies, flushed out
+    /// together once space came back (the test `the_full_disk_scrap_from_a_real_node_is_cut_on_open`
+    /// holds the real bytes). Such a last record made [`Self::tip_real_height`] answer None, so every
+    /// boot fell back to a full replay from block 0 and started over on the next start.
+    ///
+    /// Walks back from the end while the last record does not decode (the same decoder
+    /// `tip_real_height` uses), sets those bytes aside as `chain.log.undecodable-<offset>` and cuts
+    /// the log there; `offsets` and `end` follow. A record in a body format NEWER than this binary
+    /// is not damage: it stops the walk and stays (the node then says it must be upgraded). Refuses
+    /// with [`OPEN_REFUSED_CORRUPT`], cutting nothing, when more than `max_cut` bytes or
+    /// [`MAX_UNDECODABLE_TAIL_RECORDS`] records would go.
+    fn cut_undecodable_tail(path: &Path, offsets: &mut Vec<u64>, end: &mut u64, max_cut: u64) -> std::io::Result<()> {
+        let old_end = *end;
+        let mut keep = offsets.len();
+        let mut f = File::open(path)?;
+        while keep > 0 {
+            let off = offsets[keep - 1];
+            // `None` = longer than the cut limit: no block is (gossip caps them far below), and
+            // reading it would allocate whatever a garbage label claims.
+            let read = (|| -> std::io::Result<Option<Vec<u8>>> {
+                f.seek(SeekFrom::Start(off))?;
+                let mut lb = [0u8; 4];
+                f.read_exact(&mut lb)?;
+                let len = u32::from_le_bytes(lb) as u64;
+                if len > max_cut {
+                    return Ok(None);
+                }
+                let mut rec = vec![0u8; len as usize];
+                f.read_exact(&mut rec)?;
+                Ok(Some(rec))
+            })();
+            match read {
+                Err(_) => break, // no record where the table says: not this function's to judge, leave the log
+                Ok(Some(rec)) if sigil_record::unsupported_record_version(&rec).is_some() => break, // a newer node's block
+                Ok(Some(rec)) if decode_record(&rec).is_some() => break,                           // a real block: done
+                Ok(_) => {}                                                                          // not a block
+            }
+            let (cut, records) = (old_end - off, offsets.len() - keep + 1);
+            if cut > max_cut || records > MAX_UNDECODABLE_TAIL_RECORDS {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!(
+                        "chain.log: the last {records} record(s), {cut} bytes from offset {off}, {OPEN_REFUSED_CORRUPT} \
+                         this node can read — more than a full disk leaves behind; not cutting. The blocks are on the \
+                         network: set the data folder aside and re-sync (sigil-top does this itself on a user node)"
+                    ),
+                ));
+            }
+            keep -= 1;
+        }
+        if keep == offsets.len() {
+            return Ok(());
+        }
+        let new_end = offsets[keep];
+        let dangling = old_end - new_end;
+        let kept = path.with_file_name(format!("chain.log.undecodable-{new_end}"));
+        let mut w = OpenOptions::new().read(true).write(true).open(path)?;
+        w.seek(SeekFrom::Start(new_end))?;
+        std::io::copy(&mut (&mut w).take(dangling), &mut File::create(&kept)?)?;
+        w.set_len(new_end)?;
+        w.sync_all()?;
+        eprintln!(
+            "⚠ chain.log ended in {} record(s) that are not blocks (what a full disk leaves): {dangling} bytes from offset \
+             {new_end} cut off, kept as {} — the log now ends at its last real block",
+            offsets.len() - keep,
+            kept.display()
+        );
+        offsets.truncate(keep);
+        *end = new_end;
         Ok(())
     }
 
@@ -538,13 +676,117 @@ impl ChainLog {
         self.append_bytes(&bytes)
     }
 
-    /// Append a block already serialized to its serde_json bytes (the live path
-    /// reuses the broadcast/gossip bytes — no re-serialize, no clone).
+    /// Append a block already encoded as a record payload (the live path reuses the
+    /// broadcast/gossip bytes — no re-serialize, no clone).
+    ///
+    /// 2026-12-12: a write that fails leaves the file exactly as it was. Until then a record went
+    /// through an 8 KiB `BufWriter`: on a full disk the 4-byte length label stayed in its buffer
+    /// while the body failed, every caller ignores the error (`let _ =`), and the labels were
+    /// written out together once space came back: the scrap that kept a user node rebuilding from
+    /// block 0 (see [`Self::cut_undecodable_tail`]). Now a record is ONE write of label + body
+    /// straight to the file; on failure the file is cut back to the end of the last whole record
+    /// and the record waits in memory. Later appends write the waiting records first, in order, so
+    /// the log never gets a hole. Past [`MAX_BACKLOG_BYTES`] (or when the cut-back itself fails)
+    /// this run writes no more blocks: the file stays a whole prefix of the chain, the node keeps
+    /// running from memory, and the next start catches up from the network.
+    ///
+    /// `Err` = this block is not on disk (yet). Callers may ignore it, as they always have.
     pub fn append_bytes(&mut self, bytes: &[u8]) -> std::io::Result<()> {
-        let lb = (bytes.len() as u32).to_le_bytes();
-        self.writer.write_all(&lb)?;
-        self.writer.write_all(bytes)?;
-        self.writer.flush()?;
+        if self.writes_stopped {
+            return Err(std::io::Error::other(
+                "chain.log: block writes are stopped for this run (see the ⛔ line); restart the node once the disk has room",
+            ));
+        }
+        let mut rec = Vec::with_capacity(4 + bytes.len());
+        rec.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+        rec.extend_from_slice(bytes);
+        // Blocks the disk refused earlier go first, oldest first.
+        let mut caught_up = 0usize;
+        while let Some(waiting) = self.backlog.pop_front() {
+            if let Err(e) = self.write_record(&waiting) {
+                if !self.writes_stopped {
+                    self.backlog.push_front(waiting); // still first in line
+                }
+                return self.keep_for_later(rec, e);
+            }
+            self.backlog_bytes -= waiting.len() as u64;
+            self.note_written(&waiting[4..]);
+            caught_up += 1;
+        }
+        if caught_up > 0 {
+            eprintln!("✓ chain.log: the disk takes blocks again — {caught_up} waiting block(s) written, in order");
+        }
+        if let Err(e) = self.write_record(&rec) {
+            return self.keep_for_later(rec, e);
+        }
+        self.note_written(bytes);
+        Ok(())
+    }
+
+    /// Write one framed record at the end of the log, or put the file back as it was.
+    fn write_record(&mut self, rec: &[u8]) -> std::io::Result<()> {
+        let res = write_fault::write_all(&mut self.writer, rec);
+        if res.is_err() {
+            self.cut_back_failed_write();
+        }
+        res
+    }
+
+    /// After a failed write: cut the file back to the end of the last whole record. Never
+    /// extends it. If even that fails, stop writing for this run, so no record can land after a
+    /// broken one (the next `open` cuts the end itself).
+    fn cut_back_failed_write(&mut self) {
+        let res = (|| -> std::io::Result<()> {
+            let now = self.writer.metadata()?.len();
+            if now < self.bytes_len {
+                return Err(std::io::Error::other(format!("the file is {now} bytes, shorter than the {} it held", self.bytes_len)));
+            }
+            if now > self.bytes_len {
+                self.writer.set_len(self.bytes_len)?;
+            }
+            Ok(())
+        })();
+        if let Err(e) = res {
+            self.stop_writes(&format!("a failed block write could not be cut back ({e})"));
+        }
+    }
+
+    /// A record the disk refused: keep it for later, in order, unless the backlog is full.
+    fn keep_for_later(&mut self, rec: Vec<u8>, e: std::io::Error) -> std::io::Result<()> {
+        if self.writes_stopped {
+            return Err(e);
+        }
+        if self.backlog_bytes + rec.len() as u64 > self.backlog_cap {
+            self.stop_writes(&format!(
+                "the disk has refused blocks for too long ({} waiting, cap {} bytes; last error: {e})",
+                self.backlog.len() + 1,
+                self.backlog_cap
+            ));
+            return Err(e);
+        }
+        if self.backlog.is_empty() {
+            eprintln!(
+                "⚠ chain.log: the disk refused a block ({e}). The file was cut back to its last whole block; the block waits \
+                 in memory and is written, in order, when the disk takes blocks again"
+            );
+        }
+        self.backlog_bytes += rec.len() as u64;
+        self.backlog.push_back(rec);
+        Err(e)
+    }
+
+    fn stop_writes(&mut self, why: &str) {
+        self.writes_stopped = true;
+        self.backlog.clear();
+        self.backlog_bytes = 0;
+        eprintln!(
+            "⛔ chain.log: {why} — no more blocks are written this run. The file ends at a whole block; the node keeps \
+             running from memory and the next start catches up from the network"
+        );
+    }
+
+    /// Bookkeeping for a record that is now on disk: indexes, offsets, `chain.off`.
+    fn note_written(&mut self, bytes: &[u8]) {
         // Sparse height→offset index entry, one per IDX_EVERY blocks. The probe
         // parse + 16-byte write happen on 1/4096 of appends — the hot path is
         // untouched for the other 4095.
@@ -563,7 +805,6 @@ impl ChainLog {
                 self.off_writer = None;
             }
         }
-        Ok(())
     }
 
     /// Read block at `height` from disk (for serving backfill of pruned blocks).
@@ -1336,6 +1577,166 @@ mod tests {
         assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
         assert_eq!(std::fs::metadata(&path).unwrap().len(), whole + 300, "nothing cut");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ── a last record that FITS but is not a block (2026-12-12) ─────────────────────────────
+
+    /// The real damage from a user node (Viktor's, sigil-top 10.8.x on Epsilon). On 9 Nov the disk
+    /// filled while it wrote blocks: the 4-byte length labels landed, the bodies did not, and when
+    /// space came back the labels went out together. The result is one "record" whose length FITS
+    /// inside the file (so the torn-tail cut never fired) but whose 634 bytes are 158 more length
+    /// labels, not a block. `tip_real_height()` then answered None, every snapshot boot fell back to
+    /// a full replay from block 0, and the node kept the network waiting for a rebuild that started
+    /// over on every start. These are those exact 638 bytes (offset 6,814,756,271 of that chain.log).
+    #[test]
+    fn the_full_disk_scrap_from_a_real_node_is_cut_on_open() {
+        const SCRAP: &[u8] = include_bytes!("../testdata/chainlog-full-disk-tail-2026-11-09.bin");
+        assert_eq!((SCRAP.len(), u32::from_le_bytes(SCRAP[..4].try_into().unwrap())), (638, 634), "fixture intact");
+        let blocks = crate::block::__test_chain(101);
+        let dir = fresh_dir("fulldisk");
+        write_log(&dir, &blocks[..100]);
+        let path = dir.join("chain.log");
+        let whole = std::fs::metadata(&path).unwrap().len();
+        OpenOptions::new().append(true).open(&path).unwrap().write_all(SCRAP).unwrap();
+        let mut log = ChainLog::open(&dir).unwrap();
+        assert_eq!(log.tip_real_height(), Some(100), "the last block on disk is readable again");
+        assert_eq!(log.height(), 100, "the scrap is not counted as a block");
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), whole, "cut back to the end of the last real block");
+        assert_eq!(std::fs::read(dir.join(format!("chain.log.undecodable-{whole}"))).unwrap(), SCRAP, "the cut bytes are kept beside the log");
+        log.append(&blocks[100]).unwrap();
+        drop(log);
+        let log = ChainLog::open(&dir).unwrap();
+        assert_eq!((log.height(), log.tip_real_height()), (101, Some(101)));
+        assert_eq!(log.offsets, offsets_by_full_scan(&dir), "later appends land where the index says");
+        assert_eq!(log.open_stats(), (101, 0), "and the next open trusts chain.off again, no rescan");
+        assert_eq!(ChainLog::replay(&dir, |_| {}).unwrap(), 101);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn evidence_files(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.contains(".undecodable-") || n.contains(".torn-"))
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// The write side of the same incident: a full disk must leave no scrap. A write that fails
+    /// part-way is cut back at once, the block waits in memory, and the first append the disk takes
+    /// again writes the waiting blocks first, in order: no hole, no scrap, nothing for `open` to heal.
+    #[test]
+    fn a_failed_write_leaves_no_scrap_and_waiting_blocks_land_in_order() {
+        let blocks = crate::block::__test_chain(13);
+        let dir = fresh_dir("failwrite");
+        let path = dir.join("chain.log");
+        let mut log = ChainLog::open(&dir).unwrap();
+        for b in &blocks[..10] {
+            log.append(b).unwrap();
+        }
+        let whole = std::fs::metadata(&path).unwrap().len();
+        // The label + 3 body bytes reach the disk, then "no space" — twice.
+        write_fault::FAIL_WRITES.with(|c| c.set((2, 7)));
+        assert!(log.append(&blocks[10]).is_err());
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), whole, "cut back at once: no scrap on disk");
+        assert!(log.append(&blocks[11]).is_err(), "still full: the waiting block goes first and fails again");
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), whole);
+        assert_eq!((log.height(), log.backlog.len()), (10, 2), "waiting blocks are not counted as on disk");
+        log.append(&blocks[12]).unwrap();
+        assert_eq!((log.height(), log.backlog.len(), log.backlog_bytes), (13, 0, 0));
+        drop(log);
+        let log = ChainLog::open(&dir).unwrap();
+        assert_eq!(log.open_stats(), (13, 0), "chain.off kept up");
+        assert_eq!(log.offsets, offsets_by_full_scan(&dir));
+        let mut heights = Vec::new();
+        assert_eq!(ChainLog::replay(&dir, |b| heights.push(b.header.height)).unwrap(), 13);
+        assert_eq!(heights, (1..=13).collect::<Vec<u64>>(), "every block once, in order, no hole");
+        assert!(evidence_files(&dir).is_empty(), "nothing for open to heal");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Past the waiting cap this run writes no more blocks, even once the disk takes them again,
+    /// so nothing lands after a hole. The file ends at a whole block; the next run writes on.
+    #[test]
+    fn past_the_waiting_cap_writes_stop_and_the_file_stays_whole() {
+        let blocks = crate::block::__test_chain(12);
+        let dir = fresh_dir("failcap");
+        let path = dir.join("chain.log");
+        let mut log = ChainLog::open(&dir).unwrap();
+        for b in &blocks[..10] {
+            log.append(b).unwrap();
+        }
+        let whole = std::fs::metadata(&path).unwrap().len();
+        log.backlog_cap = 1; // the first refused block already does not fit
+        write_fault::FAIL_WRITES.with(|c| c.set((1, 9)));
+        assert!(log.append(&blocks[10]).is_err());
+        assert!(log.writes_stopped);
+        assert!(log.append(&blocks[11]).is_err(), "stopped for this run although the disk would take it now");
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), whole, "no hole, no scrap: block 11 never lands after a missing 10");
+        drop(log);
+        let mut log = ChainLog::open(&dir).unwrap();
+        assert_eq!((log.height(), log.tip_real_height()), (10, Some(10)), "a whole prefix of the chain");
+        log.append(&blocks[10]).unwrap();
+        log.append(&blocks[11]).unwrap();
+        assert_eq!((log.height(), log.tip_real_height()), (12, Some(12)), "the next run writes on");
+        assert!(evidence_files(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// More non-blocks than a full disk leaves is a damaged log: refused (sigil-top's words), nothing
+    /// cut, offsets untouched. Within the limit every one goes, kept as one evidence file.
+    #[test]
+    fn a_long_run_of_non_blocks_is_refused_and_a_short_one_is_cut() {
+        let dir = fresh_dir("nonblocks");
+        write_log(&dir, &crate::block::__test_chain(10));
+        let path = dir.join("chain.log");
+        let whole = std::fs::metadata(&path).unwrap().len();
+        let mut junk = Vec::new();
+        for _ in 0..3 {
+            junk.extend(96u32.to_le_bytes()); // a label that fits …
+            junk.extend([0xEE; 96]); //          … in front of bytes that are no block
+        }
+        OpenOptions::new().append(true).open(&path).unwrap().write_all(&junk).unwrap();
+        let mut offsets = offsets_by_full_scan(&dir);
+        assert_eq!(offsets.len(), 13, "the scan takes all three for records: they fit");
+        let mut end = whole + 300;
+        let err = ChainLog::cut_undecodable_tail(&path, &mut offsets, &mut end, 256).expect_err("300 > 256 bytes: refuse");
+        assert!(err.to_string().contains(OPEN_REFUSED_CORRUPT), "sigil-top's words: {err}");
+        assert!(err.to_string().contains(&format!("from offset {whole}")), "names the offset: {err}");
+        assert_eq!((offsets.len(), end, std::fs::metadata(&path).unwrap().len()), (13, whole + 300, whole + 300), "nothing cut");
+        ChainLog::cut_undecodable_tail(&path, &mut offsets, &mut end, 512).unwrap();
+        assert_eq!((offsets.len(), end, std::fs::metadata(&path).unwrap().len()), (10, whole, whole));
+        assert_eq!(std::fs::read(dir.join(format!("chain.log.undecodable-{whole}"))).unwrap(), junk);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A block written by a NEWER node is not damage: it stays (the node then says it must be
+    /// upgraded). A record in a known format whose body does not decode is damage: it goes.
+    #[test]
+    fn a_newer_nodes_block_stays_and_a_broken_body_goes() {
+        let blocks = crate::block::__test_chain(100);
+        let frame = |version: u8| {
+            let mut r = vec![REC_MAGIC, version];
+            r.extend(101u64.to_le_bytes());
+            r.extend([0x5A; 40]);
+            r
+        };
+        for (version, kept) in [(9u8, true), (REC_VERSION_V2, false)] {
+            let dir = fresh_dir(if kept { "newer" } else { "brokenbody" });
+            write_log(&dir, &blocks);
+            let whole = std::fs::metadata(dir.join("chain.log")).unwrap().len();
+            ChainLog::open(&dir).unwrap().append_bytes(&frame(version)).unwrap();
+            let log = ChainLog::open(&dir).unwrap();
+            if kept {
+                assert_eq!(log.height(), 101, "a newer node's record is kept");
+                assert!(evidence_files(&dir).is_empty());
+            } else {
+                assert_eq!((log.height(), log.tip_real_height()), (100, Some(100)), "a broken body is cut");
+                assert_eq!(evidence_files(&dir), vec![format!("chain.log.undecodable-{whole}")]);
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     /// 10.7.3 (b): the dense table finds the record in one checked seek — for a log that does not

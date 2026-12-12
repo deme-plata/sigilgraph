@@ -9458,7 +9458,7 @@ dependencies = [
 
 [[package]]
 name = "sigil-top"
-version = "10.8.8"
+version = "10.8.9"
 dependencies = [
  "anyhow",
  "argon2",

@@ -179,7 +179,7 @@ pub(crate) fn no_tools_notice(model: &str, body: &str) -> String {
     let why = serde_json::from_str::<Value>(body).ok()
         .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string))
         .unwrap_or_else(|| body.trim().chars().take(160).collect());
-    format!("🔧 {model} cannot use the SIGIL tools ({why}), so it answers without live numbers from your node. `model mythos` can use them.")
+    format!("🔧 {model} cannot use the SIGIL tools ({why}), so it answers without live numbers from your node. {}.", crate::ai_guard::tools_hint())
 }
 
 pub(crate) fn scope_label(s: Scope) -> &'static str {
@@ -677,6 +677,9 @@ pub(crate) fn chat_agent_at(model: &str, history: &[(String, String)], user: &st
                             mode: flux_moe::RewriteMode, tx: &Sender<StreamEv>) {
     use std::io::BufRead;
     if let flux_moe::AiRoute::Refuse(msg) = route { let _ = tx.send(StreamEv::Whole(msg.clone())); return; }
+    // aiSigned-20261217: with "signed models only" on, a model that is not on SIGIL's signed list gets no request
+    // and no tools. This is the door every question with tools goes through.
+    if let Err(why) = crate::ai_guard::check_model(model) { let _ = tx.send(StreamEv::Whole(why)); return; }
     // The real conversation only: sigil-top's own notices and the user's commands to it are not the model's business
     // (with them the mythos model invented a height instead of calling a tool, 11-26).
     let history_owned = flux_moe::conversation_only(history);

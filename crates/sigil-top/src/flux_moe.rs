@@ -533,6 +533,12 @@ fn mythos_alias(w: &str) -> bool { matches!(w.trim().to_ascii_lowercase().as_str
 /// Any other tag works too (`model <tag>`); models already installed are added to the list.
 pub(crate) const MODEL_OPTIONS: &[&str] = &["gpt-oss:120b", "qwen4", "qwen3.8:27b", "qwen3.5:9b", MYTHOS_TAG, "medgemma2:e4b", "qwen3:8b", "qwen3:4b", "qwen3:1.7b"];
 
+/// aiSigned-20261217: the model the hints name to someone whose model cannot use the SIGIL tools. The ordinary
+/// Qwen 3.5 9B: ollama reports `tools` for it (checked on Epsilon 2026-12-17) and it fits an 8 GB card. Until
+/// this day the hints said `model mythos`, which sent people to the fine-tune with its refusals removed; mythos
+/// stays a choice in the list, with its own plain label.
+pub(crate) const TOOLS_HINT_MODEL: &str = "qwen3.5:9b";
+
 /// What the user typed in the AI tab about the model.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ModelCommand {
@@ -542,6 +548,8 @@ pub(crate) enum ModelCommand {
     Auto,
     /// `model <tag>` or `model <number from the list>`.
     Choose(String),
+    /// aiSigned-20261217: `model signed` (how it stands), `model signed on`, `model signed off`.
+    Signed(Option<bool>),
 }
 
 /// Chat-box words about the model. Deliberately narrow, because this box is also where questions are
@@ -556,7 +564,18 @@ pub(crate) fn parse_model_command(s: &str) -> Option<ModelCommand> {
     if first != "model" && first != "models" {
         return None;
     }
-    match (words.next(), words.next()) {
+    let rest: Vec<&str> = words.collect();
+    // aiSigned-20261217: `model signed`, `model signed on`, `model signed off`. Any other wording after
+    // `signed` stays a message to the AI, like every other sentence that starts with "model".
+    if rest.first().is_some_and(|w| w.eq_ignore_ascii_case("signed")) {
+        return match rest.as_slice() {
+            [_] => Some(ModelCommand::Signed(None)),
+            [_, v] if v.eq_ignore_ascii_case("on") => Some(ModelCommand::Signed(Some(true))),
+            [_, v] if v.eq_ignore_ascii_case("off") => Some(ModelCommand::Signed(Some(false))),
+            _ => None,
+        };
+    }
+    match (rest.first().copied(), rest.get(1).copied()) {
         (None, _) => Some(ModelCommand::List),
         (Some(w), None) => {
             let l = w.to_ascii_lowercase();
@@ -617,7 +636,7 @@ pub(crate) fn resolve_model_choice(arg: &str, options: &[String]) -> Result<Stri
 }
 
 /// `$SIGIL_TOP_HOME` (default `~/.sigil-top/`): where this program keeps its own small files.
-fn top_home_dir() -> std::path::PathBuf {
+pub(crate) fn top_home_dir() -> std::path::PathBuf {
     std::env::var("SIGIL_TOP_HOME").ok().map(std::path::PathBuf::from)
         .or_else(|| std::env::var("HOME").ok().map(|h| std::path::Path::new(&h).join(".sigil-top")))
         .or_else(|| std::env::var("USERPROFILE").ok().map(|h| std::path::Path::new(&h).join(".sigil-top")))
@@ -656,6 +675,12 @@ pub(crate) fn env_model_choice() -> Option<String> {
 
 /// The user's own choice: `SIGIL_AI_MODEL` first, then what `model <tag>` saved. Returns (tag, why).
 pub(crate) fn explicit_model_choice() -> Option<(String, String)> {
+    // aiSigned-20261217: with "signed models only" on, a choice that is not on SIGIL's signed list is not a
+    // choice: setup and the tab fall back to the automatic pick, which comes from that list.
+    explicit_model_choice_unchecked().filter(|(tag, _)| crate::ai_guard::check_model(tag).is_ok())
+}
+
+fn explicit_model_choice_unchecked() -> Option<(String, String)> {
     if let Some(forced) = env_model_choice() {
         let why = format!("SIGIL_AI_MODEL={forced} (your explicit choice)");
         return Some((forced, why));
@@ -776,6 +801,8 @@ fn machine_text(hw: &Hardware, free_ram: Option<u64>) -> String {
 pub(crate) fn model_list_text(installed: &[String], current: Option<&str>, hw: &Hardware, free_ram: Option<u64>) -> String {
     let mut out = format!("Models flux-moe can use ({}):\n", machine_text(hw, free_ram));
     let in_use = |t: &str| current.is_some_and(|c| c.eq_ignore_ascii_case(t));
+    // aiSigned-20261217: while "signed models only" is on, each row says whether it is on the signed list.
+    let signed = crate::ai_guard::ListView::now();
     for (i, tag) in model_options(installed).iter().enumerate() {
         let need = approx_model_bytes(tag);
         let size = need.map_or_else(|| "size unknown".to_string(), |n| format!("needs ~{}", gib_text(n)));
@@ -801,7 +828,7 @@ pub(crate) fn model_list_text(installed: &[String], current: Option<&str>, hw: &
                 _ => "",
             }
         } else { "" };
-        out.push_str(&format!("{mark}{:>2}. {tag} · {size} · {state} · {fit}{tools}\n", i + 1));
+        out.push_str(&format!("{mark}{:>2}. {tag} · {size} · {state} · {fit}{tools}{}\n", i + 1, signed.row_mark(tag)));
         if tag.eq_ignore_ascii_case(MYTHOS_TAG) {
             out.push_str("      mythos: Qwen 3.5 9B \"Claude Mythos\" fine-tune, refusals removed. Built here from a community upload and repaired so it runs and can use the SIGIL tools.\n");
         }
@@ -809,7 +836,9 @@ pub(crate) fn model_list_text(installed: &[String], current: Option<&str>, hw: &
     // Which SIGIL tools (the node's MCP surface) a model marked "tools ✓" gets here: all on this device, fewer off it.
     let granted = crate::ai_tools::granted_scopes(!ollama_is_local(), std::env::var("SIGIL_AI_REMOTE_SCOPES").ok().as_deref());
     out.push_str(&format!("🔧 a model with tools ✓ can call these SIGIL tools here (MCP): {} — actions ask you first.\n", tool_names_text(&granted)));
-    out.push_str("Type `model 1`, `model mythos` or `model gpt-oss:120b` to switch, `model auto` to let sigil-top choose. Nothing downloads until you say yes.");
+    out.push_str(&signed.footer());
+    out.push('\n');
+    out.push_str(&format!("Type `model 1`, `model {TOOLS_HINT_MODEL}` or `model gpt-oss:120b` to switch, `model auto` to let sigil-top choose. Nothing downloads until you say yes."));
     out
 }
 
@@ -1099,7 +1128,7 @@ pub(crate) fn abilities_line(caps: &Caps, granted: &[crate::ai_tools::Scope]) ->
     }).collect();
     let tools = match caps {
         Caps::Known(_) if caps.has("tools") => format!("🔧 MCP tools ✓ it can call {total} SIGIL tools ({})", parts.join(" · ")),
-        Caps::Known(_) => "🔧 no tool support: it answers from what it knows and cannot read live numbers from your node (`model mythos` can)".to_string(),
+        Caps::Known(_) => format!("🔧 no tool support: it answers from what it knows and cannot read live numbers from your node ({})", crate::ai_guard::tools_hint()),
         Caps::Checking => "🔧 checking what this model can do…".to_string(),
         Caps::Unknown => format!("🔧 {total} SIGIL tools offered (this ollama does not say whether the model can use them)"),
     };
@@ -1289,6 +1318,8 @@ pub(crate) fn chat(model: &str, history: &[(String, String)], user: &str, extra_
     // SIGIL Veil: only when the model is OFF this machine (SIGIL_OLLAMA_ALLOW_REMOTE).
     let route = current_ai_route();
     if let AiRoute::Refuse(msg) = &route { return Err(msg.clone()); }
+    // aiSigned-20261217: with "signed models only" on, a model that is not on SIGIL's signed list gets no request.
+    crate::ai_guard::check_model(model)?;
     let veil = if ollama_is_local() { None } else { Some(veil_outbound(&mut messages, &route_label(&ollama_base(), &route), Some(&veil_ledger_path()))?) };
 
     // No `think` key unless the user explicitly asked for one: measured, forcing it
@@ -1475,6 +1506,8 @@ pub(crate) fn chat_stream(model: &str, history: &[(String, String)], user: &str,
     messages.push(serde_json::json!({"role":"user","content":user}));
     let route = current_ai_route();
     if let AiRoute::Refuse(msg) = &route { let _ = tx.send(StreamEv::Whole(msg.clone())); return; }
+    // aiSigned-20261217: with "signed models only" on, a model that is not on SIGIL's signed list gets no request.
+    if let Err(why) = crate::ai_guard::check_model(model) { let _ = tx.send(StreamEv::Whole(why)); return; }
     let veil = if ollama_is_local() {
         None
     } else {
@@ -2920,5 +2953,12 @@ mod bare_model_tests {
         // the old forms still work
         assert_eq!(parse_model_command("model qwen3.5:9b"), Some(ModelCommand::Choose("qwen3.5:9b".into())));
         assert_eq!(parse_model_command("model"), Some(ModelCommand::List));
+        // aiSigned-20261217: the switch has three wordings, and a question about signing stays a question
+        assert_eq!(parse_model_command("model signed"), Some(ModelCommand::Signed(None)));
+        assert_eq!(parse_model_command("model signed on"), Some(ModelCommand::Signed(Some(true))));
+        assert_eq!(parse_model_command("/model Signed OFF"), Some(ModelCommand::Signed(Some(false))));
+        assert_eq!(parse_model_command("model signed by whom?"), None);
+        assert_eq!(parse_model_command("model signed maybe"), None);
+        assert_eq!(parse_model_command("model signed on now please"), None);
     }
 }

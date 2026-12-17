@@ -376,6 +376,8 @@ pub(crate) fn chat_agent_claude_at(model: &str, history: &[(String, String)], us
                                    rewriter: Option<&flux_moe::Rewriter>, mode: flux_moe::RewriteMode, tx: &Sender<StreamEv>) {
     use std::io::BufRead;
     if let AiRoute::Refuse(msg) = route { let _ = tx.send(StreamEv::Whole(msg.clone())); return; }
+    // aiSigned-20261217: with "signed models only" on, a model at Anthropic is not on SIGIL's signed list either.
+    if let Err(why) = crate::ai_guard::check_model(model) { let _ = tx.send(StreamEv::Whole(why)); return; }
     let started = Instant::now();
     let history_owned = flux_moe::conversation_only(history);
     let history = history_owned.as_slice();

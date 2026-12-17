@@ -68,6 +68,12 @@ pub(crate) struct AiManifest {
     /// the last rungs (a `qwen3` tag still pulls on an ollama too old for `qwen3.5`).
     #[serde(default)]
     pub models: Vec<String>,
+    /// aiSigned-20261217: models the list APPROVES without putting them on the ladder. With `model signed on`
+    /// the user may choose one of these; auto-setup never picks one by itself, because it reads the ladder only.
+    /// So a model can be allowed without becoming anybody's automatic choice. Clients older than this field
+    /// ignore it.
+    #[serde(default)]
+    pub approved: Vec<String>,
     #[serde(default)]
     pub installers: std::collections::BTreeMap<String, Installer>,
 }
@@ -123,8 +129,12 @@ pub(crate) fn target_key() -> &'static str {
 /// Fetch + signature-verify the AI manifest. Fail-closed: an unsigned or
 /// mis-signed manifest is an `Err`, never a default.
 pub(crate) fn fetch_manifest(base: &str) -> Result<AiManifest, String> {
-    let body = crate::release::fetch_signed_text(base, MANIFEST_NAME)?;
-    parse_manifest(&body)
+    let (body, sig) = crate::release::fetch_signed_text_and_sig(base, MANIFEST_NAME)?;
+    let manifest = parse_manifest(&body)?;
+    // aiSigned-20261217: keep the checked list with its signature, so `model signed on` can ask "is this model
+    // on the signed list?" later without the network. Only a list that passed both checks is kept.
+    crate::ai_guard::remember_list(&body, &sig);
+    Ok(manifest)
 }
 
 pub(crate) fn parse_manifest(body: &str) -> Result<AiManifest, String> {
@@ -1485,7 +1495,7 @@ mod repair_tests {
     #[test]
     fn a_model_without_tools_is_named_not_hidden() {
         let n = crate::ai_tools::no_tools_notice("chatgpt1/x:latest", r#"{"error":"registry.ollama.ai/chatgpt1/x:latest does not support tools"}"#);
-        assert!(n.contains("cannot use the SIGIL tools (registry.ollama.ai/chatgpt1/x:latest does not support tools)") && n.contains("model mythos"), "{n}");
+        assert!(n.contains("cannot use the SIGIL tools (registry.ollama.ai/chatgpt1/x:latest does not support tools)") && n.contains("`model qwen3.5:9b` can use the tools.") && !n.contains("mythos"), "{n}");
         assert!(crate::ai_tools::no_tools_notice("m", "not json").contains("(not json)"));
     }
 

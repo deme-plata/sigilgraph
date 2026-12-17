@@ -1,0 +1,12 @@
+{
+  "product": "sigil-ai", "ollama_version": "0.33.2",
+  "default_model": "qwen3:8b", "fallback_model": "qwen3:4b", "small_model": "qwen3:1.7b",
+  "verify": "sha256 below are Ollama's OWN published checksums (https://github.com/ollama/ollama/releases/download/v0.33.2/sha256sum.txt); the client refuses any size/hash mismatch",
+  "installers": {
+    "windows-x64": { "url": "https://github.com/ollama/ollama/releases/download/v0.33.2/OllamaSetup.exe",            "sha256": "5a91c1cf92480e28a84cd99e437219be719df5a50d5fa0fd5fe5b5c4a122f506", "size_bytes": 1565765264, "args": ["/VERYSILENT", "/NORESTART"] },
+    "linux-x64":   { "url": "https://github.com/ollama/ollama/releases/download/v0.33.2/ollama-linux-amd64.tar.zst", "sha256": "9785247dea264d9072f09f6c9c0eb4b8e666892826a3d8388eba3e8fb9ed1db9", "size_bytes": 1422262024, "args": [] },
+    "macos":       { "url": "https://github.com/ollama/ollama/releases/download/v0.33.2/ollama-darwin.tgz",          "sha256": "5751e296a2cd545939bdd51b700de0c20d319f0e723c9d7f48bebb5ab0b731d4", "size_bytes": 158573526, "args": [] },
+    "linux-arm64": { "url": "https://github.com/ollama/ollama/releases/download/v0.33.2/ollama-linux-arm64.tar.zst", "sha256": "6c648fd62bc8ea18d19aeb0900a03ff2d6a1fc830d901348d070fb93aca4630e", "size_bytes": 1543307550, "args": [] }
+  },
+  "updated": 1788635803
+}

@@ -258,6 +258,32 @@ pub(crate) fn fetch_signed_text(base: &str, name: &str) -> Result<String, String
     Ok(body)
 }
 
+/// aiSigned-20261217: [`fetch_signed_text`], and the signature that passed comes back with the body, so a
+/// caller can keep both on disk and check them again later without the network. Same rule: no body without
+/// a valid signature from the pinned key.
+pub(crate) fn fetch_signed_text_and_sig(base: &str, name: &str) -> Result<(String, String), String> {
+    let bust = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs()).unwrap_or(0);
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .min_tls_version(reqwest::tls::Version::TLS_1_2)
+        .user_agent(concat!("sigil-top/", env!("CARGO_PKG_VERSION")))
+        .build().map_err(|e| format!("client init: {e}"))?;
+    let body = client.get(format!("{base}/{name}?t={bust}")).send()
+        .and_then(|r| r.error_for_status()).and_then(|r| r.text())
+        .map_err(|e| format!("{name}: {e}"))?;
+    let sig_hex = client.get(format!("{base}/{name}{RELEASE_SIG_SUFFIX}?t={bust}")).send()
+        .and_then(|r| r.error_for_status()).and_then(|r| r.text())
+        .map_err(|e| format!("{name}: no signature ({e}) — refusing"))?;
+    check_release_sig(name, body.as_bytes(), &sig_hex)?;
+    Ok((body, sig_hex.trim().to_string()))
+}
+
+/// The pinned release key, in hex: for a signed file kept on disk and checked again offline.
+pub(crate) fn release_pubkey_hex() -> &'static str {
+    RELEASE_SIGN_PUBKEY_HEX
+}
+
 /// Fetch the live release manifest (short timeout — runs on the UI thread). `None`
 /// if the channel is unreachable or malformed.
 pub(crate) fn fetch_latest() -> Result<Release, String> {

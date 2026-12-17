@@ -108,6 +108,9 @@ flux-moe = { path = "../../../flux/crates/flux-moe", default-features = false }
 # v0.6.0: P2P mesh + swarm coordination + content-addressed version control
 flux-p2p = { path = "../../../flux/crates/flux-p2p" }
 flux-rev = { path = "../../../flux/crates/flux-rev" }
+# aiSigned-20261217: "run only what its maker signed". Checks a signed list and says whether a name is on it;
+# pure (no network, no files), ed25519 + blake3 only. First user: the AI tab's `model signed on`.
+flux-guardian = { path = "../../../flux/crates/flux-guardian" }
 # v0.7.6: content-addressed block backfill (BLAKE3, verify-don't-trust) — closes the
 # gossip-only "can't backfill history" gap. The real history-sync behind [F].
 flux-sync = { path = "../../../flux/crates/flux-sync" }

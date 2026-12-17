@@ -1418,6 +1418,11 @@ fn ai_model_command(app: &mut App, cmd: flux_moe::ModelCommand) {
         app.ai_msgs.push(("assistant".to_string(), text));
         return;
     }
+    // aiSigned-20261217: `model signed [on|off]` sets the switch (a small file, nothing else) and says how it stands.
+    if let ModelCommand::Signed(want) = cmd {
+        app.ai_msgs.push(("assistant".to_string(), crate::ai_guard::signed_command(want, app.ai_model.as_deref())));
+        return;
+    }
     let refuse = if app.ai_setup_running {
         Some("Setup is still running, progress is above. Try again when it finishes.".to_string())
     } else {
@@ -1447,6 +1452,12 @@ fn ai_model_command(app: &mut App, cmd: flux_moe::ModelCommand) {
             return;
         }
     };
+    // aiSigned-20261217: with "signed models only" on, a model that is not on SIGIL's signed list is refused
+    // here, before any download or load, with the list and both ways out in the sentence.
+    if let Err(why) = crate::ai_guard::check_model(&tag) {
+        app.ai_msgs.push(("assistant".to_string(), why));
+        return;
+    }
     // 10.8.4: Claude runs at Anthropic with the pasted key: no download, no memory check.
     if crate::claude_ai::is_claude_model(&tag) {
         let tag = crate::claude_ai::resolve_alias(&tag);

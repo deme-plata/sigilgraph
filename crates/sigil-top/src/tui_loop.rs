@@ -784,13 +784,12 @@ pub(crate) fn run_tui(cfg: Config) -> std::io::Result<()> {
                                     // zero-prompt server (SIGIL_MINE_SEED-backed :9800) never went
                                     // away, headless just never pointed at it. Offer the tunnel
                                     // that actually reaches it, alongside the remote fallback.
-                                    let fallback = wallet_ui::headless_wallet_view_url();
-                                    app.toast = match wallet_ui::ssh_tunnel_hint(&wallet_ui::shown_wallet_link(&url)) {
-                                        // 10.8.3 (Viktor 12-04): the public link is a read-only VIEW of a public address, not a
-                                        // login. Say so, and lead with the route to the real wallet.
-                                        Some(hint) => format!("🔐 {hint}\n👁 public view, read-only (anyone with it sees the same public numbers; nobody can spend from it): {fallback}").into(),
-                                        None => format!("👁 public view of this computer's address, read-only — anyone with the link sees the same public numbers; it is not a login and nobody can spend from it:  {fallback}").into(),
-                                    };
+                                    // 10.8.3 (Viktor 12-04): the public link is a read-only VIEW, not a login.
+                                    // 12-19 (Viktor: "hard to get access to my mining rewards"): lead with the plain,
+                                    // copy-ready way to SPEND (a tunnel on local port 9810, so it never clashes with a
+                                    // sigil-top on the user's own computer), the read-only link last.
+                                    let short_ok = wallet_ui::short_link_works(&miner_wallet());
+                                    app.toast = wallet_ui::remote_wallet_toast_here(short_ok).into();
                                     app.toast_sticky = true;
                                 }
                             }

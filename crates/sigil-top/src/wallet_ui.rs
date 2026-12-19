@@ -51,23 +51,73 @@ pub(crate) fn headless_wallet_view_url() -> String {
 /// A headless (SSH, no DISPLAY) session can still reach that exact server:
 /// `:9800` binds `127.0.0.1` only, deliberately, because it holds a signing
 /// key — so the way in is an SSH local port-forward, never exposing the port
-/// itself. Returns `None` when no seed is configured: there would be nothing
-/// zero-prompt to tunnel to, and offering the tunnel would just relocate the
-/// same recovery-phrase prompt to a different browser tab.
-pub(crate) fn ssh_tunnel_hint(link: &str) -> Option<String> {
-    crate::miner_seed()?;
+/// itself. The tunnel is offered only when a seed is configured: without one there
+/// would be nothing zero-prompt to tunnel to, and offering the tunnel would just
+/// relocate the same recovery-phrase prompt to a different browser tab.
+///
+/// 12-19 (Viktor: "i find it hard to get access to my mining rewards"): the old one-line hint
+/// ("zero-prompt signing is running locally — from your OWN device: ssh -L 9800:…") sat above a
+/// clickable read-only link, said nothing about spending, and its port 9800 is the one a
+/// sigil-top on the user's OWN computer already holds — so the tunnel either failed to open or
+/// landed in that other wallet. [`remote_wallet_toast`] replaces it.
+pub(crate) const TUNNEL_LOCAL_PORT: u16 = 9810;
+
+/// The [W] message when no browser can be opened here (SSH / terminal only). PURE, so the
+/// tests need no environment: everything it reads is passed in.
+///
+/// * `has_key` — this computer holds the key for `addr` ([`crate::miner_seed`] is set), so the
+///   local wallet server can spend for it. Only then is the tunnel offered: without a key there
+///   is nothing on this side that could sign.
+/// * `ssh_connection` — the `SSH_CONNECTION` value, `"<client ip> <client port> <server ip>
+///   <server port>"`. Fields 3 and 4 are the address and port this session came in on, so the
+///   printed command is the one that reaches THIS computer. The client's own address (field 1)
+///   is never printed.
+/// * `short_ok` — this server answers `/w` (see [`short_link_works`]); else the full `/?addr=`.
+///
+/// Order, for a person reading it once: what to do to spend (the command alone on its row, so
+/// the terminal never wraps it in the middle), what then to open, and the read-only link last.
+pub(crate) fn remote_wallet_toast(
+    has_key: bool,
+    user: &str,
+    ssh_connection: Option<&str>,
+    short_ok: bool,
+    addr: &str,
+    view_url: &str,
+) -> String {
+    let view = format!("👁 read-only view (anyone can open it, nobody can spend from it): {view_url}");
+    if !has_key {
+        return format!("{view}\nThis computer holds no key for that address: spend from the wallet that has its recovery words.");
+    }
+    let mut fields = ssh_connection.unwrap_or_default().split_whitespace().skip(2);
+    let host = fields.next().unwrap_or("<this computer's address>");
+    let port = match fields.next() {
+        Some(p) if p != "22" && p.bytes().all(|b| b.is_ascii_digit()) => format!("-p {p} "),
+        _ => String::new(),
+    };
+    let local = TUNNEL_LOCAL_PORT;
+    let open = if short_ok { format!("http://localhost:{local}/w") } else { format!("http://localhost:{local}/?addr={addr}") };
+    format!(
+        "💰 To spend from your own browser, run this in a NEW window on YOUR computer:\n\
+         ssh {port}-L {local}:localhost:{WALLET_PORT} {user}@{host}\n\
+         keep it open, then open {open} : your full wallet, signed here, no recovery words.\n\
+         {view}"
+    )
+}
+
+/// [`remote_wallet_toast`] for this process: reads the key, the user and the SSH session here.
+pub(crate) fn remote_wallet_toast_here(short_ok: bool) -> String {
     let user = std::env::var("USER").ok()
         .or_else(|| std::env::var("LOGNAME").ok())
         .unwrap_or_else(|| "<user>".into());
-    // SSH_CONNECTION = "<client ip> <client port> <server ip> <server port>" —
-    // the 3rd field is the address THIS session was actually reached through,
-    // more reliable than guessing a hostname.
-    let host = std::env::var("SSH_CONNECTION").ok()
-        .and_then(|s| s.split_whitespace().nth(2).map(str::to_string))
-        .unwrap_or_else(|| "<this-machine>".into());
-    Some(format!(
-        "zero-prompt signing is running locally — from your OWN device: ssh -L 9800:localhost:9800 {user}@{host}  then open {link}"
-    ))
+    let ssh = std::env::var("SSH_CONNECTION").ok();
+    remote_wallet_toast(
+        crate::miner_seed().is_some(),
+        &user,
+        ssh.as_deref(),
+        short_ok,
+        &crate::miner_wallet(),
+        &headless_wallet_view_url(),
+    )
 }
 
 /// 10.4.39: the short form of the [W] link — `http://localhost:9800/w`, 23 characters. The
@@ -651,5 +701,54 @@ mod windows_browser_tests {
         for (bin, _) in super::PRIVATE_BROWSERS_WIN {
             assert!(!super::windows_browser_relpaths(bin).is_empty(), "{bin} has no install path");
         }
+    }
+
+    // ── [W] over SSH (12-19): the way to SPEND comes first, ready to copy ──────────────────────
+    const ADDR: &str = "c4dfe8f9844c82678e942cbd58ebb560f28d3643cfe4375ee3401199dbc0ff07";
+    const VIEW: &str = "https://sigilgraph.org/sigil-wallet-tron-embedded.html?addr=c4dfe8f9844c82678e942cbd58ebb560f28d3643cfe4375ee3401199dbc0ff07";
+
+    #[test]
+    fn remote_w_leads_with_a_tunnel_on_9810_to_this_computer() {
+        let t = super::remote_wallet_toast(true, "root", Some("203.0.113.7 51234 89.149.241.126 22"), true, ADDR, VIEW);
+        let lines: Vec<&str> = t.lines().collect();
+        assert!(lines[0].contains("To spend"), "first line must say how to spend: {t}");
+        assert_eq!(lines[1], "ssh -L 9810:localhost:9800 root@89.149.241.126", "the command alone on its line: {t}");
+        assert!(lines[2].contains("http://localhost:9810/w"), "{t}");
+        assert!(lines.last().unwrap().contains(VIEW) && lines.last().unwrap().contains("nobody can spend"), "read-only link last: {t}");
+        assert!(!lines[..3].iter().any(|l| l.contains(VIEW)), "the read-only link must not come first: {t}");
+        assert!(!t.contains("203.0.113.7"), "the user's own address is never printed: {t}");
+        // the local port is never 9800: a sigil-top on the user's own computer already holds it
+        assert!(!t.contains("-L 9800:"), "{t}");
+    }
+
+    #[test]
+    fn remote_w_names_a_non_standard_ssh_port_and_falls_back_to_the_full_link() {
+        let t = super::remote_wallet_toast(true, "viktor", Some("203.0.113.7 51234 199.19.76.102 2222"), false, ADDR, VIEW);
+        assert!(t.contains("\nssh -p 2222 -L 9810:localhost:9800 viktor@199.19.76.102\n"), "{t}");
+        assert!(t.contains(&format!("http://localhost:9810/?addr={ADDR}")), "{t}");
+        // a malformed port field is ignored rather than pasted into a command
+        let t = super::remote_wallet_toast(true, "viktor", Some("a b 10.0.0.1 22;rm"), true, ADDR, VIEW);
+        assert!(t.contains("\nssh -L 9810:localhost:9800 viktor@10.0.0.1\n"), "{t}");
+    }
+
+    #[test]
+    fn remote_w_without_a_key_offers_no_tunnel() {
+        let t = super::remote_wallet_toast(false, "root", Some("203.0.113.7 51234 89.149.241.126 22"), true, ADDR, VIEW);
+        assert!(!t.contains("ssh "), "nothing here could sign, so no tunnel: {t}");
+        assert!(t.contains(VIEW) && t.contains("nobody can spend") && t.contains("no key"), "{t}");
+        // no SSH session at all (a local console without a display): a placeholder, never a wrong address
+        let t = super::remote_wallet_toast(true, "root", None, true, ADDR, VIEW);
+        assert!(t.contains("root@<this computer's address>"), "{t}");
+    }
+
+    /// The footer shows at most `TOAST_MAX_ROWS` rows: the whole message must fit on an ordinary
+    /// 100-column terminal, and the command must stay on ONE row so a copy takes all of it.
+    #[test]
+    fn remote_w_fits_the_footer_and_never_splits_the_command() {
+        let t = super::remote_wallet_toast(true, "root", Some("203.0.113.7 51234 89.149.241.126 22"), true, ADDR, VIEW);
+        let rows = crate::tabs_ui::wrap_toast(&t, 100);
+        assert!(rows.len() <= crate::tabs_ui::TOAST_MAX_ROWS && !rows.last().unwrap().ends_with('…'), "{rows:#?}");
+        assert!(rows.iter().any(|r| r.trim() == "ssh -L 9810:localhost:9800 root@89.149.241.126"), "{rows:#?}");
+        assert!(rows.iter().any(|r| r.contains("https://sigilgraph.org/")), "the read-only link is still shown: {rows:#?}");
     }
 }

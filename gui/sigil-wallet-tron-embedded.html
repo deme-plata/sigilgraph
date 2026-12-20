@@ -2057,22 +2057,11 @@ document.addEventListener('click',function(e){ if(!e.target.closest('#wsearchWra
   // send, forever, no matter how many times it was entered. Reported as
   // "i've just logged in using the same mnemonic, now it asks me twice".
   //
-  // The gate now appends `#s=<seed>` on redirect; we consume it, persist it to THIS
-  // origin, and strip it from the URL immediately so it never lingers in the address
-  // bar, history, or a copy-pasted link. A URL FRAGMENT is used deliberately: fragments
-  // are never sent to the server, so the seed does not appear in any access log.
-  function sigilAdoptSeedFromHash(){
-    try{
-      var h = location.hash || '';
-      var m = h.match(/[#&]s=([0-9a-zA-Z ]+)/);
-      if(!m) return;
-      var val = decodeURIComponent(m[1]).trim();
-      if(val) localStorage.setItem('sigil-wallet-mnemonic', val);
-      // strip the fragment without adding a history entry
-      history.replaceState(null, '', location.pathname + location.search);
-    }catch(e){}
-  }
-  try{ sigilAdoptSeedFromHash(); }catch(e){}
+  // 2026-12-20 (hashseed-20261220): the planned `#s=<seed>` hand-off was never needed (the gate
+  // redirects on the SAME origin since 2026-08-26), so the receiving half is removed: a secret is
+  // never taken from a link. A link that still carries #s= only has the fragment cleaned out of
+  // the address bar, so a key in an old link does not linger in the history.
+  (function(){ try{ if(/[#&]s=/.test(location.hash || '')) history.replaceState(null, '', location.pathname + location.search); }catch(e){} })();
   try{ sigilAdoptLocal(sigilLoadSecret()); }catch(e){}
   // Hand the seed to the LOCAL signer (:9800) once, so it can sign without ever
   // prompting again. No-op on a hosted origin: the fetch is same-origin and relative,

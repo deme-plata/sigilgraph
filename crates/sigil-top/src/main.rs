@@ -189,7 +189,8 @@ const SELF_TARGET: &str = if cfg!(all(windows, feature = "gpu")) { "windows-x64-
     else if cfg!(feature = "gpu") { "linux-x64-gpu" }
     else { "linux-x64" };
 /// Live testnet feed (same source flux-node.html uses): status + tip + block stream.
-const DEFAULT_FEED: &str = "https://sigilgraph.fluxapp.xyz/sigil-status.json";
+/// 2026-12-20 (10.8.11): sigilgraph.org, SIGIL's home (was the fluxapp copy of a file in Quillon's web root).
+const DEFAULT_FEED: &str = "https://sigilgraph.org/sigil-status.json";
 /// v0.38: flux-rev SOURCE provenance, stamped at release-build time via
 /// `SIGIL_TOP_FLUX_REV=$(flux-rev snapshot crates/sigil-top)` -> the BLAKE3
 /// `full:` content address of the source tree this binary was built from.

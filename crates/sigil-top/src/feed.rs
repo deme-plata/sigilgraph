@@ -76,12 +76,13 @@ pub(crate) fn fetch_best(cfg: &Config) -> (NodeStatus, bool, &'static str) {
     // `updated` stamp is >15 min old loses to any fresh mirror; the freshest stale
     // copy is still used when NOTHING is fresh (better an old tip than none).
     let mut stale_best: Option<NodeStatus> = None;
+    // 2026-12-20 (10.8.11): sigilgraph.org first (SIGIL's home); the fluxapp and quillon.xyz copies come from a
+    // Quillon web root and stay as fallbacks. The plain-HTTP :8099 mirror is gone: that server was retired on
+    // 2026-08-17 and only cost a timeout whenever the others hiccuped.
     for url in [cfg.feed.as_str(),
+                "https://sigilgraph.org/sigil-status.json",
                 "https://sigilgraph.fluxapp.xyz/sigil-status.json",
-                "https://quillon.xyz/sigil-status.json",
-                // v7.0.26: plain-HTTP :8099 mirror — the port mining provably reaches
-                // on networks that filter the app's HTTPS (the OFFLINE-badge saga).
-                "http://sigilgraph.quillon.xyz:8099/sigil-status.json"] {
+                "https://quillon.xyz/sigil-status.json"] {
         if let Some((st, _b)) = fetch_feed(url) {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

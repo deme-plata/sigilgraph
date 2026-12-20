@@ -113,6 +113,12 @@ pub(crate) fn resolve_ollama_base(configured: Option<&str>, allow_remote: bool) 
 
 pub(crate) fn ollama_base() -> String {
     let configured = std::env::var("SIGIL_OLLAMA").ok();
+    // aiOwnStore-20261212: sigil-top's own Ollama, once it moved its models to a roomier drive (ai_store).
+    if configured.as_deref().map_or(true, |c| c.trim().is_empty()) {
+        if let Some(s) = crate::ai_store::active() {
+            return s.base_url();
+        }
+    }
     let allow_remote = matches!(std::env::var("SIGIL_OLLAMA_ALLOW_REMOTE").as_deref(), Ok("1"));
     let (base, warning) = resolve_ollama_base(configured.as_deref(), allow_remote);
     if let Some(w) = warning {
@@ -175,7 +181,102 @@ pub(crate) fn chat_num_ctx(payload_chars: usize) -> u32 {
 /// `options.num_ctx` for a chat body built from `messages` (and `tools`, if any).
 pub(crate) fn chat_options(messages: &[serde_json::Value], tools: Option<&serde_json::Value>) -> serde_json::Value {
     let chars = serde_json::to_string(messages).map_or(0, |s| s.len()) + tools.and_then(|t| serde_json::to_string(t).ok()).map_or(0, |s| s.len());
-    serde_json::json!({ "num_ctx": chat_num_ctx(chars) })
+    options_at(chat_num_ctx(chars), GPU.step())
+}
+
+// ── The graphics-memory ladder (gpuLadder-20261220, 10.8.11) ─────────────────────────────────────────────
+//
+// Viktor's RTX 2080 (8 GB) on 2026-12-12: "cudaMalloc failed … CUDA0 buffer of size 2415919104 … kv cache". The
+// window chat_num_ctx asked for (16,384 tokens for his ~5.2k-token prompt) did not fit beside the model, and the AI
+// tab gave up. A smaller window usually fits; the processor always does (slower). So on a GRAPHICS-memory error the
+// request goes again one step lower, and the step is kept for the rest of the run: only the first failure costs a
+// retry. A shortage of the machine's own memory (RAM) is NOT this case — moving work to the processor would need MORE
+// of it — so that error is reported as it is.
+
+/// The smaller window of step 1: room for the AI tab's ~5k-token prompt plus an answer.
+pub(crate) const GPU_SMALL_CTX: u32 = 8192;
+
+/// How far the requests have stepped down this run: 0 = as sized, 1 = the smaller window, 2 = on the processor.
+pub(crate) struct GpuLadder(std::sync::atomic::AtomicU8);
+
+impl GpuLadder {
+    pub(crate) const fn new() -> Self { Self(std::sync::atomic::AtomicU8::new(0)) }
+    pub(crate) fn step(&self) -> u8 { self.0.load(std::sync::atomic::Ordering::Relaxed) }
+    /// One step lower; the plain line saying what happens now, or None at the bottom (already on the processor).
+    pub(crate) fn step_down(&self) -> Option<&'static str> {
+        use std::sync::atomic::Ordering::Relaxed;
+        let before = self.0.fetch_update(Relaxed, Relaxed, |s| (s < 2).then_some(s + 1)).ok()?;
+        Some(step_text(before + 1))
+    }
+    /// The plain line for the step in use, when it is not the normal one.
+    pub(crate) fn note(&self) -> Option<&'static str> {
+        match self.step() { 0 => None, s => Some(step_text(s)) }
+    }
+}
+
+/// This run's ladder (one machine, one graphics card).
+pub(crate) static GPU: GpuLadder = GpuLadder::new();
+
+/// Pure: the plain line for a step.
+pub(crate) fn step_text(step: u8) -> &'static str {
+    match step {
+        0 => "the model runs on the graphics card with the window it needs",
+        1 => "the graphics card had too little free memory for the large window, so flux-moe uses a smaller one (8,192 tokens)",
+        _ => "the graphics card had too little free memory even for the smaller window, so flux-moe runs the model on the processor (slower, but it works)",
+    }
+}
+
+/// Pure: the options for a window of `ctx` tokens at graphics-memory step `step`.
+pub(crate) fn options_at(ctx: u32, step: u8) -> serde_json::Value {
+    match step {
+        0 => serde_json::json!({ "num_ctx": ctx }),
+        1 => serde_json::json!({ "num_ctx": ctx.min(GPU_SMALL_CTX) }),
+        _ => serde_json::json!({ "num_ctx": ctx.min(GPU_SMALL_CTX), "num_gpu": 0 }),
+    }
+}
+
+/// Pure: is this Ollama error the GRAPHICS CARD running out of memory? (The machine's own memory is not: see above.)
+pub(crate) fn is_gpu_out_of_memory(detail: &str) -> bool {
+    let d = detail.to_ascii_lowercase();
+    if d.contains("cudamalloc") {
+        return true;
+    }
+    let card = ["cuda", "vram", "gpu", "rocm", "metal", "vulkan", "device memory"].iter().any(|w| d.contains(w));
+    let short = ["out of memory", "failed to allocate", "unable to allocate", "insufficient memory", "not enough memory", "allocation failed"]
+        .iter().any(|w| d.contains(w));
+    card && short
+}
+
+/// Send `body` again, one graphics-memory step lower at a time, while Ollama keeps answering "the graphics card is out
+/// of memory". `first` = the status and text of the failure that started it. Ok(response) on the first success; Err(the
+/// plain reason) when another error comes or the bottom step fails too. Other keys of `options` are kept.
+pub(crate) fn resend_lower<F>(
+    ladder: &GpuLadder,
+    body: &serde_json::Value,
+    first: (reqwest::StatusCode, String),
+    model: &str,
+    mut send: F,
+) -> Result<reqwest::blocking::Response, String>
+where
+    F: FnMut(&serde_json::Value) -> Result<reqwest::blocking::Response, reqwest::Error>,
+{
+    let ctx = body.pointer("/options/num_ctx").and_then(|v| v.as_u64()).map_or(GPU_SMALL_CTX, |v| v as u32);
+    let (mut status, mut detail) = first;
+    while is_gpu_out_of_memory(&detail) {
+        let Some(why) = ladder.step_down() else { break };
+        crate::boot_trace(&format!("flux-moe: {why}"));
+        let mut b = body.clone();
+        if let (Some(o), serde_json::Value::Object(lower)) = (b.get_mut("options").and_then(|o| o.as_object_mut()), options_at(ctx, ladder.step())) {
+            for (k, v) in lower { o.insert(k, v); }
+        }
+        let r = send(&b).map_err(|e| transport_error_message(&e))?;
+        if r.status().is_success() {
+            return Ok(r);
+        }
+        status = r.status();
+        detail = r.text().unwrap_or_default();
+    }
+    Err(http_error_message(status, &detail, model))
 }
 
 /// Whether to override ollama's own thinking default. `None` (no env var) means
@@ -1373,7 +1474,10 @@ pub(crate) fn chat(model: &str, history: &[(String, String)], user: &str, extra_
         // refuses when the target filesystem cannot hold the weights. A pull is minutes of
         // multi-GB download, so it happens once and then never again for that model.
         let lower_once = detail.to_ascii_lowercase();
-        if status == reqwest::StatusCode::NOT_FOUND || lower_once.contains("not found") {
+        // gpuLadder-20261220: the graphics card ran out of memory → a smaller window, then the processor.
+        if is_gpu_out_of_memory(&detail) {
+            resend_lower(&GPU, &body, (status, detail.clone()), model, |b| send(b))?
+        } else if status == reqwest::StatusCode::NOT_FOUND || lower_once.contains("not found") {
             let (tx, _rx) = std::sync::mpsc::channel();
             if crate::ai_setup::pull_model(model, &tx).is_ok() {
                 let r2 = send(&body).map_err(|e| transport_error_message(&e))?;
@@ -2960,5 +3064,117 @@ mod bare_model_tests {
         assert_eq!(parse_model_command("model signed by whom?"), None);
         assert_eq!(parse_model_command("model signed maybe"), None);
         assert_eq!(parse_model_command("model signed on now please"), None);
+    }
+}
+
+#[cfg(test)]
+mod gpu_ladder_tests {
+    //! gpuLadder-20261220: the graphics card runs out of memory → a smaller window, then the processor.
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_ladder_steps_down_once_per_step_and_says_so_in_plain_words() {
+        let l = GpuLadder::new();
+        assert_eq!((l.step(), l.note()), (0, None), "the normal step shows no note");
+        assert!(l.step_down().unwrap().contains("smaller one (8,192 tokens)"));
+        assert_eq!(l.step(), 1);
+        assert!(l.step_down().unwrap().contains("processor"));
+        assert_eq!(l.step(), 2);
+        assert_eq!(l.step_down(), None, "the processor is the bottom");
+        assert!(l.note().unwrap().contains("slower, but it works"));
+    }
+
+    #[test]
+    fn options_shrink_the_window_then_leave_the_graphics_card() {
+        assert_eq!(options_at(16384, 0), json!({"num_ctx": 16384}));
+        assert_eq!(options_at(16384, 1), json!({"num_ctx": 8192}));
+        assert_eq!(options_at(4096, 1), json!({"num_ctx": 4096}), "a step down never asks for MORE");
+        assert_eq!(options_at(16384, 2), json!({"num_ctx": 8192, "num_gpu": 0}));
+    }
+
+    #[test]
+    fn only_graphics_memory_errors_climb_down() {
+        // Viktor's RTX 2080, 2026-12-12, and the shapes Ollama prints for it
+        assert!(is_gpu_out_of_memory("llama runner process has terminated: cudaMalloc failed: out of memory"));
+        assert!(is_gpu_out_of_memory("ggml_backend_cuda_buffer_type_alloc_buffer: allocating 2304.00 MiB on device 0: cudaMalloc failed"));
+        assert!(is_gpu_out_of_memory("failed to allocate CUDA0 buffer of size 2415919104"));
+        assert!(is_gpu_out_of_memory("ROCm error: out of memory"));
+        // NOT the graphics card: the machine's own memory (the processor would need MORE), a missing model, nothing
+        assert!(!is_gpu_out_of_memory("model requires more system memory (8.0 GiB) than is available (4.5 GiB)"));
+        assert!(!is_gpu_out_of_memory("model 'medgemma2:e4b' not found, try pulling it first"));
+        assert!(!is_gpu_out_of_memory(""));
+    }
+
+    /// A stand-in Ollama: "cudaMalloc failed: out of memory" until the request leaves the graphics card (num_gpu 0).
+    /// Returns the options of every request it saw.
+    fn stand_in(requests: usize) -> (u16, std::thread::JoinHandle<Vec<serde_json::Value>>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let h = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for _ in 0..requests {
+                let (mut c, _) = listener.accept().unwrap();
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 8192];
+                let body = loop {
+                    let n = c.read(&mut chunk).unwrap();
+                    if n == 0 { break String::new(); }
+                    buf.extend_from_slice(&chunk[..n]);
+                    let s = String::from_utf8_lossy(&buf).to_string();
+                    if let Some(h) = s.find("\r\n\r\n") {
+                        let len = s[..h].lines()
+                            .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                            .unwrap_or(0);
+                        if buf.len() >= h + 4 + len { break s[h + 4..h + 4 + len].to_string(); }
+                    }
+                };
+                let v: serde_json::Value = serde_json::from_str(&body).unwrap_or(json!({}));
+                let opts = v["options"].clone();
+                let (code, reply) = if opts.get("num_gpu") == Some(&json!(0)) {
+                    ("200 OK", r#"{"message":{"content":"READY"},"done":true}"#)
+                } else {
+                    ("500 Internal Server Error", r#"{"error":"llama runner process has terminated: cudaMalloc failed: out of memory"}"#)
+                };
+                seen.push(opts);
+                let _ = c.write_all(format!("HTTP/1.1 {code}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}", reply.len()).as_bytes());
+            }
+            seen
+        });
+        (port, h)
+    }
+
+    #[test]
+    fn a_card_without_room_gets_the_smaller_window_then_the_processor_and_other_options_are_kept() {
+        let (port, server) = stand_in(2);
+        let ladder = GpuLadder::new();
+        let http = reqwest::blocking::Client::new();
+        let url = format!("http://127.0.0.1:{port}/api/chat");
+        let body = json!({"model": "m", "messages": [], "stream": false, "options": {"num_ctx": 16384, "temperature": 0.2}});
+        let first = (reqwest::StatusCode::INTERNAL_SERVER_ERROR, "cudaMalloc failed: out of memory".to_string());
+        let r = resend_lower(&ladder, &body, first, "m", |b| http.post(&url).json(b).send()).expect("the processor step answers");
+        assert!(r.status().is_success());
+        let seen = server.join().unwrap();
+        assert_eq!(seen, vec![json!({"num_ctx": 8192, "temperature": 0.2}), json!({"num_ctx": 8192, "num_gpu": 0, "temperature": 0.2})]);
+        assert_eq!(ladder.step(), 2, "kept for the rest of the run: the next question starts on the processor");
+    }
+
+    #[test]
+    fn at_the_bottom_or_for_another_error_nothing_is_sent_again() {
+        // the machine's own memory: reported as it is, no request, the ladder untouched
+        let ladder = GpuLadder::new();
+        let mut calls = 0;
+        let ram = (reqwest::StatusCode::INTERNAL_SERVER_ERROR, "model requires more system memory (8.0 GiB) than is available (4.5 GiB)".to_string());
+        let e = resend_lower(&ladder, &json!({"options": {"num_ctx": 16384}}), ram, "m", |_b| { calls += 1; reqwest::blocking::Client::new().get("http://127.0.0.1:9/").send() }).unwrap_err();
+        assert_eq!((calls, ladder.step()), (0, 0));
+        assert!(!e.is_empty());
+        // already on the processor: the graphics-memory error is reported, not retried forever
+        let bottom = GpuLadder::new();
+        bottom.step_down(); bottom.step_down();
+        let oom = (reqwest::StatusCode::INTERNAL_SERVER_ERROR, "cudaMalloc failed: out of memory".to_string());
+        let mut calls2 = 0;
+        assert!(resend_lower(&bottom, &json!({"options": {"num_ctx": 8192, "num_gpu": 0}}), oom, "m", |_b| { calls2 += 1; reqwest::blocking::Client::new().get("http://127.0.0.1:9/").send() }).is_err());
+        assert_eq!(calls2, 0);
     }
 }

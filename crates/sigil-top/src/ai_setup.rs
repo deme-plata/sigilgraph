@@ -318,7 +318,10 @@ fn start_ollama(bin: &PathBuf, tx: &Sender<SetupEvent>) -> Result<(), String> {
     // fill. If the operator put the models somewhere roomy, the server has to be told, or
     // it starts cleanly and reports zero models: the most confusing possible outcome,
     // because everything looks healthy and nothing works.
-    if let Some(dir) = model_dir_override() {
+    // aiOwnStore-20261212: sigil-top's own Ollama gets its own folder and port.
+    if let Some(s) = crate::ai_store::active() {
+        cmd.env("OLLAMA_MODELS", &s.dir).env("OLLAMA_HOST", format!("127.0.0.1:{}", s.port));
+    } else if let Some(dir) = model_dir_override() {
         cmd.env("OLLAMA_MODELS", dir);
     }
     #[cfg(windows)]
@@ -335,7 +338,8 @@ fn start_ollama(bin: &PathBuf, tx: &Sender<SetupEvent>) -> Result<(), String> {
     let t0 = Instant::now();
     while t0.elapsed() < Duration::from_secs(45) {
         if crate::flux_moe::ollama_reachable() {
-            emit(tx, "  ✓ ollama is up on :11434");
+            // portable-20261220: name the server really started (sigil-top's own sits on its own port).
+            emit(tx, format!("  ✓ ollama is up on {}", crate::flux_moe::ollama_base()));
             return Ok(());
         }
         // If it already exited, stop waiting 45 s for a corpse — report now.
@@ -428,6 +432,9 @@ fn check_disk_for(model: &str, tx: &Sender<SetupEvent>) -> Result<(), String> {
     check_disk_need(model, need, tx)
 }
 
+/// portable-20261220: the "models live beside the program" line is shown once per run, not on every model tried.
+static SAID_BESIDE_PROGRAM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// [`check_disk_for`] with the bytes given (a repair needs the upload AND the repaired copy side by side).
 fn check_disk_need(what: &str, need: u64, tx: &Sender<SetupEvent>) -> Result<(), String> {
     let model = what;
@@ -447,6 +454,14 @@ fn check_disk_need(what: &str, need: u64, tx: &Sender<SetupEvent>) -> Result<(),
     let default_dir = dirs_home().join(".ollama").join("models");
     if !candidates.iter().any(|c| *c == default_dir) {
         candidates.push(default_dir);
+    }
+    // aiOwnStore-20261212: sigil-top's own Ollama writes exactly here, so this is the one place to measure.
+    if let Some(s) = crate::ai_store::active() {
+        // portable-20261220: say once, in plain words, that the models now live beside the program.
+        if sigil_top_sync::portable::portable_root().is_some() && !SAID_BESIDE_PROGRAM.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            emit(tx, crate::ai_store::beside_program_text(&s.dir));
+        }
+        candidates = vec![s.dir];
     }
     // The tightest measurable candidate decides. Unmeasurable ones are skipped, never
     // treated as zero — an unknown must not block a legitimate pull.
@@ -475,6 +490,15 @@ fn check_disk_need(what: &str, need: u64, tx: &Sender<SetupEvent>) -> Result<(),
     );
     // Keep a 2 GB cushion: a filesystem driven to 0 takes other services with it.
     if free < need + 2 * GIB {
+        // aiOwnStore-20261212: no room where Ollama keeps models: use sigil-top's own Ollama on a drive with room,
+        // instead of asking the user to set OLLAMA_MODELS and restart Ollama.
+        if let Some(line) = crate::ai_store::move_for(need, &dir, free) {
+            emit(tx, line);
+            if !crate::flux_moe::ollama_reachable() {
+                if let Some(bin) = ollama_binary() { start_ollama(&bin, tx)?; }
+            }
+            return Ok(());
+        }
         return Err(format!(
             "not enough disk for {model}: {:.1} GB free at {}, need ~{:.1} GB plus headroom.\n  Either free space there, or point ollama at a bigger disk: set OLLAMA_MODELS=/path/with/room, restart ollama, press F5.\n  Or choose a smaller model: SIGIL_AI_MODEL=qwen3:0.6b then press F5.",
             free as f64 / GIB as f64,
@@ -1107,6 +1131,10 @@ fn smoke_test(model: &str, tx: &Sender<SetupEvent>) -> Result<(), String> {
         Ok(reply) => {
             let peek: String = reply.chars().take(60).collect();
             emit(tx, format!("  ✓ {model} answered in {:.0}s — \"{}\"", t0.elapsed().as_secs_f64(), peek.replace('\n', " ")));
+            // gpuLadder-20261220: if the graphics card needed a smaller window (or the processor), say so once, plainly.
+            if let Some(note) = crate::flux_moe::GPU.note() {
+                emit(tx, format!("  · {note}"));
+            }
             Ok(())
         }
         Err(e) => Err(e),
@@ -1186,6 +1214,13 @@ fn bootstrap_inner(base: &str, tx: &Sender<SetupEvent>, boot: bool) -> Result<St
         }
     } else {
         emit(tx, "  ✓ ollama is running");
+    }
+    // portable-20261220: say once, in plain words, where the models live — whether or not the model's size is known
+    // (an unknown size skips the disk check, and with it any other place this could be said).
+    if let Some(s) = crate::ai_store::active() {
+        if sigil_top_sync::portable::portable_root().is_some() && !SAID_BESIDE_PROGRAM.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            emit(tx, crate::ai_store::beside_program_text(&s.dir));
+        }
     }
 
     // 2b. Version drift is a silent source of confusing model errors: an ollama
@@ -1298,12 +1333,11 @@ fn walk_down(
         emit(tx, format!("  · trying the smaller {fb}"));
         let pulled = if have_model(have, fb) { Ok(()) } else { pull_model(fb, tx) };
         match pulled {
-            Ok(()) => {
-                if smoke_test(fb, tx).is_ok() {
-                    return Ok(fb.clone());
-                }
-                emit(tx, format!("  ⚠ {fb} did not run here either"));
-            }
+            Ok(()) => match smoke_test(fb, tx) {
+                Ok(()) => return Ok(fb.clone()),
+                // portable-20261220: say WHY (out of memory, too old an Ollama …), not just that it failed.
+                Err(e) => emit(tx, format!("  ⚠ {fb} did not run here either: {}", e.lines().next().unwrap_or("no reason given"))),
+            },
             Err(e) => emit(tx, format!("  ⚠ {fb}: {}", e.lines().next().unwrap_or("pull failed"))),
         }
     }

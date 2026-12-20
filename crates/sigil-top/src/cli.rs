@@ -41,6 +41,9 @@ pub(crate) fn dispatch(argv: &[String]) -> bool {
         Some("kgauge") => { crate::kgauge_ui::run_cli(&argv[1..]); return true; }
         // 10.8.3: `sigil-top miner-name [NAME | --reset]` — the name the network shows beside your mined coins.
         Some("miner-name") => { crate::rig_name::run_cli(&argv[1..]); return true; }
+        // portable-20261220 (10.8.11): `sigil-top where` — where this install keeps the wallet, the node's data and the
+        // AI models, and why, in plain words.
+        Some("where") => { print_where(); return true; }
         // Windows launch-at-login control: `sigil-top autostart on|off|status`. The TUI also
         // exposes this via the tray's "Start at login" checkbox.
         Some("autostart") => {
@@ -533,4 +536,31 @@ pub(crate) fn dispatch(argv: &[String]) -> bool {
         _ => {}
     }
     false
+}
+
+/// `sigil-top where` (portable-20261220, 10.8.11): the three places, and why the data lives where it does.
+fn print_where() {
+    let home = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).unwrap_or_default();
+    let d = sigil_top_sync::portable::decision();
+    let store = sigil_top_db_path();
+    let node = match std::env::var("SIGIL_DB_PATH") {
+        Ok(p) if !p.trim().is_empty() => p,
+        _ => {
+            let real = crate::disk_guard::store_location(&store);
+            let parent = real.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+            parent.join(format!("sigil-top-node-{}", sigil_header::NETWORK_ID_STR)).to_string_lossy().into_owned()
+        }
+    };
+    println!("sigil-top v{VERSION} keeps your things here:");
+    println!("  wallet       {}", std::path::Path::new(&home).join(".flux").display());
+    println!("               always your user folder, so the same wallet opens from any folder");
+    println!("  node chain   {node}");
+    println!("  block store  {store}");
+    println!("               {}", d.reason.plain());
+    match crate::ai_store::peek() {
+        Some((dir, Some(port))) => println!("  AI models    {}  (sigil-top's own Ollama, 127.0.0.1:{port})", dir.display()),
+        Some((dir, None)) => println!("  AI models    {}  (sigil-top's own Ollama, started on first use)", dir.display()),
+        None => println!("  AI models    {}  (your Ollama's own folder)", crate::ai_setup::models_dir().display()),
+    }
+    println!("To choose: SIGIL_TOP_DATA=<folder> keeps the node's data there; SIGIL_PORTABLE=0 keeps it in your user folder.");
 }

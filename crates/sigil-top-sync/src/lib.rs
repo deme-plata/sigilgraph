@@ -15,5 +15,6 @@ pub mod block_sync;
 pub mod chain_verify;
 pub mod gap_sync;
 pub mod store_lifecycle;
+pub mod portable; // portable-20261220: the node's data beside the program (10.8.11)
 
 pub use store_lifecycle::{build_network_id, sigil_top_db_path};

@@ -12,11 +12,12 @@ pub fn sigil_top_db_path() -> String {
     if let Ok(p) = std::env::var("SIGIL_TOP_DB") {
         if !p.trim().is_empty() { return p; }
     }
-    let base = std::env::var("LOCALAPPDATA")
-        .or_else(|_| std::env::var("HOME"))
-        .or_else(|_| std::env::var("USERPROFILE"))
-        .unwrap_or_else(|_| std::env::temp_dir().to_string_lossy().into_owned());
-    format!("{}/sigil-top-blocks.db", base.trim_end_matches(['/', '\\']))
+    // portable-20261220 (10.8.11): beside the program when `portable` says so (the node's chain folder follows,
+    // own_node::default_data_dir is this file's folder); the old per-user place otherwise.
+    if let Some(root) = crate::portable::portable_root() {
+        return root.join("sigil-top-blocks.db").to_string_lossy().into_owned();
+    }
+    crate::portable::old_db_path()
 }
 
 /// PERMANENT self-heal: a store belonging to a DIFFERENT CHAIN is cleared automatically.

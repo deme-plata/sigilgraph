@@ -726,7 +726,7 @@ pub(crate) fn chat_agent_at(model: &str, history: &[(String, String)], user: &st
     let tools = tool_defs_for(&granted);
     // One window for the whole turn, sized once with room for the tool results (flux_moe::chat_options, 11-26):
     // without it ollama cut the prompt to 4096 tokens and the tool definitions fell off the front.
-    let options = flux_moe::chat_options(&messages, Some(&tools));
+    let mut options = flux_moe::chat_options(&messages, Some(&tools));
     for step in 0..MAX_STEPS {
         let body = json!({"model": model, "messages": messages, "stream": true, "tools": tools, "options": options});
         let resp = match http.post(&url).json(&body).send() {
@@ -744,6 +744,29 @@ pub(crate) fn chat_agent_at(model: &str, history: &[(String, String)], user: &st
             Err(e) if step == 0 && (e.is_timeout() || e.is_connect()) => {
                 let _ = tx.send(StreamEv::Whole(format!("⚠ {}", flux_moe::transport_error_message(&e))));
                 return;
+            }
+            // gpuLadder-20261220: the graphics card ran out of memory → the same request one step lower (a smaller
+            // window, then the processor), WITH the tools, and the step is kept for the rest of the run.
+            Ok(r) if r.status().is_server_error() => {
+                let st = r.status();
+                let detail = r.text().unwrap_or_default();
+                if flux_moe::is_gpu_out_of_memory(&detail) {
+                    match flux_moe::resend_lower(&flux_moe::GPU, &body, (st, detail), model, |b| http.post(&url).json(b).send()) {
+                        Ok(r2) => {
+                            if let Some(note) = flux_moe::GPU.note() {
+                                let _ = tx.send(StreamEv::ToolRan(format!("  ⚙ {note}")));
+                            }
+                            options = flux_moe::chat_options(&messages, Some(&tools));
+                            r2
+                        }
+                        Err(e) => { let _ = tx.send(StreamEv::Whole(format!("⚠ {e}"))); return; }
+                    }
+                } else if step == 0 {
+                    return flux_moe::chat_stream(model, history, user, extra_system, tx);
+                } else {
+                    let _ = tx.send(StreamEv::Whole(format!("⚠ model error {st} after a tool call")));
+                    return;
+                }
             }
             _ if step == 0 => return flux_moe::chat_stream(model, history, user, extra_system, tx),
             Ok(r) => { let _ = tx.send(StreamEv::Whole(format!("⚠ model error {} after a tool call", r.status()))); return; }

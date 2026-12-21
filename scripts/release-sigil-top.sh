@@ -318,6 +318,9 @@ for root in "$DL" "$LEGACY_DL" "$ORG_DL"; do
     # to the versioned artifact it is supposed to mirror.
     [ "$(stat -c %s "$dst")" = "$(stat -c %s "$src")" ] \
       || { echo "✗ stable link $dst does not match $src after copy"; exit 1; }
+    # The one-line installers check "<name>.sha256" before they run anything. Until 2026-12-21 only arm64 got a new one,
+    # so sigil-top-x64.sh compared every release since 6 September with the fingerprint of v8.0.5 and refused to install.
+    echo "$(sha256sum "$dst" | awk '{print $1}')  $(basename "$dst")" > "$dst.sha256.tmp" && mv -f "$dst.sha256.tmp" "$dst.sha256"
     echo "  ↻ stable link $(basename "$dst") -> v$VER ($(stat -c %s "$dst") B)"
   done
 done

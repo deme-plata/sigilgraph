@@ -3362,7 +3362,7 @@ checksum = "749cff877dc1af878a0b31a41dd221a753634401ea0ef2f87b62d3171522485a"
 
 [[package]]
 name = "flux-aether"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "blake3",
  "reed-solomon-erasure",
@@ -3391,7 +3391,7 @@ dependencies = [
 
 [[package]]
 name = "flux-api"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "flux-api-macros",
  "flux-graph",
@@ -3402,7 +3402,7 @@ dependencies = [
 
 [[package]]
 name = "flux-api-macros"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3411,7 +3411,7 @@ dependencies = [
 
 [[package]]
 name = "flux-arxiv-latex"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "anyhow",
  "blake3",
@@ -3426,7 +3426,7 @@ dependencies = [
 
 [[package]]
 name = "flux-cache"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "bincode 1.3.3",
  "blake3",
@@ -3446,7 +3446,7 @@ dependencies = [
 
 [[package]]
 name = "flux-chronos"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "bincode 1.3.3",
  "blake3",
@@ -3478,7 +3478,7 @@ dependencies = [
 
 [[package]]
 name = "flux-db"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "blake3",
  "crc32fast",
@@ -3514,7 +3514,7 @@ dependencies = [
 
 [[package]]
 name = "flux-graph"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "flux-cache",
  "serde",
@@ -3531,7 +3531,7 @@ dependencies = [
 
 [[package]]
 name = "flux-guardian"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -3558,7 +3558,7 @@ dependencies = [
 
 [[package]]
 name = "flux-lattice-guard"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "anyhow",
  "bincode 1.3.3",
@@ -3578,7 +3578,7 @@ dependencies = [
 
 [[package]]
 name = "flux-market"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "reqwest 0.12.28",
  "serde",
@@ -3623,7 +3623,7 @@ dependencies = [
 
 [[package]]
 name = "flux-moe"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "reqwest 0.12.28",
  "serde",
@@ -3645,7 +3645,7 @@ dependencies = [
 
 [[package]]
 name = "flux-p2p"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "async-trait",
  "blake3",
@@ -3682,7 +3682,7 @@ dependencies = [
 
 [[package]]
 name = "flux-qwalk"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "nalgebra",
 ]
@@ -3706,7 +3706,7 @@ dependencies = [
 
 [[package]]
 name = "flux-rev"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "blake3",
  "flux-p2p",
@@ -3739,7 +3739,7 @@ dependencies = [
 
 [[package]]
 name = "flux-science"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "blake3",
  "nalgebra",
@@ -3752,7 +3752,7 @@ dependencies = [
 
 [[package]]
 name = "flux-search"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "blake3",
  "parking_lot 0.12.5",
@@ -3803,7 +3803,7 @@ dependencies = [
 
 [[package]]
 name = "flux-sqisign"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "blake3",
  "ed25519-dalek",
@@ -3826,7 +3826,7 @@ dependencies = [
 
 [[package]]
 name = "flux-swarm-secret"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "blake3",
  "chacha20poly1305",
@@ -3842,7 +3842,7 @@ dependencies = [
 
 [[package]]
 name = "flux-sync"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "bincode 1.3.3",
  "blake3",
@@ -3886,7 +3886,7 @@ dependencies = [
 
 [[package]]
 name = "flux-uint"
-version = "0.46.3"
+version = "0.46.4"
 
 [[package]]
 name = "flux-vdf"
@@ -3902,7 +3902,7 @@ dependencies = [
 
 [[package]]
 name = "flux-whitehole"
-version = "0.46.3"
+version = "0.46.4"
 
 [[package]]
 name = "flux-workflow"
@@ -3915,7 +3915,7 @@ dependencies = [
 
 [[package]]
 name = "flux-zk-stark"
-version = "0.46.3"
+version = "0.46.4"
 dependencies = [
  "anyhow",
  "bincode 1.3.3",
@@ -9469,7 +9469,7 @@ dependencies = [
 
 [[package]]
 name = "sigil-top"
-version = "10.8.11"
+version = "10.8.12"
 dependencies = [
  "anyhow",
  "argon2",

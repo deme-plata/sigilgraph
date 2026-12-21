@@ -299,7 +299,21 @@ pub(crate) fn ensure_running() -> bool {
     crate::flux_moe::ollama_reachable()
 }
 
-/// Spawn `ollama serve` detached and wait (≤45 s) for :11434 to answer.
+/// How `ollama serve` is started on Windows: CREATE_NO_WINDOW, and nothing else.
+///
+/// Ollama gets a console of its own that has no window, and every helper it starts (one per
+/// graphics-card check, one per model) inherits that hidden console. It still outlives us: it is
+/// not on our console, so closing sigil-top's window does not reach it.
+///
+/// hiddenConsole-20261221: until 10.8.11 this was CREATE_NO_WINDOW | DETACHED_PROCESS. Windows
+/// IGNORES CREATE_NO_WINDOW when DETACHED_PROCESS is set, so Ollama ran with no console at all,
+/// and a console program started by a process without a console gets a new VISIBLE window. Viktor
+/// counted about ten terminal windows on opening sigil-top. Never add DETACHED_PROCESS (0x8) or
+/// CREATE_NEW_CONSOLE (0x10) back here; the test below refuses both.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) const OLLAMA_SERVE_FLAGS: u32 = 0x0800_0000;
+
+/// Spawn `ollama serve` in the background and wait (≤45 s) for it to answer.
 fn start_ollama(bin: &PathBuf, tx: &Sender<SetupEvent>) -> Result<(), String> {
     emit(tx, format!("  ▶ starting ollama ({})", bin.display()));
     let log = serve_log_path();
@@ -327,9 +341,7 @@ fn start_ollama(bin: &PathBuf, tx: &Sender<SetupEvent>) -> Result<(), String> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        cmd.creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS);
+        cmd.creation_flags(OLLAMA_SERVE_FLAGS);
     }
     // The child outlives us on purpose; dropping the handle does not kill it.
     let mut child = cmd.spawn().map_err(|e| {
@@ -1814,6 +1826,18 @@ mod tests {
         );
         assert!(super::ensure_running(), "ensure_running failed to start a stopped ollama");
         assert!(crate::flux_moe::ollama_reachable(), "ollama still unreachable after ensure_running");
+    }
+
+    /// hiddenConsole-20261221: Ollama must get a console WITHOUT a window, never "no console at all".
+    #[test]
+    fn ollama_is_started_with_a_hidden_console_not_without_one() {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+        let f = super::OLLAMA_SERVE_FLAGS;
+        assert_ne!(f & CREATE_NO_WINDOW, 0, "without this Ollama shares or opens a console window");
+        assert_eq!(f & DETACHED_PROCESS, 0, "Windows ignores CREATE_NO_WINDOW beside DETACHED_PROCESS: Ollama's helpers each open a window");
+        assert_eq!(f & CREATE_NEW_CONSOLE, 0, "that opens a visible window for Ollama itself");
     }
     #[test]
     fn manifest_ladder_parses_and_orders() {

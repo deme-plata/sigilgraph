@@ -95,6 +95,7 @@ pub(crate) fn run_tui(cfg: Config) -> std::io::Result<()> {
         app.toggle_engine_mining();
         boot_trace("AUTOMINE: engine started via SIGIL_AUTOMINE");
     }
+    crate::easy_ui::start(&mut app);
     // 10.6.0: with your own node running the screen never downloads a second copy of the chain.
     if std::env::var("SIGIL_AUTOFULLSYNC").is_ok() && app.p2p_sync.is_none() && !own_node_on() {
         // disk guard, part 2: never start holding the whole chain on a nearly full disk
@@ -522,7 +523,7 @@ pub(crate) fn run_tui(cfg: Config) -> std::io::Result<()> {
             // (10.4.27–10.6.0 polled faster for the node band's moving belt; 10.6.1's SYNC card does not animate.)
             let poll_ms = if animating { if cfg!(windows) { 66 } else { 33 } } else { 200 };
             if event::poll(Duration::from_millis(poll_ms))? {
-                if let Event::Key(k) = event::read()? {
+                if let Event::Key(mut k) = event::read()? {
                     if k.kind == KeyEventKind::Press {
                         // LANE-U v0.67: the first key dismisses the welcome modal (F also falls
                         // through to start sync/mining as usual).
@@ -552,6 +553,14 @@ pub(crate) fn run_tui(cfg: Config) -> std::io::Result<()> {
                         if app.claude_key_ui.is_some() {
                             crate::claude_ai::on_key(&mut app, k);
                             continue;
+                        }
+                        // The simple screen knows a handful of keys; the rest do nothing there.
+                        if app.easy.on {
+                            match crate::easy_ui::on_key(&mut app, k) {
+                                crate::easy_ui::Next::Done => continue,
+                                // the simple screen's keys must not land in the AI tab's text box
+                                crate::easy_ui::Next::Pass(c) => { k.code = c; if app.tab == Tab::Ai { app.tab = Tab::Node; } }
+                            }
                         }
                         match k.code {
                             // [A]I tab captures typing — these guarded arms MUST precede the
@@ -592,6 +601,7 @@ pub(crate) fn run_tui(cfg: Config) -> std::io::Result<()> {
                             }
                             KeyCode::Char('m') | KeyCode::Char('M') => { app.toggle_engine_mining(); }
                             KeyCode::Char('p') | KeyCode::Char('P') => { crate::payout::open(&mut app); }
+                            KeyCode::Char('h') | KeyCode::Char('H') => { crate::easy_ui::open(&mut app); }
                             KeyCode::Char('e') | KeyCode::Char('E') => { crate::rig_name::open(&mut app); }
                             KeyCode::Char('g') | KeyCode::Char('G') if app.tab == Tab::Mining => {
                                 // [G] gates GPU use: GPU mining is OFF by default and only

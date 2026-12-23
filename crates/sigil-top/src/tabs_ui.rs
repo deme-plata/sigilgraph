@@ -547,6 +547,12 @@ pub(crate) fn draw_ui(f: &mut Frame, app: &App) {
             return;
         }
     }
+    // The simple screen replaces everything; only the payout window opens on top of it.
+    if app.easy.on {
+        crate::easy_ui::draw(f, app);
+        crate::payout::draw(f, app, area);
+        return;
+    }
     // v0.13: tab bar between header and body — [1] Node · [2] Swarm AI · [3] Results.
     let [header_area, tab_area, body_area, footer_area] =
         Layout::vertical([Constraint::Length(2), Constraint::Length(1), Constraint::Min(0), Constraint::Length(footer_height(app, area.width))]).areas(area);
@@ -762,6 +768,7 @@ pub(crate) fn render_footer(app: &App, width: u16) -> Paragraph<'static> {
         vec![Span::styled(c, Style::default().fg(col).add_modifier(Modifier::BOLD)), dim(rest), Span::raw(sa("  "))]
     };
     let mut kb = vec![Span::raw(sa(" "))];
+    kb.extend(keys("[H]", "ome", C_GREEN));
     kb.extend(keys("[M]", "ine", C_GOLD));
     kb.extend(keys("[P]", "ayout", C_GOLD));
     kb.extend(keys("[F]", "ull", C_GREEN));

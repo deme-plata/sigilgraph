@@ -219,7 +219,7 @@ fn v3_record(words: &str) -> String {
 }
 
 /// The words of a stored v3 record (`None` for a v1 / v2 / raw-key wallet).
-fn v3_words(record: &str) -> Option<&str> {
+pub(crate) fn v3_words(record: &str) -> Option<&str> {
     strip_ci(record.trim(), "v3:").map(str::trim)
 }
 
@@ -599,32 +599,65 @@ pub(crate) fn first_run_choice() {
     if named || !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         return;
     }
-    println!("\n  SIGIL wallet — this install has none yet.\n");
-    println!("   [1] I already have a SIGIL wallet (made on sigilgraph.org or in the phone app)");
-    println!("   [2] Make a new wallet (12 words — the same words also open it on sigilgraph.org and the phone)");
-    println!("   [3] I only mine here — send my coins to an address I paste (no secret words on this computer)\n");
-    let res = match ask("  Choose 1, 2 or 3 [2]: ").as_str() {
+    println!("\n  Welcome to SIGIL.\n");
+    println!("  Start earning SIGIL on this computer?");
+    println!("  It uses half of the processor, and you can pause it any time.\n");
+    println!("     Enter   Yes, start earning");
+    println!("     W       Yes, and I already have a SIGIL wallet");
+    println!("     N       Not now, just look around\n");
+    let answer = ask("  > ").to_ascii_lowercase();
+    // Mining starts only on a clear yes: Enter, "y"/"yes"/"ja", or W. Anything unknown just looks around.
+    let earn = matches!(answer.as_str(), "" | "y" | "yes" | "j" | "ja" | "w");
+    let mut easy = crate::easy_ui::Saved { simple: true, mine: earn, words_for: String::new() };
+    let keep = |e: &crate::easy_ui::Saved| {
+        if let Err(why) = crate::easy_ui::save_in(&home, e) { eprintln!("  (could not remember that choice: {why})"); }
+    };
+    keep(&easy);
+    if answer != "w" {
+        // The words are asked for on the simple screen when the first coins arrive, not here.
+        match install_in(&home, &generate_phrase()) {
+            Ok(got) => {
+                crate::set_mine_wallet(&got.address);
+                println!("\n  ✓ Your wallet is ready. Opening SIGIL…");
+            }
+            Err(e) => {
+                eprintln!("  ✗ {e}");
+                let _ = ask("  Press Enter to go on… ");
+            }
+        }
+        return;
+    }
+    println!("\n  How should your coins reach that wallet?\n");
+    println!("     1   Open it here with my 12 words, so I can also spend from this computer");
+    println!("     2   Just send the coins there: I paste its address, no secret words here\n");
+    let res = match ask("  1 or 2 [2]: ").as_str() {
         "1" => import_interactive(&home),
-        "3" => {
+        _ => {
             let typed = ask("  Paste the address (phone app or sigilgraph.org > Receive): ");
             if !typed.is_empty() && crate::payout::run_cli(Some(&typed), ask) {
-                println!("  You can change it any time: press P in the dashboard.");
+                println!("  You can change it any time: press P.");
             } else {
-                println!("  No payout address set. You can set it any time: press P in the dashboard.");
+                // no address: do not start earning into a wallet the person did not choose
+                easy.mine = false;
+                keep(&easy);
+                println!("  No address set, so nothing is earned yet. Press P to set it, then M to start.");
             }
             let _ = ask("  Press Enter to open the dashboard… ");
             return;
         }
-        _ => new_wallet(&home),
     };
     match res {
         Ok(got) => {
+            easy.words_for = got.address.clone(); // they just typed these words
+            keep(&easy);
             after_install(&got);
             let _ = ask("  Press Enter to open the dashboard… ");
         }
         Err(e) => {
+            easy.mine = false;
+            keep(&easy);
             eprintln!("  ✗ {e}");
-            let _ = ask("  (a wallet will be made for you; `sigil-top wallet import` switches to yours later) Enter… ");
+            let _ = ask("  (nothing is earned yet; a wallet will be made for you; `sigil-top wallet import` switches to yours later) Enter… ");
         }
     }
 }

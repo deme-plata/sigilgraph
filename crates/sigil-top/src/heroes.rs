@@ -89,7 +89,7 @@ pub(crate) fn draw_rune_band(f: &mut Frame, app: &App, area: Rect, start: Instan
 }
 
 /// LANE-U v0.67: the first-launch welcome modal — a centered card with a bold SIGIL emblem and a
-/// GIANT F prompt to start. CP437-safe by construction: only full-block (█) + light-box glyphs
+/// GIANT M prompt to start mining. CP437-safe by construction: only full-block (█) + light-box glyphs
 /// (the operator console renders nothing fancier), every string also run through `sa()`.
 pub(crate) fn draw_welcome_modal(f: &mut Frame, area: Rect) {
     let w: u16 = 60.min(area.width.saturating_sub(2));
@@ -110,18 +110,18 @@ pub(crate) fn draw_welcome_modal(f: &mut Frame, area: Rect) {
         g("        ███        ", C_NEON_PINK),
         g("      S I G I L      ", C_NEON_CYAN),
         Line::from(""),
-        // GIANT F (full-block) beside the call-to-action label
-        g("   ███████   start", C_NEON_GOLD),
-        g("   ███        the", C_NEON_GOLD),
-        g("   █████      live", C_NEON_GOLD),
-        g("   ███        node", C_NEON_GOLD),
-        g("   ███        + mining", C_NEON_GOLD),
+        // GIANT M (full-block) beside the call-to-action label
+        g("   █     █   start", C_NEON_GOLD),
+        g("   ██   ██   earning", C_NEON_GOLD),
+        g("   █ █ █ █   SIGIL", C_NEON_GOLD),
+        g("   █  █  █   on this", C_NEON_GOLD),
+        g("   █     █   computer", C_NEON_GOLD),
         Line::from(""),
         Line::from(vec![
             Span::styled(sa("  press "), Style::default().fg(C_DIM)),
-            Span::styled(" F ", Style::default().bg(C_NEON_GOLD).fg(C_BG).add_modifier(Modifier::BOLD)),
-            Span::styled(sa(" to START — "), Style::default().fg(C_NEON_GREEN).add_modifier(Modifier::BOLD)),
-            Span::styled(sa("[5] Mining  [M] mine"), Style::default().fg(C_DIM)),
+            Span::styled(" M ", Style::default().bg(C_NEON_GOLD).fg(C_BG).add_modifier(Modifier::BOLD)),
+            Span::styled(sa(" to start mining — "), Style::default().fg(C_NEON_GREEN).add_modifier(Modifier::BOLD)),
+            Span::styled(sa("your node starts by itself"), Style::default().fg(C_DIM)),
         ]),
         Line::from(vec![
             Span::styled(sa("  press "), Style::default().fg(C_DIM)),

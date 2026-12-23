@@ -95,10 +95,11 @@ CHAIN — download and verify
     matters far more than being behind.
 
 MINING
-  mine                              mine using the seed/wallet resolved below
-  mine-rig <NODE_URL>               mine against a specific node
+  mine-rig [ADDRESS] [NODE_URL]     mine without the screen, for servers and rigs. ADDRESS is the
+                                    wallet the coins go to; leave it out to use the one below
 
-    THE EASY WAY: press P in the dashboard and paste the address your coins should go to
+    THE EASY WAY: just start sigil-top. Press H for the simple screen, M to start or pause.
+    To send the coins to another wallet: press P in the dashboard and paste the address your coins should go to
     (phone app or sigilgraph.org > Receive). No environment variable needed.
     Without the dashboard: sigil-top wallet mine-to <address>   (or: wallet mine-to own)
 

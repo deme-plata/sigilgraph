@@ -279,6 +279,7 @@ pub(crate) use session::{clear_session, read_session, session_path, write_sessio
 // Sync-mode persistence + boot_trace extracted to startup_util.rs (god-file split,
 // 2026-09-01). Re-exported so main.rs's unqualified calls are unchanged.
 mod startup_util;
+mod easy_ui; // 2026-12-23: the simple start — one question, one screen
 mod app; #[allow(unused_imports)] use app::*;
 mod tui_loop; #[allow(unused_imports)] use tui_loop::*;
 mod cli;
@@ -414,9 +415,6 @@ fn main() -> std::process::ExitCode {
     // DEFAULT — the custom ratatui dashboard (Quillon-graph-node styled, multi-panel).
     // ratatui owns all box-drawing + layout, so alignment can never regress.
     let _ = cfg.tui; // --tui kept as an explicit alias; it's the default now
-    // 10.4.22: no wallet yet? ask (use my sigilgraph.org / phone wallet, or make one) before the TUI.
-    #[cfg(feature = "shield-register")]
-    wallet_phrase::first_run_choice();
     // 10.4.22: no wallet yet? ask (use my sigilgraph.org / phone wallet, or make one) before the TUI.
     #[cfg(feature = "shield-register")]
     wallet_phrase::first_run_choice();

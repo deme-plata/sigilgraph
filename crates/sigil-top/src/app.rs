@@ -20,6 +20,7 @@ pub(crate) struct App {
     pub(crate) streak: u64,
     pub(crate) score: u64,
     pub(crate) mining: bool,
+    pub(crate) easy: crate::easy_ui::Easy, // the simple screen
     pub(crate) mine_rx: Option<mpsc::Receiver<String>>,           // accepted-share messages from the miner thread
     pub(crate) mine_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>, // signals the miner thread to stop
     pub(crate) mine_accepted: u64,                                 // shares the node accepted this session
@@ -258,6 +259,7 @@ impl App {
               swarm: SwarmView::default(),
               last_swarm_load: instant_ago(10),
               payout_ui: None,
+              easy: crate::easy_ui::Easy::load(),
               rig_ui: None,
               claude_key_ui: None,
               web_ai_idx: None,
